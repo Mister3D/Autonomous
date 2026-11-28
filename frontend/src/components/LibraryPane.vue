@@ -174,6 +174,15 @@
     </form>
 
     <p class="files-hint">{{ t("files.sharedHint") }}</p>
+    <div v-if="zipping" class="files-zip-progress" role="status" aria-live="polite">
+      <div class="files-zip-progress-bar">
+        <div
+          class="files-zip-progress-fill"
+          :style="{ width: `${Math.max(zipPct, zipPhase === 'check' ? 8 : 0)}%` }"
+        />
+      </div>
+      <p class="files-zip-progress-label">{{ zipLabel }}</p>
+    </div>
     <p v-if="error" class="files-error">{{ error }}</p>
 
     <div v-if="loading" class="hint">…</div>
@@ -299,7 +308,10 @@ const path = ref(".");
 const entries = ref([]);
 const loading = ref(false);
 const uploading = ref(false);
-const busy = computed(() => loading.value || uploading.value);
+const zipping = ref(false);
+const zipPhase = ref(""); // "check" | "compress"
+const zipPct = ref(0);
+const busy = computed(() => loading.value || uploading.value || zipping.value);
 const panelDragging = ref(false);
 const dropOver = ref("");
 const dragSrc = ref("");
@@ -328,6 +340,11 @@ const tipLabel = computed(() => {
   if (key === "upload") return uploading.value ? t("files.uploading") : t("files.upload");
   if (key.startsWith("del:")) return t("files.delete");
   return "";
+});
+
+const zipLabel = computed(() => {
+  if (zipPhase.value === "check") return t("files.zipChecking");
+  return t("files.zipCompressing", { pct: zipPct.value });
 });
 
 /** Tip only when the visible label is ellipsized — never for fully readable names. */
@@ -413,6 +430,37 @@ function formatSize(n) {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function formatCount(n) {
+  return Number(n || 0).toLocaleString();
+}
+
+function zipRefuseMessage(check) {
+  const maxBytes = check?.max_bytes;
+  const maxEntries = check?.max_entries;
+  if (check?.code === "zip_too_large") {
+    return t("files.zipTooLarge", {
+      size: formatSize(check.bytes),
+      max: formatSize(maxBytes),
+    });
+  }
+  if (check?.code === "zip_too_many") {
+    return t("files.zipTooMany", {
+      count: formatCount(check.entries),
+      max: formatCount(maxEntries),
+    });
+  }
+  if (check?.message) return check.message;
+  if (check?.error) return check.error;
+  return t("files.zipLimitHint", {
+    maxSize: formatSize(maxBytes || 2 * 1024 * 1024 * 1024),
+    maxEntries: formatCount(maxEntries || 50000),
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function fileTitle(e) {
   const name = String(e?.name || "");
   if (e?.size == null) return name;
@@ -460,14 +508,61 @@ function download(e) {
   a.remove();
 }
 
-function downloadZip() {
-  const url = api.zipUrl(props.bot.name, path.value || ".");
-  const a = document.createElement("a");
-  a.href = url;
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+async function downloadZip() {
+  if (zipping.value || busy.value) return;
+  hideTip();
+  error.value = "";
+  zipping.value = true;
+  zipPhase.value = "check";
+  zipPct.value = 0;
+  const folder = path.value || ".";
+  try {
+    const check = await api.zipCheck(props.bot.name, folder);
+    if (!check?.ok) {
+      error.value = zipRefuseMessage(check);
+      return;
+    }
+    zipPhase.value = "compress";
+    zipPct.value = 0;
+    const started = await api.zipStart(props.bot.name, folder);
+    const jobId = started?.id;
+    if (!jobId) throw new Error("ZIP job missing id");
+    let snap = started;
+    while (snap.status === "queued" || snap.status === "running") {
+      zipPct.value = Math.max(0, Math.min(100, Number(snap.progress) || 0));
+      await sleep(250);
+      snap = await api.zipJob(props.bot.name, jobId);
+    }
+    if (snap.status === "error") {
+      error.value = zipRefuseMessage(snap) || snap.error || "ZIP failed";
+      return;
+    }
+    zipPct.value = 100;
+    const a = document.createElement("a");
+    a.href = api.zipJobDownloadUrl(props.bot.name, jobId);
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (err) {
+    const data = err?.data;
+    if (data && typeof data === "object" && (data.code || data.error_code)) {
+      error.value = zipRefuseMessage({
+        code: data.code || data.error_code,
+        message: err.message,
+        bytes: data.bytes,
+        entries: data.entries,
+        max_bytes: data.max_bytes,
+        max_entries: data.max_entries,
+      });
+    } else {
+      error.value = err?.message || String(err);
+    }
+  } finally {
+    zipping.value = false;
+    zipPhase.value = "";
+    zipPct.value = 0;
+  }
 }
 
 function clearTips() {

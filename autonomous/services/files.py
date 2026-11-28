@@ -8,16 +8,20 @@ import os
 import re
 import shutil
 import tempfile
+import threading
+import time
 import uuid
 import zipfile
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Callable
 from urllib.parse import quote
 
 from autonomous.i18n import t
 from autonomous.paths import bot_dir
 from autonomous.services import bots as bots_svc
+from autonomous.services import settings as settings_svc
 from autonomous.services.errors import AutonomousError, Forbidden, NotFound, ValidationError
 from autonomous.services.events import BUS
 
@@ -32,12 +36,38 @@ MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024 * 1024
 MAX_MAIL_ATTACHMENTS = 10
 MAX_MAIL_ATTACHMENT_BYTES = 50 * 1024 * 1024
 MAX_MAIL_ATTACHMENTS_TOTAL_BYTES = 100 * 1024 * 1024
-# ZIP of a folder (Files panel). Caps keep a runaway tree from filling the disk.
+# ZIP of a folder (Files panel). Defaults; live caps come from settings
+# ``files.zip_max_bytes`` / ``files.zip_max_entries`` (Réglages → Générale).
 MAX_ZIP_ENTRIES = 50_000
 MAX_ZIP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 _ZIP_SPOOL_BYTES = 32 * 1024 * 1024
+_ZIP_JOB_TTL_SEC = 30 * 60
 
 _SAFE_NAME = re.compile(r"^[^/\x00]{1,255}$")
+_ZipProgress = Callable[[int, int, int, int], None]  # bytes_done, bytes_total, entries_done, entries_total
+
+
+def zip_limits(*, home: Path | None = None) -> tuple[int, int]:
+    """Return ``(max_bytes, max_entries)`` from settings, with sane fallbacks."""
+    raw_bytes = settings_svc.get(
+        "files.zip_max_bytes", home=home, default=MAX_ZIP_UNCOMPRESSED_BYTES
+    )
+    raw_entries = settings_svc.get(
+        "files.zip_max_entries", home=home, default=MAX_ZIP_ENTRIES
+    )
+    try:
+        max_bytes = int(raw_bytes)
+    except (TypeError, ValueError):
+        max_bytes = MAX_ZIP_UNCOMPRESSED_BYTES
+    try:
+        max_entries = int(raw_entries)
+    except (TypeError, ValueError):
+        max_entries = MAX_ZIP_ENTRIES
+    if max_bytes < 1024 * 1024:
+        max_bytes = MAX_ZIP_UNCOMPRESSED_BYTES
+    if max_entries < 1:
+        max_entries = MAX_ZIP_ENTRIES
+    return max_bytes, max_entries
 
 
 def _notify_changed(
@@ -141,87 +171,350 @@ def list_dir(bot: str, path: str = ".", home: Path | None = None) -> list[dict[s
     return entries
 
 
-def zip_directory(
+def _fmt_bytes(n: int) -> str:
+    n = max(0, int(n))
+    for unit, div in (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
+        if n >= div:
+            val = n / div
+            text = f"{val:.1f}".rstrip("0").rstrip(".")
+            return f"{text} {unit}"
+    return f"{n} B"
+
+
+def _zip_target(
     bot: str,
     path: str = ".",
     *,
     home: Path | None = None,
-) -> tuple[BinaryIO, str]:
-    """Build a ZIP of a ~/files directory. Returns ``(fileobj, download_name)``.
-
-    Symlinks are skipped. Entry count and uncompressed size are capped. The
-    caller owns the file object (``SpooledTemporaryFile``) and must close it.
-    """
+) -> tuple[Path, Path, str, str]:
+    """Return ``(root, target, download_name, arc_root)``."""
     root = _root(bot, home)
     target = resolve(bot, path or ".", home=home)
     if not target.exists():
         raise NotFound(t("files.not_found"))
     if not target.is_dir():
         raise ValidationError("Not a directory", code="not_a_directory")
-
     if target.resolve() == root:
-        download_name = f"{FILES_LABEL}.zip"
-        arc_root = ""
-    else:
-        download_name = f"{_safe_filename(target.name)}.zip"
-        arc_root = target.name
+        return root, target, f"{FILES_LABEL}.zip", ""
+    return root, target, f"{_safe_filename(target.name)}.zip", target.name
 
-    buf: BinaryIO = tempfile.SpooledTemporaryFile(max_size=_ZIP_SPOOL_BYTES)
+
+def _walk_zip_tree(
+    root: Path,
+    target: Path,
+    arc_root: str,
+):
+    """Yield ``("dir"|"file", path, arcname, size)``. Symlinks skipped."""
+    stack = [target]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                children = list(it)
+        except OSError as exc:
+            raise Forbidden(t("files.forbidden")) from exc
+        for entry in children:
+            try:
+                if entry.is_symlink():
+                    continue
+                child = Path(entry.path)
+                child.resolve().relative_to(root)
+                rel_inside = child.relative_to(target).as_posix()
+                arcname = f"{arc_root}/{rel_inside}" if arc_root else rel_inside
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(child)
+                    yield "dir", child, arcname, 0
+                    continue
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                size = entry.stat(follow_symlinks=False).st_size
+                yield "file", child, arcname, size
+            except ValueError as exc:
+                raise Forbidden(t("files.forbidden")) from exc
+            except OSError:
+                continue
+
+
+def zip_check(
+    bot: str,
+    path: str = ".",
+    *,
+    home: Path | None = None,
+) -> dict[str, Any]:
+    """Scan a folder before zipping. Never raises for size/entry caps.
+
+    Returns ``ok`` plus totals and limits so the UI can refuse up front with a
+    clear message. ``NotFound`` / path errors still raise.
+    """
+    root, target, download_name, arc_root = _zip_target(bot, path, home=home)
+    max_bytes, max_entries = zip_limits(home=home)
     entries = 0
     total_bytes = 0
+    code = None
+    message = None
+    for kind, _child, _arc, size in _walk_zip_tree(root, target, arc_root):
+        if kind != "file":
+            continue
+        entries += 1
+        total_bytes += size
+        if entries > max_entries:
+            code = "zip_too_many"
+            message = t(
+                "files.zip_too_many",
+                count=f"{entries:,}",
+                max=f"{max_entries:,}",
+            )
+            break
+        if total_bytes > max_bytes:
+            code = "zip_too_large"
+            message = t(
+                "files.zip_too_large",
+                size=_fmt_bytes(total_bytes),
+                max=_fmt_bytes(max_bytes),
+            )
+            break
+    return {
+        "ok": code is None,
+        "bytes": total_bytes,
+        "entries": entries,
+        "max_bytes": max_bytes,
+        "max_entries": max_entries,
+        "download_name": download_name,
+        "path": path or ".",
+        "code": code,
+        "message": message,
+    }
+
+
+def zip_preflight(
+    bot: str,
+    path: str = ".",
+    *,
+    home: Path | None = None,
+) -> dict[str, Any]:
+    """Like ``zip_check`` but raises ``ValidationError`` when over the caps."""
+    stats = zip_check(bot, path, home=home)
+    if not stats.get("ok"):
+        raise ValidationError(
+            stats.get("message") or "Cannot zip this folder",
+            code=stats.get("code") or "zip_refused",
+        )
+    return stats
+
+
+def zip_directory(
+    bot: str,
+    path: str = ".",
+    *,
+    home: Path | None = None,
+    on_progress: _ZipProgress | None = None,
+    preflight: dict[str, Any] | None = None,
+) -> tuple[BinaryIO, str]:
+    """Build a ZIP of a ~/files directory. Returns ``(fileobj, download_name)``.
+
+    Runs a size/entry preflight first (unless ``preflight`` is passed) so oversize
+    folders fail before any compression work. Symlinks are skipped. The caller
+    owns the file object (``SpooledTemporaryFile``) and must close it.
+    """
+    stats = preflight or zip_preflight(bot, path, home=home)
+    root, target, download_name, arc_root = _zip_target(bot, path, home=home)
+    bytes_total = int(stats.get("bytes") or 0)
+    entries_total = int(stats.get("entries") or 0)
+
+    buf: BinaryIO = tempfile.SpooledTemporaryFile(max_size=_ZIP_SPOOL_BYTES)
+    bytes_done = 0
+    entries_done = 0
     try:
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Keep empty folders representable.
             if arc_root:
                 zf.writestr(arc_root.rstrip("/") + "/", b"")
-            stack = [target]
-            while stack:
-                current = stack.pop()
-                try:
-                    with os.scandir(current) as it:
-                        children = list(it)
-                except OSError as exc:
-                    raise Forbidden(t("files.forbidden")) from exc
-                for entry in children:
-                    try:
-                        if entry.is_symlink():
-                            continue
-                        child = Path(entry.path)
-                        # Stay under the bot root even if a link sneaks through.
-                        child.resolve().relative_to(root)
-                        rel_inside = child.relative_to(target).as_posix()
-                        arcname = (
-                            f"{arc_root}/{rel_inside}" if arc_root else rel_inside
-                        )
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(child)
-                            zf.writestr(arcname.rstrip("/") + "/", b"")
-                            continue
-                        if not entry.is_file(follow_symlinks=False):
-                            continue
-                        entries += 1
-                        if entries > MAX_ZIP_ENTRIES:
-                            raise ValidationError(
-                                f"Folder has more than {MAX_ZIP_ENTRIES} files",
-                                code="zip_too_many",
-                            )
-                        size = entry.stat(follow_symlinks=False).st_size
-                        total_bytes += size
-                        if total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES:
-                            raise ValidationError(
-                                "Folder is too large to zip",
-                                code="zip_too_large",
-                            )
-                        zf.write(child, arcname)
-                    except ValueError as exc:
-                        raise Forbidden(t("files.forbidden")) from exc
-                    except OSError:
-                        continue
+            if on_progress:
+                on_progress(0, bytes_total, 0, entries_total)
+            for kind, child, arcname, size in _walk_zip_tree(root, target, arc_root):
+                if kind == "dir":
+                    zf.writestr(arcname.rstrip("/") + "/", b"")
+                    continue
+                zf.write(child, arcname)
+                entries_done += 1
+                bytes_done += size
+                if on_progress:
+                    on_progress(bytes_done, bytes_total, entries_done, entries_total)
         buf.seek(0)
     except Exception:
         buf.close()
         raise
     return buf, download_name
+
+
+@dataclass
+class ZipJob:
+    id: str
+    bot: str
+    status: str = "queued"  # queued|running|ready|error
+    progress: float = 0.0
+    bytes_done: int = 0
+    bytes_total: int = 0
+    entries_done: int = 0
+    entries_total: int = 0
+    download_name: str = "files.zip"
+    error: str | None = None
+    code: str | None = None
+    file_path: Path | None = None
+    created_at: float = field(default_factory=time.time)
+
+
+_ZIP_JOBS: dict[str, ZipJob] = {}
+_ZIP_JOBS_LOCK = threading.Lock()
+
+
+def _purge_zip_jobs(now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    dead: list[str] = []
+    with _ZIP_JOBS_LOCK:
+        for jid, job in _ZIP_JOBS.items():
+            if now - job.created_at > _ZIP_JOB_TTL_SEC:
+                dead.append(jid)
+        for jid in dead:
+            job = _ZIP_JOBS.pop(jid, None)
+            if job and job.file_path and job.file_path.exists():
+                try:
+                    job.file_path.unlink()
+                except OSError:
+                    pass
+
+
+def start_zip_job(
+    bot: str,
+    path: str = ".",
+    *,
+    home: Path | None = None,
+) -> dict[str, Any]:
+    """Preflight then compress in a background thread. Returns job snapshot."""
+    _purge_zip_jobs()
+    stats = zip_preflight(bot, path, home=home)
+    job_id = uuid.uuid4().hex
+    job = ZipJob(
+        id=job_id,
+        bot=bot,
+        status="queued",
+        bytes_total=int(stats["bytes"]),
+        entries_total=int(stats["entries"]),
+        download_name=str(stats["download_name"]),
+    )
+    with _ZIP_JOBS_LOCK:
+        _ZIP_JOBS[job_id] = job
+
+    home_path = home
+
+    def _run() -> None:
+        with _ZIP_JOBS_LOCK:
+            job.status = "running"
+
+        def on_progress(bd: int, bt: int, ed: int, et: int) -> None:
+            with _ZIP_JOBS_LOCK:
+                job.bytes_done = bd
+                job.bytes_total = bt
+                job.entries_done = ed
+                job.entries_total = et
+                job.progress = (bd / bt) if bt > 0 else (ed / et if et > 0 else 1.0)
+
+        try:
+            buf, download_name = zip_directory(
+                bot,
+                path,
+                home=home_path,
+                on_progress=on_progress,
+                preflight=stats,
+            )
+            try:
+                tmp = tempfile.NamedTemporaryFile(
+                    prefix=f"zip-{job_id}-",
+                    suffix=".zip",
+                    delete=False,
+                )
+                try:
+                    shutil.copyfileobj(buf, tmp)
+                finally:
+                    tmp.close()
+            finally:
+                buf.close()
+            with _ZIP_JOBS_LOCK:
+                job.file_path = Path(tmp.name)
+                job.download_name = download_name
+                job.status = "ready"
+                job.progress = 1.0
+                job.bytes_done = job.bytes_total
+                job.entries_done = job.entries_total
+        except AutonomousError as exc:
+            with _ZIP_JOBS_LOCK:
+                job.status = "error"
+                job.error = exc.message
+                job.code = getattr(exc, "code", None) or None
+        except Exception as exc:  # noqa: BLE001 — surface to the poller
+            with _ZIP_JOBS_LOCK:
+                job.status = "error"
+                job.error = str(exc) or "zip failed"
+                job.code = "zip_failed"
+
+    threading.Thread(target=_run, name=f"zip-{job_id[:8]}", daemon=True).start()
+    max_bytes, max_entries = zip_limits(home=home_path)
+    return zip_job_status(job_id) or {
+        "id": job_id,
+        "status": "queued",
+        "progress": 0,
+        "bytes_done": 0,
+        "bytes_total": job.bytes_total,
+        "entries_done": 0,
+        "entries_total": job.entries_total,
+        "download_name": job.download_name,
+        "max_bytes": max_bytes,
+        "max_entries": max_entries,
+    }
+
+
+def zip_job_status(
+    job_id: str,
+    *,
+    bot: str | None = None,
+) -> dict[str, Any] | None:
+    _purge_zip_jobs()
+    with _ZIP_JOBS_LOCK:
+        job = _ZIP_JOBS.get(job_id)
+        if not job:
+            return None
+        if bot is not None and job.bot != bot:
+            return None
+        max_bytes, max_entries = zip_limits()
+        return {
+            "id": job.id,
+            "status": job.status,
+            "progress": round(float(job.progress) * 100),
+            "bytes_done": job.bytes_done,
+            "bytes_total": job.bytes_total,
+            "entries_done": job.entries_done,
+            "entries_total": job.entries_total,
+            "download_name": job.download_name,
+            "error": job.error,
+            "code": job.code,
+            "max_bytes": max_bytes,
+            "max_entries": max_entries,
+            "ready": job.status == "ready",
+        }
+
+
+def zip_job_file(job_id: str, *, bot: str | None = None) -> tuple[Path, str]:
+    """Return ``(path, download_name)`` for a ready job."""
+    with _ZIP_JOBS_LOCK:
+        job = _ZIP_JOBS.get(job_id)
+        if not job:
+            raise NotFound(t("job.not_found", id=job_id))
+        if bot is not None and job.bot != bot:
+            raise NotFound(t("job.not_found", id=job_id))
+        if job.status == "error":
+            raise ValidationError(job.error or "zip failed", code=job.code or "zip_failed")
+        if job.status != "ready" or not job.file_path or not job.file_path.exists():
+            raise ValidationError("ZIP is not ready yet", code="zip_not_ready")
+        return job.file_path, job.download_name
 
 
 # Text read/write for the agent (Pi files_* tools). Binary stays on download/upload.

@@ -1270,7 +1270,11 @@ a:focus-visible {
 
 .settings-inline > input[type="number"] {
   flex: none;
+  box-sizing: border-box;
+  width: 7rem;
+  max-width: 7rem;
   margin-left: auto;
+  text-align: right;
 }
 
 .lang-opt {
@@ -3273,6 +3277,37 @@ label.muted,
   margin: 0;
   color: var(--danger);
   font-size: 0.8rem;
+}
+
+.files-zip-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.files-zip-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 80%, transparent);
+  overflow: hidden;
+}
+
+.files-zip-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-2);
+  transition: width 0.2s ease;
+}
+
+.files-zip-progress-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
 }
 
 .files-empty {

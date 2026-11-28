@@ -360,6 +360,10 @@ class FilesQuerySchema(Schema):
     path = fields.Str(load_default=".")
 
 
+class FilesZipStartSchema(Schema):
+    path = fields.Str(load_default=".")
+
+
 class FileEntrySchema(Schema):
     name = fields.Str(required=True)
     path = fields.Str(required=True)
@@ -441,6 +445,16 @@ class SettingsSchema(Schema):
         metadata={
             "description": "Default Pi model ref (provider/id). New bots and Manager-created bots use only this."
         },
+    )
+    files_zip_max_bytes = fields.Integer(
+        data_key="files.zip_max_bytes",
+        allow_none=True,
+        metadata={"description": "Max uncompressed bytes for a Files ZIP download"},
+    )
+    files_zip_max_entries = fields.Integer(
+        data_key="files.zip_max_entries",
+        allow_none=True,
+        metadata={"description": "Max file count for a Files ZIP download"},
     )
 
 

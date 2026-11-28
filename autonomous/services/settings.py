@@ -34,6 +34,9 @@ DEFAULTS: dict[str, Any] = {
     "companions.enabled": False,
     # Default Pi model ref (provider/id). The only model for new bots the Manager creates.
     "bots.default_model": "",
+    # Files panel ZIP caps (uncompressed bytes / file count).
+    "files.zip_max_bytes": 2 * 1024 * 1024 * 1024,
+    "files.zip_max_entries": 50_000,
 }
 
 # Removed product setting (was a Cursor test harness, not a feature).
@@ -135,6 +138,35 @@ def set_many(values: dict[str, Any], home: Path | None = None) -> dict[str, Any]
                         code="invalid_locale",
                     )
                 value = code
+            if key == "files.zip_max_bytes":
+                try:
+                    n = int(value)
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(
+                        "files.zip_max_bytes must be an integer",
+                        code="invalid_zip_max_bytes",
+                    ) from exc
+                # 1 MB … 100 GB
+                if n < 1024 * 1024 or n > 100 * 1024 * 1024 * 1024:
+                    raise ValidationError(
+                        "files.zip_max_bytes must be between 1 MB and 100 GB",
+                        code="invalid_zip_max_bytes",
+                    )
+                value = n
+            if key == "files.zip_max_entries":
+                try:
+                    n = int(value)
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(
+                        "files.zip_max_entries must be an integer",
+                        code="invalid_zip_max_entries",
+                    ) from exc
+                if n < 1 or n > 1_000_000:
+                    raise ValidationError(
+                        "files.zip_max_entries must be between 1 and 1 000 000",
+                        code="invalid_zip_max_entries",
+                    )
+                value = n
             conn.execute(
                 "INSERT INTO settings(key, value_json) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",

@@ -8,7 +8,7 @@
 - `autonomous/api/bots.py` (`/files`, `/files/upload`, `/files/mkdir`, `/files/move`, `/files/download`, `/files/zip`)
 - `autonomous/services/desk.py` (mounts files + workspace; legacy `shared` alias)
 
-**Last updated**: 2026-11-28 (ZIP head icon = archive + zipper SVG)
+**Last updated**: 2026-11-28 (ZIP limits in Settings → Générale)
 
 ## User behaviour
 
@@ -19,7 +19,7 @@
 - Folder creation: **inline form** (not `window.prompt` — often blocked → "it doesn't work").
 - List: accent-themed folder/file icons; **size** (B / KB / MB / GB) for files **and folders** (recursive total) to the right of the name. Hover the name → **custom tip only when the label is truncated** (ellipsis); no tip when the full name already fits. Root crumb is icon-only (`aria-label` only, no tip).
 - **Click a file** → download (no separate download icon). **Click a folder** → enter it.
-- **ZIP**: the download icon in the head archives the **folder you are in** (root → `files.zip`, subfolder → `<name>.zip`). Symlinks skipped; entry/size caps apply.
+- **ZIP**: the download icon in the head archives the **folder you are in** (root → `files.zip`, subfolder → `<name>.zip`). Symlinks skipped. **Preflight** refuses before compression when over the caps (defaults **2 GB** uncompressed / **50 000** files — editable under **Settings → Générale → ZIP des dossiers**) and shows the limit in the error. Otherwise an async job runs with a progress bar, then the browser downloads the archive.
 - **Delete**: arm → check confirm (same pattern as Manage / Settings), then delete.
 - **Drag & drop**:
   - OS files onto the panel, a **folder row**, a breadcrumb crumb (incl. root `~/files`), or `..` → upload into that directory;
@@ -37,7 +37,7 @@
 - Text content (agent): `GET|PUT /api/v1/bots/:name/files/content` — see [`agent-files.md`](./agent-files.md).
 - Mkdir: `POST /api/v1/bots/:name/files/mkdir` JSON `{ "path": ".", "name": "dossier" }`.
 - Move: `POST /api/v1/bots/:name/files/move` JSON `{ "src": "a.pdf", "dest": "CV" }` — moves into directory `dest`, keeps basename; refuses self/descendant and name clashes.
-- ZIP: `GET /api/v1/bots/:name/files/zip?path=` → `application/zip` attachment via `files.zip_directory` (no symlinks; `MAX_ZIP_ENTRIES` / `MAX_ZIP_UNCOMPRESSED_BYTES`).
+- ZIP: `GET …/files/zip/check?path=` → `{ok, bytes, entries, max_bytes, max_entries, code?, message?}` (`files.zip_check`). UI refuses up front when `ok` is false. `POST …/files/zip` → async job (`start_zip_job`); poll `GET …/files/zip/jobs/:id` then `…/download`. Sync `GET …/files/zip?path=` still works (preflight first). Caps from settings `files.zip_max_bytes` / `files.zip_max_entries` (defaults 2 GB / 50 000; no symlinks).
 - Folder `size` = recursive byte sum (capped walk) from `list_dir`.
 - New desks: three Docker `Mount`s on the same source → `/home/autonomous/files`, `/home/autonomous/workspace`, and `/home/autonomous/shared` (legacy alias, not shared with other bots).
 - Already running VMs: `serve` start calls `ensure_files_aliases` **before** stale-run recovery, so a Pi restarted by an update sees `~/files` immediately (`ln -sfn workspace /home/autonomous/files` once, marker `home/.autonomous/files-alias`). Sleeping desks get the same link on wake. The prompt forbids `~/shared` / `/home/autonomous/shared` in commands and replies. Older desks may still show that directory (Chrome downloads); bots must ignore it.
@@ -55,7 +55,7 @@
 1. Files tab → archive+zipper / folder+ / upload icons visible; folder sizes shown.
 2. Create a folder via the inline field → appears in the list **and** in `ls ~/files` (or `~/workspace`) in the container.
 3. Click a PDF → download starts; drag it onto another folder / root crumb → moved.
-4. Open a folder → ZIP icon → browser downloads `<folder>.zip` with its contents.
+4. Open a folder → ZIP icon → progress bar → browser downloads `<folder>.zip`. Oversize folder → error with the configured limit before compression starts. Settings → Générale can raise/lower the caps.
 5. Delete → check confirm → gone.
 
 ```bash

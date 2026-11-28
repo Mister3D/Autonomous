@@ -35,6 +35,8 @@
   "files.not_found": "Chemin introuvable",
   "files.forbidden": "Chemin hors du répertoire du bot",
   "files.exists": "Un fichier portant ce nom existe déjà",
+  "files.zip_too_large": "Dossier trop volumineux pour un zip ({size} > limite de {max})",
+  "files.zip_too_many": "Trop de fichiers pour un zip ({count} > limite de {max})",
   "job.not_found": "Tâche « {id} » introuvable",
   "health.ok": "Autonomous {version} OK",
   "serve.starting": "Écoute sur http://{host}:{port}",

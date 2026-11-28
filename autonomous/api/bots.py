@@ -46,6 +46,7 @@ from autonomous.models.schemas import (
     FileEntrySchema,
     FileMoveSchema,
     FileWriteSchema,
+    FilesZipStartSchema,
     FilesQuerySchema,
     GroundLocateResultSchema,
     GroundLocateSchema,
@@ -1483,18 +1484,73 @@ class BotFileDownload(MethodView):
             _handle(exc)
 
 
+@blp.route("/<string:name>/files/zip/check")
+class BotFilesZipCheck(MethodView):
+    @blp.arguments(FilesQuerySchema, location="query")
+    @blp.doc(summary="Preflight: can this ~/files folder be zipped?")
+    def get(self, query, name):
+        """Scan size/entry caps before starting compression (no zip built)."""
+        try:
+            return files_svc.zip_check(
+                name, query.get("path") or ".", home=g.home
+            )
+        except AutonomousError as exc:
+            _handle(exc)
+
+
 @blp.route("/<string:name>/files/zip")
 class BotFilesZip(MethodView):
     @blp.arguments(FilesQuerySchema, location="query")
-    @blp.doc(summary="Download a ~/files directory as a ZIP archive")
+    @blp.doc(summary="Download a ~/files directory as a ZIP archive (sync)")
     def get(self, query, name):
-        """ZIP the current folder (or a subfolder) for download."""
+        """ZIP the current folder (or a subfolder) for download.
+
+        Prefers the async job flow (``POST`` + poll) for UI progress; this sync
+        GET remains for scripts and still fails fast on oversize folders.
+        """
         try:
             buf, download_name = files_svc.zip_directory(
                 name, query.get("path") or ".", home=g.home
             )
             return send_file(
                 buf,
+                as_attachment=True,
+                download_name=download_name,
+                mimetype="application/zip",
+            )
+        except AutonomousError as exc:
+            _handle(exc)
+
+    @blp.arguments(FilesZipStartSchema)
+    @blp.doc(summary="Start an async ZIP job with progress")
+    def post(self, body, name):
+        """Preflight then compress in the background. Poll ``…/zip/jobs/<id>``."""
+        try:
+            return files_svc.start_zip_job(
+                name, body.get("path") or ".", home=g.home
+            )
+        except AutonomousError as exc:
+            _handle(exc)
+
+
+@blp.route("/<string:name>/files/zip/jobs/<string:job_id>")
+class BotFilesZipJob(MethodView):
+    @blp.doc(summary="ZIP job progress")
+    def get(self, name, job_id):
+        snap = files_svc.zip_job_status(job_id, bot=name)
+        if not snap:
+            abort(404, message="ZIP job not found")
+        return snap
+
+
+@blp.route("/<string:name>/files/zip/jobs/<string:job_id>/download")
+class BotFilesZipJobDownload(MethodView):
+    @blp.doc(summary="Download a ready ZIP job")
+    def get(self, name, job_id):
+        try:
+            path, download_name = files_svc.zip_job_file(job_id, bot=name)
+            return send_file(
+                path,
                 as_attachment=True,
                 download_name=download_name,
                 mimetype="application/zip",

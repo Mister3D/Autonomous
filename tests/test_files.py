@@ -1,6 +1,7 @@
 """Path traversal + agent text read/write + share/attach under ~/files."""
 
 import io
+import time
 import zipfile
 from pathlib import Path
 
@@ -244,6 +245,13 @@ def test_zip_directory_and_api(home, auth_client):
     # Symlink must be skipped (and must not escape).
     (folder / "link.txt").symlink_to("a.txt")
 
+    check = files_svc.zip_check("fzip", "test", home=home)
+    assert check["ok"] is True
+    assert check["entries"] == 2
+    assert check["bytes"] == len("hello") + len("world")
+    assert check["max_bytes"] == files_svc.MAX_ZIP_UNCOMPRESSED_BYTES
+    assert check["max_entries"] == files_svc.MAX_ZIP_ENTRIES
+
     buf, name = files_svc.zip_directory("fzip", "test", home=home)
     try:
         assert name == "test.zip"
@@ -270,3 +278,85 @@ def test_zip_directory_and_api(home, auth_client):
     root_zip = auth_client.get("/api/v1/bots/fzip/files/zip?path=.")
     assert root_zip.status_code == 200
     assert "files.zip" in (root_zip.headers.get("Content-Disposition") or "")
+
+    api_check = auth_client.get("/api/v1/bots/fzip/files/zip/check?path=test")
+    assert api_check.status_code == 200
+    assert api_check.get_json()["ok"] is True
+
+    started = auth_client.post(
+        "/api/v1/bots/fzip/files/zip",
+        json={"path": "test"},
+    )
+    assert started.status_code == 200
+    job = started.get_json()
+    job_id = job["id"]
+    for _ in range(40):
+        snap = auth_client.get(f"/api/v1/bots/fzip/files/zip/jobs/{job_id}")
+        assert snap.status_code == 200
+        body = snap.get_json()
+        if body["status"] in ("ready", "error"):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("zip job did not finish")
+    assert body["status"] == "ready"
+    assert body["progress"] == 100
+    dl = auth_client.get(f"/api/v1/bots/fzip/files/zip/jobs/{job_id}/download")
+    assert dl.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(dl.data)) as zf:
+        assert zf.read("test/a.txt") == b"hello"
+
+
+def test_zip_check_refuses_oversize(home, auth_client):
+    from autonomous.services import settings as settings_svc
+
+    bots_svc.create_bot("fbigzip", slug="fbigzip", home=home)
+    root = home / "bots" / "fbigzip" / "home"
+    (root / "fat.bin").write_bytes(b"x" * 1000)
+    settings_svc.set_value("files.zip_max_bytes", 1024 * 1024, home=home)  # 1 MB floor
+    # Still too big for a tiny custom cap via direct set below floor for the check path:
+    # zip_limits falls back if < 1 MB, so exercise the setting at exactly 1 MB with a larger file.
+    (root / "fat.bin").write_bytes(b"x" * (1024 * 1024 + 10))
+    check = files_svc.zip_check("fbigzip", ".", home=home)
+    assert check["ok"] is False
+    assert check["code"] == "zip_too_large"
+    assert check["max_bytes"] == 1024 * 1024
+
+    with pytest.raises(ValidationError) as exc:
+        files_svc.zip_preflight("fbigzip", ".", home=home)
+    assert exc.value.code == "zip_too_large"
+
+    api = auth_client.get("/api/v1/bots/fbigzip/files/zip/check?path=.")
+    assert api.status_code == 200
+    body = api.get_json()
+    assert body["ok"] is False
+    assert body["code"] == "zip_too_large"
+
+    refused = auth_client.post(
+        "/api/v1/bots/fbigzip/files/zip",
+        json={"path": "."},
+    )
+    assert refused.status_code == 400
+
+
+def test_zip_limits_from_settings(home, auth_client):
+    from autonomous.services import settings as settings_svc
+
+    bots_svc.create_bot("flimitz", slug="flimitz", home=home)
+    root = home / "bots" / "flimitz" / "home"
+    (root / "a.txt").write_text("hi", encoding="utf-8")
+    settings_svc.set_many(
+        {"files.zip_max_bytes": 5 * 1024 * 1024, "files.zip_max_entries": 12},
+        home=home,
+    )
+    check = files_svc.zip_check("flimitz", ".", home=home)
+    assert check["ok"] is True
+    assert check["max_bytes"] == 5 * 1024 * 1024
+    assert check["max_entries"] == 12
+
+    bad = auth_client.put(
+        "/api/v1/settings",
+        json={"files.zip_max_bytes": 100},
+    )
+    assert bad.status_code == 400
+

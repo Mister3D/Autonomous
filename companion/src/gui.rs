@@ -258,6 +258,8 @@ pub struct CompanionApp {
     blink_on: bool,
     last_blink: Instant,
     window_mode: WindowMode,
+    /// Set when a flyout inbox click should tuck the window away after open_url.
+    hide_to_tray: bool,
 }
 
 impl CompanionApp {
@@ -293,6 +295,7 @@ impl CompanionApp {
             blink_on: false,
             last_blink: Instant::now(),
             window_mode: WindowMode::Settings,
+            hide_to_tray: false,
         };
         app.install_tray(ctx);
         if app.config.launch_at_login {
@@ -645,6 +648,10 @@ impl CompanionApp {
             self.alert = false;
         }
         self.refresh_tray_attention();
+        // Flyout would sit above the browser — tuck it away after the click.
+        if self.window_mode == WindowMode::Flyout {
+            self.hide_to_tray = true;
+        }
     }
 
     fn place_flyout(&self, ctx: &egui::Context) {
@@ -1461,6 +1468,13 @@ impl eframe::App for CompanionApp {
         self.drain_clicks();
         self.tick_blink();
         self.drain_tray(ctx);
+        if self.hide_to_tray {
+            self.hide_to_tray = false;
+            #[cfg(windows)]
+            win_hide_main_window();
+            #[cfg(not(windows))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.quit {
                 self.request_quit();
@@ -1670,19 +1684,37 @@ impl CompanionApp {
             } else {
                 format!("{} — {}", item.title, item.body)
             };
-            ui.group(|ui| {
+            // Whole card opens the conversation (reuse hub tab via focus_open).
+            let id = ui.id().with(("inbox", item.id.as_str()));
+            let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+            let frame = egui::Frame::default()
+                .fill(if hovered {
+                    egui::Color32::from_rgb(255, 244, 230)
+                } else {
+                    PAPER
+                })
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    if hovered { ACCENT } else { LINE },
+                ))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 10));
+            let inner = frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(egui::RichText::new(head).strong().color(INK).size(14.0));
                 if !body.is_empty() {
                     ui.label(egui::RichText::new(body).color(MUTED).size(13.0));
                 }
-                ui.add_space(4.0);
-                if web_button(ui, self.texts.pending_open, Btn::Primary, Some(ui.available_width()))
-                    .clicked()
-                {
-                    open_id = Some(item.id.clone());
-                }
             });
+            let response = ui
+                .interact(inner.response.rect, id, egui::Sense::click())
+                .on_hover_text(self.texts.pending_open);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                open_id = Some(item.id.clone());
+            }
             ui.add_space(8.0);
         }
         if let Some(id) = open_id {
@@ -1693,29 +1725,27 @@ impl CompanionApp {
     }
 
     fn ui_flyout(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), 11.0, ACCENT);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "A",
-                egui::FontId::proportional(12.0),
-                PAPER,
-            );
-            ui.label(egui::RichText::new("Autonomous").strong().color(INK));
+        // Title bar already shows the A icon — no in-panel brand row.
+        let bottom_h = 42.0_f32;
+        let top_h = (ui.available_height() - bottom_h).max(80.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), top_h),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.ui_pending_inbox(ui);
+                    });
+            },
+        );
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.set_width(ui.available_width());
+            if web_button(ui, self.texts.open, Btn::Normal, Some(ui.available_width())).clicked() {
+                self.window_mode = WindowMode::Settings;
+                self.place_settings(ui.ctx());
+            }
         });
-        ui.add_space(10.0);
-        egui::ScrollArea::vertical()
-            .max_height(FLYOUT_H - 120.0)
-            .show(ui, |ui| {
-                self.ui_pending_inbox(ui);
-            });
-        ui.add_space(8.0);
-        if web_button(ui, self.texts.open, Btn::Normal, Some(ui.available_width())).clicked() {
-            self.window_mode = WindowMode::Settings;
-            self.place_settings(ui.ctx());
-        }
     }
 
     fn ui_run(&mut self, ui: &mut egui::Ui) {
