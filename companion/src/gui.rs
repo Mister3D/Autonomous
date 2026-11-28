@@ -72,7 +72,7 @@ fn texts() -> Texts {
             add: "Ajouter un MCP",
             save: "Enregistrer",
             forget: "Oublier cet appareil",
-            open: "Ouvrir",
+            open: "Réglages",
             quit: "Quitter",
             connected: "Relié à l'instance",
             disconnected: "Hors ligne",
@@ -122,7 +122,7 @@ fn texts() -> Texts {
             add: "Add an MCP",
             save: "Save",
             forget: "Forget this device",
-            open: "Open",
+            open: "Settings",
             quit: "Quit",
             connected: "Connected to the instance",
             disconnected: "Offline",
@@ -207,9 +207,25 @@ enum PairEvent {
 }
 
 enum TrayCmd {
-    Open,
+    /// Left-click tray: compact pending list above the clock.
+    Flyout,
+    /// Context menu: full companion settings window.
+    Settings,
     Quit,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowMode {
+    /// Full settings UI (pairing, MCP, prefs).
+    Settings,
+    /// Compact notification inbox near the system tray.
+    Flyout,
+}
+
+const FLYOUT_W: f32 = 360.0;
+const FLYOUT_H: f32 = 480.0;
+const SETTINGS_W: f32 = 480.0;
+const SETTINGS_H: f32 = 680.0;
 
 pub struct CompanionApp {
     texts: Texts,
@@ -241,6 +257,7 @@ pub struct CompanionApp {
     local_inbox: Vec<InboxItem>,
     blink_on: bool,
     last_blink: Instant,
+    window_mode: WindowMode,
 }
 
 impl CompanionApp {
@@ -275,6 +292,7 @@ impl CompanionApp {
             local_inbox: Vec::new(),
             blink_on: false,
             last_blink: Instant::now(),
+            window_mode: WindowMode::Settings,
         };
         app.install_tray(ctx);
         if app.config.launch_at_login {
@@ -352,10 +370,9 @@ impl CompanionApp {
                         std::process::exit(0);
                     }
                     if event.id == open_id {
-                        // Restore OS window from this thread — egui Visible(true) alone
-                        // often no-ops after a tray hide on Windows.
+                        #[cfg(windows)]
                         win_show_main_window();
-                        let _ = tray_tx.send(TrayCmd::Open);
+                        let _ = tray_tx.send(TrayCmd::Settings);
                         ctx.request_repaint();
                     }
                 }
@@ -366,8 +383,9 @@ impl CompanionApp {
                         ..
                     } = event
                     {
+                        #[cfg(windows)]
                         win_show_main_window();
-                        let _ = tray_tx.send(TrayCmd::Open);
+                        let _ = tray_tx.send(TrayCmd::Flyout);
                         ctx.request_repaint();
                     }
                 }
@@ -629,10 +647,60 @@ impl CompanionApp {
         self.refresh_tray_attention();
     }
 
-    fn show_inbox_window(&mut self, ctx: &egui::Context) {
+    fn place_flyout(&self, ctx: &egui::Context) {
+        let margin = 12.0_f32;
+        let (x, y) = if let Some([_l, _t, right, bottom]) = win_work_area() {
+            (
+                right as f32 - FLYOUT_W - margin,
+                bottom as f32 - FLYOUT_H - margin,
+            )
+        } else {
+            let screen = ctx.screen_rect();
+            (screen.right() - FLYOUT_W - margin, screen.bottom() - FLYOUT_H - margin)
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(FLYOUT_W, FLYOUT_H)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+            x.max(0.0),
+            y.max(0.0),
+        )));
+    }
+
+    fn place_settings(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            SETTINGS_W,
+            SETTINGS_H,
+        )));
+        if let Some([left, top, right, bottom]) = win_work_area() {
+            let x = left as f32 + ((right - left) as f32 - SETTINGS_W) * 0.5;
+            let y = top as f32 + ((bottom - top) as f32 - SETTINGS_H) * 0.5;
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                x.max(left as f32),
+                y.max(top as f32),
+            )));
+        }
+    }
+
+    fn show_flyout(&mut self, ctx: &egui::Context) {
         if !self.config.device_token.is_empty() {
             self.step = Step::Run;
         }
+        self.window_mode = WindowMode::Flyout;
+        self.place_flyout(ctx);
+        #[cfg(windows)]
+        win_show_main_window();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    fn show_settings_window(&mut self, ctx: &egui::Context) {
+        if !self.config.device_token.is_empty() && matches!(self.step, Step::Url | Step::Code) {
+            self.step = Step::Run;
+        }
+        self.window_mode = WindowMode::Settings;
+        self.place_settings(ctx);
+        #[cfg(windows)]
         win_show_main_window();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -644,18 +712,22 @@ impl CompanionApp {
         let Some(rx) = self.tray_rx.as_ref() else {
             return;
         };
-        let mut open = false;
+        let mut flyout = false;
+        let mut settings = false;
         let mut quit = false;
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
-                TrayCmd::Open => open = true,
+                TrayCmd::Flyout => flyout = true,
+                TrayCmd::Settings => settings = true,
                 TrayCmd::Quit => quit = true,
             }
         }
         if quit {
             self.request_quit();
-        } else if open {
-            self.show_inbox_window(ctx);
+        } else if settings {
+            self.show_settings_window(ctx);
+        } else if flyout {
+            self.show_flyout(ctx);
         }
     }
 
@@ -940,11 +1012,39 @@ fn win_show_main_window() {
     }
 }
 
-#[cfg(not(windows))]
-fn win_hide_main_window() {}
+/// Desktop work area `[left, top, right, bottom]` (excludes the taskbar).
+#[cfg(windows)]
+fn win_work_area() -> Option<[i32; 4]> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, ui_param: u32, pv: *mut Rect, win: u32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut rect = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rect, 0) };
+    if ok != 0 {
+        Some([rect.left, rect.top, rect.right, rect.bottom])
+    } else {
+        None
+    }
+}
 
 #[cfg(not(windows))]
-fn win_show_main_window() {}
+fn win_work_area() -> Option<[i32; 4]> {
+    None
+}
 
 fn mark_pixels(size: u32, alert: bool) -> Vec<u8> {
     let n = size as usize;
@@ -1112,17 +1212,21 @@ fn ding() {
 }
 
 fn open_url(config: &crate::config::Config, url: &str) {
+    let mut focused = false;
     if let Some(bot) = config::discussion_bot(&config.instance_url, url) {
         if !config.device_token.is_empty() && api::focus_open(config, &bot).unwrap_or(false) {
-            focus_existing_page();
-            return;
+            focused = focus_existing_page();
         }
     }
-    shell_open(url);
+    // Always fall back to the browser — focus_open can report a tab while the
+    // OS window search still fails (title mismatch), which looked like a dead button.
+    if !focused {
+        shell_open(url);
+    }
 }
 
 #[cfg(windows)]
-fn focus_existing_page() {
+fn focus_existing_page() -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(
@@ -1160,7 +1264,7 @@ fn focus_existing_page() {
         let mut found: *mut std::ffi::c_void = std::ptr::null_mut();
         EnumWindows(each, &mut found as *mut _ as isize);
         if found.is_null() {
-            return;
+            return false;
         }
         ShowWindow(found, 9);
         let target = GetWindowThreadProcessId(found, std::ptr::null_mut());
@@ -1169,16 +1273,53 @@ fn focus_existing_page() {
         BringWindowToTop(found);
         SetForegroundWindow(found);
         AttachThreadInput(mine, target, 0);
+        true
     }
 }
 
 #[cfg(not(windows))]
-fn focus_existing_page() {}
+fn focus_existing_page() -> bool {
+    false
+}
 
 fn shell_open(url: &str) {
     #[cfg(windows)]
     {
+        use std::os::windows::ffi::OsStrExt;
         use std::os::windows::process::CommandExt;
+        // ShellExecuteW is more reliable than `cmd /C start` for GUI-subsystem apps.
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                op: *const u16,
+                file: *const u16,
+                params: *const u16,
+                dir: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        let wide = |s: &str| -> Vec<u16> {
+            std::ffi::OsStr::new(s)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        };
+        let op = wide("open");
+        let file = wide(url);
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if rc as usize > 32 {
+            return;
+        }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
@@ -1338,6 +1479,11 @@ impl eframe::App for CompanionApp {
             }
         }
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.window_mode == WindowMode::Flyout {
+                ui.add_space(8.0);
+                self.ui_flyout(ui);
+                return;
+            }
             let width = ui.available_width().min(440.0);
             let spare = (ui.available_width() - width).max(0.0) / 2.0;
             ui.horizontal(|ui| {
@@ -1543,6 +1689,32 @@ impl CompanionApp {
             if let Some(item) = items.into_iter().find(|i| i.id == id) {
                 self.open_inbox_item(&item);
             }
+        }
+    }
+
+    fn ui_flyout(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 11.0, ACCENT);
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "A",
+                egui::FontId::proportional(12.0),
+                PAPER,
+            );
+            ui.label(egui::RichText::new("Autonomous").strong().color(INK));
+        });
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical()
+            .max_height(FLYOUT_H - 120.0)
+            .show(ui, |ui| {
+                self.ui_pending_inbox(ui);
+            });
+        ui.add_space(8.0);
+        if web_button(ui, self.texts.open, Btn::Normal, Some(ui.available_width())).clicked() {
+            self.window_mode = WindowMode::Settings;
+            self.place_settings(ui.ctx());
         }
     }
 

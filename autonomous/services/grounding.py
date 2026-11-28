@@ -180,7 +180,11 @@ def _chat_completions(
             "(Settings → Grounding / grounder.env / AUTONOMOUS_GROUNDER_TOKEN).",
             code="grounder_unconfigured",
         )
-    from autonomous.services.setup_config import assert_safe_outbound_url, urlopen_safe
+    from autonomous.services.setup_config import (
+        OUTBOUND_UA,
+        assert_safe_outbound_url,
+        urlopen_safe,
+    )
 
     url = f"{base_url.rstrip('/')}/chat/completions"
     try:
@@ -196,6 +200,7 @@ def _chat_completions(
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": OUTBOUND_UA,
         },
     )
     try:

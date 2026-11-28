@@ -125,6 +125,15 @@ def urlopen_safe(req: urllib.request.Request, *, timeout: float = 6.0):
     return opener.open(req, timeout=timeout)  # noqa: S310 (admin URL, gated)
 
 
+# Cloudflare / WAF often ban default Python/urllib signatures (error 1010). A
+# normal browser UA is enough for many OpenAI-compatible reverse proxies.
+OUTBOUND_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+
+
 def http_get_json(url: str, key: str = "", timeout: float = 6.0) -> tuple[int, Any]:
     """GET ``url`` with an optional Bearer key → (status, json|None). Never logs the key."""
     try:
@@ -132,6 +141,8 @@ def http_get_json(url: str, key: str = "", timeout: float = 6.0) -> tuple[int, A
     except ValidationError as exc:
         return 0, {"error": exc.code or "forbidden_url"}
     req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", OUTBOUND_UA)
+    req.add_header("Accept", "application/json")
     if key:
         req.add_header("Authorization", f"Bearer {key}")
     try:
@@ -142,12 +153,35 @@ def http_get_json(url: str, key: str = "", timeout: float = 6.0) -> tuple[int, A
             except json.JSONDecodeError:
                 return resp.status, None
     except urllib.error.HTTPError as exc:
-        return exc.code, None
+        raw = b""
+        try:
+            raw = exc.read(2_000_000) if exc.fp else b""
+        except Exception:
+            raw = b""
+        text = raw.decode("utf-8", "replace") if raw else ""
+        try:
+            parsed = json.loads(text) if text else None
+        except json.JSONDecodeError:
+            parsed = {"error": text[:400]} if text else None
+        return exc.code, parsed
     except (urllib.error.URLError, OSError, ValueError, ValidationError) as exc:
         if isinstance(exc, ValidationError):
             return 0, {"error": exc.code or "forbidden_url"}
         reason = getattr(exc, "reason", exc)
         return 0, {"error": str(reason)[:200]}
+
+
+def _remote_models_error(status: int, data: Any) -> str:
+    """Classify a failed GET /models for the UI (never echo secrets)."""
+    if status in (401, 403) and isinstance(data, dict):
+        blob = json.dumps(data).lower()
+        if "cloudflare" in blob or "error_1010" in blob or "browser_signature" in blob:
+            return "cloudflare_blocked"
+    if status in (401, 403):
+        return "unauthorized"
+    if isinstance(data, dict) and status == 0:
+        return str(data.get("error") or "unreachable")
+    return f"http_{status}"
 
 
 def list_remote_models(base_url: str, key: str, timeout: float = 6.0) -> dict[str, Any]:
@@ -160,10 +194,12 @@ def list_remote_models(base_url: str, key: str, timeout: float = 6.0) -> dict[st
         return {"ok": False, "status": 0, "error": exc.code or "forbidden_url", "models": []}
     status, data = http_get_json(f"{base}/models", key, timeout=timeout)
     if status != 200:
-        err = "unauthorized" if status in (401, 403) else (
-            (data or {}).get("error") if isinstance(data, dict) and status == 0 else f"http_{status}"
-        )
-        return {"ok": False, "status": status, "error": err or "unreachable", "models": []}
+        return {
+            "ok": False,
+            "status": status,
+            "error": _remote_models_error(status, data),
+            "models": [],
+        }
     ids: list[str] = []
     if isinstance(data, dict) and isinstance(data.get("data"), list):
         for row in data["data"]:
@@ -629,6 +665,16 @@ def save_llm(body: dict[str, Any]) -> dict[str, Any]:
     conf = dict(conf) if isinstance(conf, dict) else {}
     conf["baseUrl"] = base
     conf.setdefault("api", PI_API)
+    # Pi sends these headers on every chat call — needed when the reverse proxy
+    # (Cloudflare, etc.) bans non-browser signatures.
+    headers = conf.get("headers")
+    if not isinstance(headers, dict):
+        headers = {}
+    else:
+        headers = dict(headers)
+    if not any(str(k).lower() == "user-agent" for k in headers):
+        headers["User-Agent"] = OUTBOUND_UA
+    conf["headers"] = headers
     if new_key:
         conf["apiKey"] = new_key  # empty field = keep current value
     elif "apiKey" not in conf:
@@ -772,6 +818,14 @@ def _models_error(r: dict[str, Any]) -> tuple[int, str, str]:
     err, st = r.get("error") or "unreachable", r.get("status") or 0
     if err == "invalid_url":
         return 400, err, "Invalid base URL: it must start with http:// or https://."
+    if err == "cloudflare_blocked":
+        return (
+            502,
+            err,
+            f"Cloudflare blocked this client (HTTP {st}, error 1010). "
+            "Allow API clients on the zone, or set provider headers.User-Agent "
+            "to a normal browser string in models.json.",
+        )
     if err == "unauthorized":
         return 502, err, f"The server rejected the API key (HTTP {st})."
     if str(err).startswith("http_"):
