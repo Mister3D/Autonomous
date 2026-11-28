@@ -1483,6 +1483,26 @@ class BotFileDownload(MethodView):
             _handle(exc)
 
 
+@blp.route("/<string:name>/files/zip")
+class BotFilesZip(MethodView):
+    @blp.arguments(FilesQuerySchema, location="query")
+    @blp.doc(summary="Download a ~/files directory as a ZIP archive")
+    def get(self, query, name):
+        """ZIP the current folder (or a subfolder) for download."""
+        try:
+            buf, download_name = files_svc.zip_directory(
+                name, query.get("path") or ".", home=g.home
+            )
+            return send_file(
+                buf,
+                as_attachment=True,
+                download_name=download_name,
+                mimetype="application/zip",
+            )
+        except AutonomousError as exc:
+            _handle(exc)
+
+
 @blp.route("/<string:name>/files/raw")
 class BotFileRaw(MethodView):
     @blp.arguments(FilesQuerySchema, location="query")

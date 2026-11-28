@@ -7,7 +7,9 @@ import hashlib
 import os
 import re
 import shutil
+import tempfile
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -30,6 +32,10 @@ MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024 * 1024
 MAX_MAIL_ATTACHMENTS = 10
 MAX_MAIL_ATTACHMENT_BYTES = 50 * 1024 * 1024
 MAX_MAIL_ATTACHMENTS_TOTAL_BYTES = 100 * 1024 * 1024
+# ZIP of a folder (Files panel). Caps keep a runaway tree from filling the disk.
+MAX_ZIP_ENTRIES = 50_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
+_ZIP_SPOOL_BYTES = 32 * 1024 * 1024
 
 _SAFE_NAME = re.compile(r"^[^/\x00]{1,255}$")
 
@@ -133,6 +139,89 @@ def list_dir(bot: str, path: str = ".", home: Path | None = None) -> list[dict[s
             }
         )
     return entries
+
+
+def zip_directory(
+    bot: str,
+    path: str = ".",
+    *,
+    home: Path | None = None,
+) -> tuple[BinaryIO, str]:
+    """Build a ZIP of a ~/files directory. Returns ``(fileobj, download_name)``.
+
+    Symlinks are skipped. Entry count and uncompressed size are capped. The
+    caller owns the file object (``SpooledTemporaryFile``) and must close it.
+    """
+    root = _root(bot, home)
+    target = resolve(bot, path or ".", home=home)
+    if not target.exists():
+        raise NotFound(t("files.not_found"))
+    if not target.is_dir():
+        raise ValidationError("Not a directory", code="not_a_directory")
+
+    if target.resolve() == root:
+        download_name = f"{FILES_LABEL}.zip"
+        arc_root = ""
+    else:
+        download_name = f"{_safe_filename(target.name)}.zip"
+        arc_root = target.name
+
+    buf: BinaryIO = tempfile.SpooledTemporaryFile(max_size=_ZIP_SPOOL_BYTES)
+    entries = 0
+    total_bytes = 0
+    try:
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            # Keep empty folders representable.
+            if arc_root:
+                zf.writestr(arc_root.rstrip("/") + "/", b"")
+            stack = [target]
+            while stack:
+                current = stack.pop()
+                try:
+                    with os.scandir(current) as it:
+                        children = list(it)
+                except OSError as exc:
+                    raise Forbidden(t("files.forbidden")) from exc
+                for entry in children:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        child = Path(entry.path)
+                        # Stay under the bot root even if a link sneaks through.
+                        child.resolve().relative_to(root)
+                        rel_inside = child.relative_to(target).as_posix()
+                        arcname = (
+                            f"{arc_root}/{rel_inside}" if arc_root else rel_inside
+                        )
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(child)
+                            zf.writestr(arcname.rstrip("/") + "/", b"")
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        entries += 1
+                        if entries > MAX_ZIP_ENTRIES:
+                            raise ValidationError(
+                                f"Folder has more than {MAX_ZIP_ENTRIES} files",
+                                code="zip_too_many",
+                            )
+                        size = entry.stat(follow_symlinks=False).st_size
+                        total_bytes += size
+                        if total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES:
+                            raise ValidationError(
+                                "Folder is too large to zip",
+                                code="zip_too_large",
+                            )
+                        zf.write(child, arcname)
+                    except ValueError as exc:
+                        raise Forbidden(t("files.forbidden")) from exc
+                    except OSError:
+                        continue
+        buf.seek(0)
+    except Exception:
+        buf.close()
+        raise
+    return buf, download_name
 
 
 # Text read/write for the agent (Pi files_* tools). Binary stays on download/upload.

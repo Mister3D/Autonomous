@@ -9,14 +9,13 @@
   >
     <div class="files-head">
       <nav class="files-crumb" aria-label="files">
-      <button
+        <button
           type="button"
           class="crumb root"
           :class="{
             active: path === '.',
             'drop-over': dropOver === '.',
           }"
-          title="~/files"
           aria-label="~/files"
           @click="goRoot"
           @dragenter.prevent.stop="onTargetEnter('.')"
@@ -38,7 +37,6 @@
               active: i === crumbs.length - 1,
               'drop-over': dropOver === seg.path,
             }"
-            :title="seg.name"
             @click="goPath(seg.path)"
             @dragenter.prevent.stop="onTargetEnter(seg.path)"
             @dragover.prevent.stop="onTargetOver(seg.path)"
@@ -50,39 +48,89 @@
         </template>
       </nav>
       <div class="files-actions">
-        <UiButton
-          class="file-action"
-          icon-only
-          type="button"
-          :disabled="busy"
-          :title="t('files.mkdir')"
-          :aria-label="t('files.mkdir')"
-          @click="startMkdir"
+        <span
+          ref="zipWrap"
+          class="file-action-wrap"
+          :class="{ 'tip-open': tipKey === 'zip' }"
+          @pointerenter="showTip('zip', zipWrap)"
+          @pointerleave="hideTip"
+          @focusin="showTip('zip', zipWrap)"
+          @focusout="hideTip"
         >
-          <template #icon>
-            <svg class="fi" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3.5 9.2V7.1A1.6 1.6 0 0 1 5.1 5.5h4l1.5 1.6h8.3A1.6 1.6 0 0 1 20.5 8.7v1" />
-              <path d="M3.5 10h17l-1.1 7.2a1.6 1.6 0 0 1-1.6 1.3H6.2a1.6 1.6 0 0 1-1.6-1.3L3.5 10Z" />
-              <path d="M12 12.2v5M9.5 14.7h5" />
-            </svg>
-          </template>
-        </UiButton>
-        <UiButton
-          class="file-action"
-          icon-only
-          type="button"
-          :disabled="busy"
-          :title="uploading ? t('files.uploading') : t('files.upload')"
-          :aria-label="uploading ? t('files.uploading') : t('files.upload')"
-          @click="pickFiles"
+          <UiButton
+            class="file-action"
+            icon-only
+            type="button"
+            :disabled="busy"
+            :aria-label="t('files.downloadZip')"
+            @click="downloadZip"
+          >
+            <template #icon>
+              <!-- Archive + zipper — clearer than a “ZIP” chip at 22px. -->
+              <svg class="fi fi-zip" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 3.6h6.8L18.4 8.2V19a1.4 1.4 0 0 1-1.4 1.4H7A1.4 1.4 0 0 1 5.6 19V5A1.4 1.4 0 0 1 7 3.6Z" />
+                <path d="M13.8 3.6V7.4c0 .55.45 1 1 1h3.6" />
+                <path class="fi-zip-track" d="M11.2 9.2v8.6" />
+                <path class="fi-zip-teeth" d="M9.9 10.4h2.6M9.9 12.2h2.6M9.9 14h2.6M9.9 15.8h2.6" />
+                <circle class="fi-zip-pull" cx="11.2" cy="18.2" r="1.15" />
+              </svg>
+            </template>
+          </UiButton>
+        </span>
+        <span
+          ref="mkdirWrap"
+          class="file-action-wrap"
+          :class="{ 'tip-open': tipKey === 'mkdir' }"
+          @pointerenter="showTip('mkdir', mkdirWrap)"
+          @pointerleave="hideTip"
+          @focusin="showTip('mkdir', mkdirWrap)"
+          @focusout="hideTip"
         >
-          <template #icon>
-            <svg class="fi" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 15.5V5.5M8.5 9 12 5.5 15.5 9" />
-              <path d="M5 16.5v1.3A1.7 1.7 0 0 0 6.7 19.5h10.6a1.7 1.7 0 0 0 1.7-1.7v-1.3" />
-            </svg>
-          </template>
-        </UiButton>
+          <UiButton
+            class="file-action"
+            icon-only
+            type="button"
+            :disabled="busy"
+            :aria-label="t('files.mkdir')"
+            @click="startMkdir"
+          >
+            <template #icon>
+              <!-- Folder + accent “+” badge — reads clearly at 22px. -->
+              <svg class="fi fi-mkdir" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3.2 8.6V7a1.5 1.5 0 0 1 1.5-1.5h3.7l1.35 1.45H15.2A1.5 1.5 0 0 1 16.7 8.5" />
+                <path d="M3.2 9.3h13.5l-.9 8.1A1.4 1.4 0 0 1 14.4 18.7H5a1.4 1.4 0 0 1-1.4-1.3L3.2 9.3Z" />
+                <circle class="fi-mkdir-badge" cx="18.4" cy="17.2" r="4.4" />
+                <path class="fi-mkdir-plus" d="M18.4 15.3v3.8M16.5 17.2h3.8" />
+              </svg>
+            </template>
+          </UiButton>
+        </span>
+        <span
+          ref="uploadWrap"
+          class="file-action-wrap"
+          :class="{ 'tip-open': tipKey === 'upload' }"
+          @pointerenter="showTip('upload', uploadWrap)"
+          @pointerleave="hideTip"
+          @focusin="showTip('upload', uploadWrap)"
+          @focusout="hideTip"
+        >
+          <UiButton
+            class="file-action"
+            icon-only
+            type="button"
+            :disabled="busy"
+            :aria-label="uploading ? t('files.uploading') : t('files.upload')"
+            @click="pickFiles"
+          >
+            <template #icon>
+              <!-- Arrow into the tray = send files to the server (not a “download” up-arrow). -->
+              <svg class="fi" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 4.8v11M8.2 12.2 12 16 15.8 12.2" />
+                <path d="M5 17.2v1.2A1.6 1.6 0 0 0 6.6 20h10.8a1.6 1.6 0 0 0 1.6-1.6v-1.2" />
+              </svg>
+            </template>
+          </UiButton>
+        </span>
         <input
           ref="fileInput"
           type="file"
@@ -91,6 +139,15 @@
           @change="onFileInput"
         />
       </div>
+      <Teleport to="body">
+        <span
+          v-if="tipKey"
+          ref="tipEl"
+          class="file-action-tip"
+          role="tooltip"
+          :style="tipStyle"
+        >{{ tipLabel }}</span>
+      </Teleport>
     </div>
 
     <form v-if="mkdirOpen" class="mkdir-form" @submit.prevent="submitMkdir">
@@ -168,9 +225,9 @@
           :class="{ 'tip-open': nameTip === e.path }"
           :aria-label="fileTitle(e)"
           @click="open(e)"
-          @pointerenter="nameTip = e.path"
+          @pointerenter="onNameEnter(e, $event)"
           @pointerleave="nameTip = ''"
-          @focus="nameTip = e.path"
+          @focus="onNameEnter(e, $event)"
           @blur="nameTip = ''"
         >
           <span class="file-ico" :class="e.is_dir ? 'is-dir' : 'is-file'" aria-hidden="true">
@@ -201,16 +258,24 @@
             :disabled="busy"
             @confirm="confirmDelete(e)"
           />
-          <UiIconButton
+          <span
             v-else
-            icon="trash"
-            danger
-            size-variant="file"
-            :label="t('files.delete')"
-            :title="t('files.delete')"
-            :disabled="busy"
-            @click="armDelete(e)"
-          />
+            class="file-action-wrap"
+            :class="{ 'tip-open': tipKey === `del:${e.path}` }"
+            @pointerenter="showTip(`del:${e.path}`, $event.currentTarget)"
+            @pointerleave="hideTip"
+            @focusin="showTip(`del:${e.path}`, $event.currentTarget)"
+            @focusout="hideTip"
+          >
+            <UiIconButton
+              icon="trash"
+              danger
+              size-variant="file"
+              :label="t('files.delete')"
+              :disabled="busy"
+              @click="armDelete(e)"
+            />
+          </span>
         </div>
       </li>
     </ul>
@@ -246,7 +311,77 @@ const mkdirInput = ref(null);
 const armedDelete = ref("");
 /** Custom hover tip (full name) — never browser ``title``. */
 const nameTip = ref("");
+/** One teleported tip for head actions / delete — never browser ``title``. */
+const tipKey = ref("");
+const tipStyle = ref({});
+const tipEl = ref(null);
+const zipWrap = ref(null);
+const mkdirWrap = ref(null);
+const uploadWrap = ref(null);
+let tipAnchor = null;
 let dragDepth = 0;
+
+const tipLabel = computed(() => {
+  const key = tipKey.value;
+  if (key === "zip") return t("files.downloadZip");
+  if (key === "mkdir") return t("files.mkdir");
+  if (key === "upload") return uploading.value ? t("files.uploading") : t("files.upload");
+  if (key.startsWith("del:")) return t("files.delete");
+  return "";
+});
+
+/** Tip only when the visible label is ellipsized — never for fully readable names. */
+function isLabelTruncated(btn) {
+  const label = btn?.querySelector?.(".file-label");
+  if (!label) return false;
+  return label.scrollWidth > label.clientWidth + 1;
+}
+
+function onNameEnter(e, ev) {
+  if (!isLabelTruncated(ev.currentTarget)) {
+    nameTip.value = "";
+    return;
+  }
+  nameTip.value = e.path;
+}
+
+function placeTip() {
+  const el = tipAnchor;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const pad = 8;
+  tipStyle.value = {
+    top: `${r.bottom + 8}px`,
+    right: `${Math.max(pad, window.innerWidth - r.right)}px`,
+    left: "auto",
+  };
+  nextTick(() => {
+    const tip = tipEl.value;
+    if (!tip) return;
+    const tr = tip.getBoundingClientRect();
+    const next = { ...tipStyle.value };
+    if (tr.left < pad) {
+      next.left = `${pad}px`;
+      next.right = "auto";
+    }
+    if (tr.bottom > window.innerHeight - pad) {
+      next.top = `${Math.max(pad, r.top - 8 - tr.height)}px`;
+    }
+    tipStyle.value = next;
+  });
+}
+
+function showTip(key, wrap) {
+  tipKey.value = key;
+  tipAnchor = wrap?.value ?? wrap ?? null;
+  placeTip();
+}
+
+function hideTip() {
+  tipKey.value = "";
+  tipAnchor = null;
+  tipStyle.value = {};
+}
 let reloadTimer = 0;
 let loadGen = 0;
 
@@ -325,9 +460,20 @@ function download(e) {
   a.remove();
 }
 
+function downloadZip() {
+  const url = api.zipUrl(props.bot.name, path.value || ".");
+  const a = document.createElement("a");
+  a.href = url;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 function clearTips() {
   armedDelete.value = "";
   nameTip.value = "";
+  hideTip();
 }
 
 function open(e) {

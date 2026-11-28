@@ -1,13 +1,14 @@
 """Path traversal + agent text read/write + share/attach under ~/files."""
 
 import io
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from autonomous.services import bots as bots_svc
 from autonomous.services import files as files_svc
-from autonomous.services.errors import AutonomousError, Forbidden, NotFound
+from autonomous.services.errors import AutonomousError, Forbidden, NotFound, ValidationError
 
 
 def test_path_traversal(home):
@@ -229,3 +230,43 @@ def test_share_and_attach_have_no_size_cap(home):
     attached = files_svc.attach_file("fbig", "big.pdf", home=home)
     assert attached["ok"] is True
     assert attached["bytes"] > 25 * 1024 * 1024
+
+
+def test_zip_directory_and_api(home, auth_client):
+    bots_svc.create_bot("fzip", slug="fzip", home=home)
+    root = home / "bots" / "fzip" / "home"
+    folder = root / "test"
+    folder.mkdir()
+    (folder / "a.txt").write_text("hello", encoding="utf-8")
+    nested = folder / "sub"
+    nested.mkdir()
+    (nested / "b.txt").write_text("world", encoding="utf-8")
+    # Symlink must be skipped (and must not escape).
+    (folder / "link.txt").symlink_to("a.txt")
+
+    buf, name = files_svc.zip_directory("fzip", "test", home=home)
+    try:
+        assert name == "test.zip"
+        with zipfile.ZipFile(buf) as zf:
+            names = set(zf.namelist())
+            assert "test/a.txt" in names
+            assert "test/sub/b.txt" in names
+            assert "test/link.txt" not in names
+            assert zf.read("test/a.txt") == b"hello"
+    finally:
+        buf.close()
+
+    with pytest.raises(ValidationError) as exc:
+        files_svc.zip_directory("fzip", "test/a.txt", home=home)
+    assert exc.value.code == "not_a_directory"
+
+    r = auth_client.get("/api/v1/bots/fzip/files/zip?path=test")
+    assert r.status_code == 200
+    assert r.content_type.startswith("application/zip")
+    assert "test.zip" in (r.headers.get("Content-Disposition") or "")
+    with zipfile.ZipFile(io.BytesIO(r.data)) as zf:
+        assert zf.read("test/a.txt") == b"hello"
+
+    root_zip = auth_client.get("/api/v1/bots/fzip/files/zip?path=.")
+    assert root_zip.status_code == 200
+    assert "files.zip" in (root_zip.headers.get("Content-Disposition") or "")

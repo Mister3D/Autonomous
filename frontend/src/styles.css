@@ -3087,9 +3087,10 @@ label.muted,
 
 .files-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 38px;
 }
 
 .files-crumb {
@@ -3133,6 +3134,46 @@ label.muted,
   gap: 0.3rem;
 }
 
+.file-action-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+/* Lift the whole wrap so the tip paints above sibling file-action buttons
+   (they come later in the DOM and would otherwise cover the bubble). */
+.file-action-wrap.tip-open {
+  z-index: 40;
+}
+
+/* Teleported to body (fixed) so it sits above the conversation card and is not
+   clipped by .inspector-body overflow. Coordinates come from placeZipTip(). */
+.file-action-tip {
+  position: fixed;
+  z-index: 10000;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.28rem 0.55rem;
+  border-radius: 8px;
+  background: #1c1c1e;
+  color: #f5f5f7;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.file-action-tip::after {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  right: 0.85rem;
+  border: 5px solid transparent;
+  border-bottom-color: #1c1c1e;
+}
+
 .file-action {
   display: inline-flex;
   align-items: center;
@@ -3143,13 +3184,58 @@ label.muted,
 
 .file-action.icon-only,
 .file-action.is-icon-only {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   padding: 0;
 }
 
+.file-action.is-icon-only .ui-btn-icon {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* Override .library .fi (16px) — head actions need a clearer glyph. */
 .file-action .fi {
+  width: 20px;
+  height: 20px;
   color: var(--accent-2);
+}
+
+.file-action .fi.fi-mkdir,
+.file-action .fi.fi-zip {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+
+.file-action .fi.fi-mkdir .fi-mkdir-badge {
+  fill: var(--accent-2);
+  stroke: var(--bg-elev, #fff);
+  stroke-width: 1.6;
+}
+
+.file-action .fi.fi-mkdir .fi-mkdir-plus {
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.file-action .fi.fi-zip .fi-zip-track {
+  stroke: var(--accent-2);
+  stroke-width: 1.6;
+}
+
+.file-action .fi.fi-zip .fi-zip-teeth {
+  stroke: var(--accent-2);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.file-action .fi.fi-zip .fi-zip-pull {
+  fill: var(--accent-2);
+  stroke: none;
 }
 
 .mkdir-form {
