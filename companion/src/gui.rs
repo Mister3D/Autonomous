@@ -4,9 +4,56 @@ use crate::config::{self, Config, McpServer};
 use crate::update;
 use crate::tunnel::{self, Command, Status};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// Notify prefs + inbox queue readable from the tunnel bridge (egui may be frozen while SW_HIDE).
+struct LiveNotify {
+    badge: AtomicBool,
+    toast: AtomicBool,
+    sound: AtomicBool,
+    persist: AtomicBool,
+    attention: AtomicBool,
+    instance_url: Mutex<String>,
+    /// Alerts already toasted by the bridge; merged into `local_inbox` on the next egui frame.
+    queued: Mutex<Vec<InboxItem>>,
+}
+
+impl LiveNotify {
+    fn new(config: &Config) -> Arc<Self> {
+        let live = Arc::new(Self {
+            badge: AtomicBool::new(config.notify_badge),
+            toast: AtomicBool::new(config.notify_toast),
+            sound: AtomicBool::new(config.notify_sound),
+            persist: AtomicBool::new(config.persistent_notifications),
+            attention: AtomicBool::new(false),
+            instance_url: Mutex::new(config.instance_url.clone()),
+            queued: Mutex::new(Vec::new()),
+        });
+        live
+    }
+
+    fn sync_from(&self, config: &Config) {
+        self.badge.store(config.notify_badge, Ordering::Relaxed);
+        self.toast.store(config.notify_toast, Ordering::Relaxed);
+        self.sound.store(config.notify_sound, Ordering::Relaxed);
+        self.persist
+            .store(config.persistent_notifications, Ordering::Relaxed);
+        if let Ok(mut url) = self.instance_url.lock() {
+            *url = config.instance_url.clone();
+        }
+    }
+
+    fn take_queued(&self) -> Vec<InboxItem> {
+        self.queued
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+}
 
 struct Texts {
     title: &'static str,
@@ -26,13 +73,12 @@ struct Texts {
     kicker: &'static str,
     url_lead: &'static str,
     name_required: &'static str,
-    options_lead: &'static str,
     mcp_name: &'static str,
     mcp_cmd: &'static str,
     mcp_args: &'static str,
     remove: &'static str,
     mcp_empty: &'static str,
-    steps: [&'static str; 4],
+    steps: [&'static str; 3],
     notify_title: &'static str,
     notify_badge: &'static str,
     notify_toast: &'static str,
@@ -79,13 +125,12 @@ fn texts() -> Texts {
             kicker: "AUTONOMOUS",
             url_lead: "Indique l'adresse que ce PC peut joindre.",
             name_required: "Donne un nom à cet ordinateur.",
-            options_lead: "Tu pourras changer ça plus tard.",
             mcp_name: "Nom",
             mcp_cmd: "Commande",
             mcp_args: "Arguments",
             remove: "Retirer",
             mcp_empty: "Aucun serveur MCP.",
-            steps: ["Lien", "Code", "Options", "Actif"],
+            steps: ["Lien", "Code", "Actif"],
             notify_title: "Notifications",
             notify_badge: "Pastille sur l'icône près de l'horloge",
             notify_toast: "Message à l'écran",
@@ -129,13 +174,12 @@ fn texts() -> Texts {
             kicker: "AUTONOMOUS",
             url_lead: "Use the address this PC can reach.",
             name_required: "Give this computer a name.",
-            options_lead: "You can change this later.",
             mcp_name: "Name",
             mcp_cmd: "Command",
             mcp_args: "Arguments",
             remove: "Remove",
             mcp_empty: "No MCP server.",
-            steps: ["Link", "Code", "Options", "Live"],
+            steps: ["Link", "Code", "Live"],
             notify_title: "Notifications",
             notify_badge: "Badge on the icon by the clock",
             notify_toast: "Message on screen",
@@ -178,6 +222,17 @@ struct InboxItem {
     local: bool,
 }
 
+fn inbox_card_body(item: &InboxItem) -> String {
+    crate::inbox_display::card_body(
+        &item.kind,
+        item.local,
+        &item.title,
+        &item.body,
+        &item.label,
+        &item.bot,
+    )
+}
+
 fn sys_locale() -> String {
     std::env::var("LANG")
         .or_else(|_| std::env::var("LC_ALL"))
@@ -195,7 +250,6 @@ fn sys_locale() -> String {
 enum Step {
     Url,
     Code,
-    Options,
     Run,
 }
 
@@ -238,7 +292,6 @@ pub struct CompanionApp {
     pair_rx: Option<Receiver<PairEvent>>,
     cmd_tx: Option<Sender<Command>>,
     status_rx: Option<Receiver<Status>>,
-    tray: Option<tray_icon::TrayIcon>,
     /// Must stay alive — dropping muda items disables the tray menu on Windows.
     _tray_open_item: Option<tray_icon::menu::MenuItem>,
     _tray_quit_item: Option<tray_icon::menu::MenuItem>,
@@ -255,6 +308,11 @@ pub struct CompanionApp {
     pending_rx: Option<Receiver<Vec<PendingItem>>>,
     /// Local notify_user / test alerts until the user opens them.
     local_inbox: Vec<InboxItem>,
+    /// Shared with the tunnel bridge + tray pump (works while the window is SW_HIDE).
+    live: Arc<LiveNotify>,
+    /// Cloned into the tunnel bridge to wake egui after an alert (may still be frozen under SW_HIDE).
+    egui_ctx: egui::Context,
+    tray: Option<tray_icon::TrayIcon>,
     blink_on: bool,
     last_blink: Instant,
     window_mode: WindowMode,
@@ -267,6 +325,7 @@ impl CompanionApp {
         let config = config::load();
         let paired = !config.device_token.is_empty();
         let (click_tx, click_rx) = mpsc::channel();
+        let live = LiveNotify::new(&config);
         let mut app = Self {
             texts: texts(),
             name: config::default_device_name(),
@@ -278,7 +337,6 @@ impl CompanionApp {
             pair_rx: None,
             cmd_tx: None,
             status_rx: None,
-            tray: None,
             _tray_open_item: None,
             _tray_quit_item: None,
             tray_rx: None,
@@ -292,6 +350,9 @@ impl CompanionApp {
             pending_waits: Vec::new(),
             pending_rx: None,
             local_inbox: Vec::new(),
+            live,
+            egui_ctx: ctx.clone(),
+            tray: None,
             blink_on: false,
             last_blink: Instant::now(),
             window_mode: WindowMode::Settings,
@@ -361,6 +422,7 @@ impl CompanionApp {
         self.tray_rx = Some(tray_rx);
         // While the window is hidden, eframe may stop calling update() — pump tray
         // events on a side thread and wake egui so Open/Quit still work.
+        // (TrayIcon is !Send — icon blink stays on the egui thread via tick_blink.)
         thread::spawn(move || {
             use tray_icon::menu::MenuEvent;
             use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -409,10 +471,6 @@ impl CompanionApp {
         open_url(&self.config, url);
     }
 
-    fn present_alert(&mut self, title: &str, body: &str, bot: &str) {
-        self.fire_alert(title, body, bot, false);
-    }
-
     fn test_notification(&mut self) {
         if !self.config.notify_badge && !self.config.notify_toast && !self.config.notify_sound {
             self.note = self.texts.notify_off.into();
@@ -427,11 +485,8 @@ impl CompanionApp {
     }
 
     fn fire_alert(&mut self, title: &str, body: &str, bot: &str, report: bool) {
-        self.note = if body.is_empty() {
-            title.to_string()
-        } else {
-            format!("{title} — {body}")
-        };
+        // Settings → Test notification (window is open). Tunnel alerts use deliver_alert_now.
+        self.live.sync_from(&self.config);
         let open = config::discussion_url(&self.config.instance_url, bot);
         if !open.is_empty() {
             self.alert_url = open.clone();
@@ -440,9 +495,8 @@ impl CompanionApp {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
             .unwrap_or(0);
-        let id = format!("notify:{bot}:{now_ms}");
         self.local_inbox.push(InboxItem {
-            id,
+            id: format!("notify:{bot}:{now_ms}"),
             bot: bot.to_string(),
             label: bot.to_string(),
             kind: "notify".into(),
@@ -453,10 +507,14 @@ impl CompanionApp {
             } else {
                 open.clone()
             },
-            // Lexicographic ISO-ish stamp so local notifies sort with server cards.
             created_at: format!("{now_ms:020}"),
             local: true,
         });
+        self.note = if body.is_empty() {
+            title.to_string()
+        } else {
+            format!("{title} — {body}")
+        };
         if self.config.notify_badge {
             self.alert = true;
             self.refresh_tray_attention();
@@ -550,6 +608,7 @@ impl CompanionApp {
 
     fn refresh_tray_attention(&mut self) {
         let attention = self.has_attention();
+        self.live.attention.store(attention, Ordering::Relaxed);
         if !attention {
             self.blink_on = false;
             self.alert = false;
@@ -601,8 +660,13 @@ impl CompanionApp {
         let (tx, rx) = mpsc::channel();
         self.pending_rx = Some(rx);
         let config = self.config.clone();
+        let live = Arc::clone(&self.live);
         thread::spawn(move || loop {
             let items = api::pending(&config).unwrap_or_default();
+            // Blink even while egui is frozen (SW_HIDE) — drain_pending may lag.
+            if live.badge.load(Ordering::Relaxed) && !items.is_empty() {
+                live.attention.store(true, Ordering::Relaxed);
+            }
             if tx.send(items).is_err() {
                 break;
             }
@@ -782,9 +846,42 @@ impl CompanionApp {
             return;
         }
         let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (raw_tx, raw_rx) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
         let config = self.config.clone();
-        thread::spawn(move || tunnel::serve(config, cmd_rx, status_tx));
+        thread::spawn(move || tunnel::serve(config, cmd_rx, raw_tx));
+        // Bridge: toast / sound / inbox queue immediately — egui `update()` may not
+        // run while the window is SW_HIDE, so drain_status alone is not enough.
+        let live = Arc::clone(&self.live);
+        let click_tx = self.click_tx.clone();
+        let toast_open = self.texts.toast_open;
+        let toast_dismiss = self.texts.toast_dismiss;
+        let egui_ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            while let Ok(event) = raw_rx.recv() {
+                if let Status::Alert {
+                    ref title,
+                    ref body,
+                    ref bot,
+                } = event
+                {
+                    deliver_alert_now(
+                        &live,
+                        title,
+                        body,
+                        bot,
+                        click_tx.clone(),
+                        (toast_open, toast_dismiss),
+                    );
+                    #[cfg(windows)]
+                    win_wake_hidden_window();
+                    egui_ctx.request_repaint();
+                }
+                if status_tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
         self.cmd_tx = Some(cmd_tx);
         self.status_rx = Some(status_rx);
         self.spawn_update();
@@ -898,22 +995,15 @@ impl CompanionApp {
 
     fn drain_clicks(&mut self) {
         while let Ok(url) = self.click_rx.try_recv() {
-            let item = self
-                .inbox_items()
-                .into_iter()
-                .find(|i| i.url == url)
-                .unwrap_or(InboxItem {
-                    id: format!("click:{url}"),
-                    bot: String::new(),
-                    label: String::new(),
-                    kind: "notify".into(),
-                    title: String::new(),
-                    body: String::new(),
-                    url: url.clone(),
-                    created_at: String::new(),
-                    local: true,
-                });
-            self.open_inbox_item(&item);
+            // Toast handler already shell_open'd (egui may be frozen); just clear the card.
+            self.local_inbox.retain(|i| i.url != url);
+            if self.alert_url == url {
+                self.alert_url.clear();
+            }
+            if self.local_inbox.is_empty() && self.pending_waits.is_empty() {
+                self.alert = false;
+            }
+            self.refresh_tray_attention();
         }
     }
 
@@ -944,9 +1034,35 @@ impl CompanionApp {
                     self.pending_rx = None;
                 }
                 Status::Note(message) => self.error = message,
-                Status::Alert { title, body, bot } => self.present_alert(&title, &body, &bot),
+                // Toast already fired by the tunnel bridge; only sync the inbox.
+                Status::Alert { .. } => {}
             }
         }
+        self.merge_bridged_alerts();
+    }
+
+    fn merge_bridged_alerts(&mut self) {
+        let queued = self.live.take_queued();
+        if queued.is_empty() {
+            return;
+        }
+        for item in queued {
+            if !item.url.is_empty() {
+                self.alert_url = item.url.clone();
+            }
+            self.note = if item.body.is_empty() {
+                item.title.clone()
+            } else if item.title.is_empty() {
+                item.body.clone()
+            } else {
+                format!("{} — {}", item.title, item.body)
+            };
+            self.local_inbox.push(item);
+        }
+        if self.config.notify_badge {
+            self.alert = true;
+        }
+        self.refresh_tray_attention();
     }
 
     fn save_options(&mut self) {
@@ -1041,6 +1157,22 @@ fn win_hide_main_window() {
     if !hwnd.is_null() {
         unsafe {
             ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// Nudge the hidden main window's message loop without showing it (so egui can drain alerts).
+#[cfg(windows)]
+fn win_wake_hidden_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn PostMessageW(hwnd: *mut std::ffi::c_void, msg: u32, w: usize, l: isize) -> i32;
+    }
+    const WM_NULL: u32 = 0;
+    let hwnd = win_find_main_hwnd();
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
         }
     }
 }
@@ -1381,6 +1513,61 @@ fn shade(disc: f32, letter: f32, alert: bool, nx: f32, ny: f32, size: f32) -> (f
     (red, green, blue, alpha)
 }
 
+/// Deliver a companion notify without waiting for egui (window may be SW_HIDE).
+fn deliver_alert_now(
+    live: &LiveNotify,
+    title: &str,
+    body: &str,
+    bot: &str,
+    clicks: Sender<String>,
+    labels: (&'static str, &'static str),
+) {
+    let instance = live
+        .instance_url
+        .lock()
+        .map(|u| u.clone())
+        .unwrap_or_default();
+    let open = config::discussion_url(&instance, bot);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let url = if open.is_empty() {
+        instance.trim().trim_end_matches('/').to_string()
+    } else {
+        open.clone()
+    };
+    let item = InboxItem {
+        id: format!("notify:{bot}:{now_ms}"),
+        bot: bot.to_string(),
+        label: bot.to_string(),
+        kind: "notify".into(),
+        title: title.to_string(),
+        body: body.to_string(),
+        url,
+        created_at: format!("{now_ms:020}"),
+        local: true,
+    };
+    if let Ok(mut q) = live.queued.lock() {
+        q.push(item);
+    }
+    if live.badge.load(Ordering::Relaxed) {
+        live.attention.store(true, Ordering::Relaxed);
+    }
+    let toast = live.toast.load(Ordering::Relaxed);
+    let sound = live.sound.load(Ordering::Relaxed);
+    let persist = live.persist.load(Ordering::Relaxed);
+    if toast {
+        let title = title.to_string();
+        let body = body.to_string();
+        thread::spawn(move || {
+            let _ = show_toast(&title, &body, sound, persist, labels, open, clicks);
+        });
+    } else if sound {
+        ding();
+    }
+}
+
 fn show_toast(
     title: &str,
     body: &str,
@@ -1430,6 +1617,8 @@ fn show_toast(
                 _ => false,
             };
             if response.is_default_action() || open_clicked {
+                // Don't wait for egui (may be SW_HIDE): open now, and enqueue for inbox cleanup.
+                shell_open(&open);
                 let _ = clicks.send(open.clone());
             }
         });
@@ -1704,8 +1893,10 @@ fn web_button(ui: &mut egui::Ui, label: &str, kind: Btn, width: Option<f32>) -> 
 impl eframe::App for CompanionApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(200));
+        self.live.sync_from(&self.config);
         self.drain_pair();
         self.drain_status();
+        self.merge_bridged_alerts();
         self.drain_pending();
         self.drain_clicks();
         self.tick_blink();
@@ -1768,7 +1959,6 @@ impl eframe::App for CompanionApp {
                             match self.step {
                                 Step::Url => self.ui_url(ui),
                                 Step::Code => self.ui_code(ui),
-                                Step::Options => self.ui_options(ui),
                                 Step::Run => self.ui_run(ui),
                             }
                             ui.add_space(16.0);
@@ -1805,10 +1995,9 @@ impl CompanionApp {
         let current = match self.step {
             Step::Url => 0,
             Step::Code => 1,
-            Step::Options => 2,
-            Step::Run => 3,
+            Step::Run => 2,
         };
-        ui.columns(4, |cols| {
+        ui.columns(3, |cols| {
             for (index, col) in cols.iter_mut().enumerate() {
                 let on = index <= current;
                 let (rect, _) =
@@ -1887,32 +2076,6 @@ impl CompanionApp {
         });
     }
 
-    fn ui_options(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(self.texts.options_lead).color(MUTED));
-        ui.add_space(8.0);
-        show_card(ui, |ui| {
-            ui.label(egui::RichText::new(self.texts.notify_title).strong().color(INK));
-            ui.checkbox(&mut self.config.notify_badge, self.texts.notify_badge);
-            ui.checkbox(&mut self.config.notify_toast, self.texts.notify_toast);
-            ui.checkbox(&mut self.config.notify_sound, self.texts.notify_sound);
-            ui.checkbox(&mut self.config.persistent_notifications, self.texts.notify_persist);
-            ui.label(egui::RichText::new(self.texts.notify_persist_help).color(MUTED).size(13.0));
-            ui.add_space(8.0);
-            if web_button(ui, self.texts.notify_test, Btn::Normal, Some(ui.available_width()))
-                .clicked()
-            {
-                self.test_notification();
-            }
-        });
-        self.launch_row(ui);
-        ui.add_space(12.0);
-        self.mcp_editor(ui);
-        ui.add_space(16.0);
-        if self.primary(ui, self.texts.save).clicked() {
-            self.save_options();
-        }
-    }
-
     fn ui_pending_inbox(&mut self, ui: &mut egui::Ui) {
         let items = self.inbox_items();
         // No section title — just the notification cards, or a centered empty line.
@@ -1928,19 +2091,15 @@ impl CompanionApp {
         }
         let mut open_id: Option<String> = None;
         for item in &items {
-            let kind = self.kind_label(&item.kind).to_string();
-            let head = if item.label.is_empty() {
-                kind.clone()
+            // Line 1 = bot name only; line 2 = the payload (notify message, or wait prompt).
+            let head = if !item.label.is_empty() {
+                item.label.clone()
+            } else if !item.bot.is_empty() {
+                item.bot.clone()
             } else {
-                format!("{} · {}", item.label, kind)
+                self.kind_label(&item.kind).to_string()
             };
-            let body = if item.body.is_empty() {
-                item.title.clone()
-            } else if item.title.is_empty() {
-                item.body.clone()
-            } else {
-                format!("{} — {}", item.title, item.body)
-            };
+            let body = inbox_card_body(item);
             // Whole card opens the conversation (reuse hub tab via focus_open).
             let id = ui.id().with(("inbox", item.id.as_str()));
             let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());

@@ -4,6 +4,7 @@
 mod api;
 mod autostart;
 mod config;
+mod inbox_display;
 mod update;
 mod mcp;
 mod proto;
