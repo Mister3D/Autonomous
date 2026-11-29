@@ -100,8 +100,8 @@ fn texts() -> Texts {
             launch_at_login_help: "Démarre avec ta session Windows, Linux ou macOS. Le compagnon a besoin du bureau, donc pas avant la connexion.",
             toast_open: "Ouvrir",
             toast_dismiss: "Fermer",
-            pending_title: "En attente de toi",
-            pending_empty: "Rien en attente.",
+            pending_title: "Notifications",
+            pending_empty: "Aucune notification.",
             pending_open: "Ouvrir la conversation",
             kind_approval: "Confirmation",
             kind_clarify: "Question",
@@ -150,8 +150,8 @@ fn texts() -> Texts {
             launch_at_login_help: "Starts with your Windows, Linux, or macOS session. The companion needs the desktop, so it does not run before you sign in.",
             toast_open: "Open",
             toast_dismiss: "Dismiss",
-            pending_title: "Waiting for you",
-            pending_empty: "Nothing pending.",
+            pending_title: "Notifications",
+            pending_empty: "No notifications.",
             pending_open: "Open conversation",
             kind_approval: "Approval",
             kind_clarify: "Question",
@@ -655,34 +655,72 @@ impl CompanionApp {
     }
 
     fn place_flyout(&self, ctx: &egui::Context) {
-        let margin = 12.0_f32;
-        let (x, y) = if let Some([_l, _t, right, bottom]) = win_work_area() {
-            (
-                right as f32 - FLYOUT_W - margin,
-                bottom as f32 - FLYOUT_H - margin,
-            )
-        } else {
-            let screen = ctx.screen_rect();
-            (screen.right() - FLYOUT_W - margin, screen.bottom() - FLYOUT_H - margin)
-        };
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(FLYOUT_W, FLYOUT_H)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-            x.max(0.0),
-            y.max(0.0),
+        // Title bar + close (X), but not resizable / maximizable / movable.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+            FLYOUT_W, FLYOUT_H,
         )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            FLYOUT_W, FLYOUT_H,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+
+        #[cfg(windows)]
+        if win_pin_flyout_bottom_right(FLYOUT_W, FLYOUT_H, 12) {
+            return;
+        }
+
+        let margin = 12.0_f32;
+        let ppp = ctx.pixels_per_point().max(0.5);
+        let (left, top, right, bottom) = if let Some([l, t, r, b]) = win_work_area() {
+            (l as f32 / ppp, t as f32 / ppp, r as f32 / ppp, b as f32 / ppp)
+        } else {
+            let screen = ctx
+                .input(|i| i.viewport().monitor_size)
+                .unwrap_or(egui::vec2(1920.0, 1080.0));
+            (0.0, 0.0, screen.x, screen.y)
+        };
+        // Approximate title-bar height so the outer frame stays in the work area.
+        let chrome = 32.0;
+        let x = (right - FLYOUT_W - margin).max(left + margin);
+        let y = (bottom - FLYOUT_H - chrome - margin).max(top + margin);
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
     }
 
     fn place_settings(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+            420.0, 560.0,
+        )));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
             SETTINGS_W,
             SETTINGS_H,
         )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+        #[cfg(windows)]
+        {
+            let hwnd = win_find_main_hwnd();
+            if !hwnd.is_null() {
+                win_apply_settings_chrome(hwnd);
+            }
+        }
+        let ppp = ctx.pixels_per_point().max(0.5);
         if let Some([left, top, right, bottom]) = win_work_area() {
-            let x = left as f32 + ((right - left) as f32 - SETTINGS_W) * 0.5;
-            let y = top as f32 + ((bottom - top) as f32 - SETTINGS_H) * 0.5;
+            let left = left as f32 / ppp;
+            let top = top as f32 / ppp;
+            let right = right as f32 / ppp;
+            let bottom = bottom as f32 / ppp;
+            let x = left + ((right - left) - SETTINGS_W) * 0.5;
+            let y = top + ((bottom - top) - SETTINGS_H) * 0.5;
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
-                x.max(left as f32),
-                y.max(top as f32),
+                x.max(left),
+                y.max(top),
             )));
         }
     }
@@ -692,11 +730,12 @@ impl CompanionApp {
             self.step = Step::Run;
         }
         self.window_mode = WindowMode::Flyout;
-        self.place_flyout(ctx);
+        // Show first — SW_RESTORE can stomp size/pos — then measure & pin.
         #[cfg(windows)]
         win_show_main_window();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.place_flyout(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }
@@ -706,11 +745,11 @@ impl CompanionApp {
             self.step = Step::Run;
         }
         self.window_mode = WindowMode::Settings;
-        self.place_settings(ctx);
         #[cfg(windows)]
         win_show_main_window();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.place_settings(ctx);
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
     }
@@ -822,10 +861,17 @@ impl CompanionApp {
     }
 
     fn drain_pair(&mut self) {
-        let Some(rx) = self.pair_rx.as_ref() else {
-            return;
+        let events = {
+            let Some(rx) = self.pair_rx.as_ref() else {
+                return;
+            };
+            let mut events = Vec::new();
+            while let Ok(event) = rx.try_recv() {
+                events.push(event);
+            }
+            events
         };
-        while let Ok(event) = rx.try_recv() {
+        for event in events {
             match event {
                 PairEvent::Started(started) => {
                     self.note = started.user_code;
@@ -833,9 +879,9 @@ impl CompanionApp {
                 PairEvent::Approved { device_id, device_token } => {
                     self.config.device_id = device_id;
                     self.config.device_token = device_token;
-                    let _ = config::save(&self.config);
-                    self.step = Step::Options;
                     self.error.clear();
+                    // Connect immediately — don't park on Options waiting for Save.
+                    self.save_options();
                 }
                 PairEvent::Failed(err) => {
                     self.error = err;
@@ -1019,7 +1065,7 @@ fn win_show_main_window() {
     }
 }
 
-/// Desktop work area `[left, top, right, bottom]` (excludes the taskbar).
+/// Desktop work area `[left, top, right, bottom]` in **physical** pixels (excludes the taskbar).
 #[cfg(windows)]
 fn win_work_area() -> Option<[i32; 4]> {
     #[repr(C)]
@@ -1046,6 +1092,202 @@ fn win_work_area() -> Option<[i32; 4]> {
     } else {
         None
     }
+}
+
+#[cfg(windows)]
+fn win_apply_flyout_chrome(hwnd: *mut std::ffi::c_void) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, new: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000; // close (X)
+    const WS_THICKFRAME: u32 = 0x0004_0000; // resizable border
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let mut next = style | WS_CAPTION | WS_SYSMENU;
+        next &= !(WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next as isize);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn win_apply_settings_chrome(hwnd: *mut std::ffi::c_void) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, new: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let next = style
+            | WS_CAPTION
+            | WS_SYSMENU
+            | WS_THICKFRAME
+            | WS_MAXIMIZEBOX
+            | WS_MINIMIZEBOX;
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next as isize);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
+/// Pin flyout bottom-right of the work area.
+///
+/// Keeps a normal title bar + close button, but no resize/maximize. Outer size
+/// accounts for the non-client frame (``AdjustWindowRectExForDpi``). Re-pinning
+/// when already correct is a no-op so we can call this every frame to cancel
+/// title-bar drags without flicker.
+#[cfg(windows)]
+fn win_pin_flyout_bottom_right(logical_w: f32, logical_h: f32, margin_px: i32) -> bool {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDpiForWindow(hwnd: *mut std::ffi::c_void) -> u32;
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
+        fn AdjustWindowRectExForDpi(
+            rect: *mut Rect,
+            style: u32,
+            menu: i32,
+            ex_style: u32,
+            dpi: u32,
+        ) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SWP_NOZORDER: u32 = 0x0004;
+
+    let hwnd = win_find_main_hwnd();
+    if hwnd.is_null() {
+        return false;
+    }
+    win_apply_flyout_chrome(hwnd);
+    let Some([left, top, right, bottom]) = win_work_area() else {
+        return false;
+    };
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let client_w = (logical_w * scale).round().max(1.0) as i32;
+    let client_h = (logical_h * scale).round().max(1.0) as i32;
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let mut frame = Rect {
+        left: 0,
+        top: 0,
+        right: client_w,
+        bottom: client_h,
+    };
+    unsafe {
+        AdjustWindowRectExForDpi(&mut frame, style, 0, ex_style, dpi);
+    }
+    let mut w = frame.right - frame.left;
+    let mut h = frame.bottom - frame.top;
+    let work_w = (right - left).max(1);
+    let work_h = (bottom - top).max(1);
+    w = w.min(work_w.saturating_sub(margin_px * 2)).max(1);
+    h = h.min(work_h.saturating_sub(margin_px * 2)).max(1);
+    let x = (right - w - margin_px).max(left + margin_px);
+    let y = (bottom - h - margin_px).max(top + margin_px);
+
+    let mut cur = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut cur) } != 0
+        && cur.left == x
+        && cur.top == y
+        && cur.right - cur.left == w
+        && cur.bottom - cur.top == h
+    {
+        return true;
+    }
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            h,
+            SWP_SHOWWINDOW | SWP_NOZORDER,
+        )
+    };
+    ok != 0
 }
 
 #[cfg(not(windows))]
@@ -1492,33 +1734,47 @@ impl eframe::App for CompanionApp {
                 }
             }
         }
+        // Flyout: snap back if the user drags the title bar (no-op when already pinned).
+        #[cfg(windows)]
+        if self.window_mode == WindowMode::Flyout {
+            let _ = win_pin_flyout_bottom_right(FLYOUT_W, FLYOUT_H, 12);
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.window_mode == WindowMode::Flyout {
                 ui.add_space(8.0);
                 self.ui_flyout(ui);
                 return;
             }
-            let width = ui.available_width().min(440.0);
-            let spare = (ui.available_width() - width).max(0.0) / 2.0;
-            ui.horizontal(|ui| {
-                ui.add_space(spare);
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    ui.add_space(8.0);
-                    self.header(ui);
-                    ui.add_space(16.0);
-                    if !self.error.is_empty() {
-                        self.error_banner(ui);
-                        ui.add_space(12.0);
-                    }
-                    match self.step {
-                        Step::Url => self.ui_url(ui),
-                        Step::Code => self.ui_code(ui),
-                        Step::Options => self.ui_options(ui),
-                        Step::Run => self.ui_run(ui),
-                    }
+            // Settings content (MCP list, save/forget, …) routinely exceeds the
+            // fixed window height — without a ScrollArea the lower buttons are
+            // unreachable.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .id_salt("companion_settings_scroll")
+                .show(ui, |ui| {
+                    let width = ui.available_width().min(440.0);
+                    let spare = (ui.available_width() - width).max(0.0) / 2.0;
+                    ui.horizontal(|ui| {
+                        ui.add_space(spare);
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            ui.add_space(8.0);
+                            self.header(ui);
+                            ui.add_space(16.0);
+                            if !self.error.is_empty() {
+                                self.error_banner(ui);
+                                ui.add_space(12.0);
+                            }
+                            match self.step {
+                                Step::Url => self.ui_url(ui),
+                                Step::Code => self.ui_code(ui),
+                                Step::Options => self.ui_options(ui),
+                                Step::Run => self.ui_run(ui),
+                            }
+                            ui.add_space(16.0);
+                        });
+                    });
                 });
-            });
         });
     }
 }
@@ -1659,14 +1915,15 @@ impl CompanionApp {
 
     fn ui_pending_inbox(&mut self, ui: &mut egui::Ui) {
         let items = self.inbox_items();
-        ui.label(
-            egui::RichText::new(self.texts.pending_title)
-                .strong()
-                .color(INK),
-        );
-        ui.add_space(6.0);
+        // No section title — just the notification cards, or a centered empty line.
         if items.is_empty() {
-            ui.label(egui::RichText::new(self.texts.pending_empty).color(MUTED).size(13.0));
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(self.texts.pending_empty)
+                        .color(MUTED)
+                        .size(13.0),
+                );
+            });
             return;
         }
         let mut open_id: Option<String> = None;
@@ -1728,17 +1985,30 @@ impl CompanionApp {
         // Title bar already shows the A icon — no in-panel brand row.
         let bottom_h = 42.0_f32;
         let top_h = (ui.available_height() - bottom_h).max(80.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), top_h),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.ui_pending_inbox(ui);
-                    });
-            },
-        );
+        let empty = self.inbox_items().is_empty();
+        if empty {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), top_h), egui::Sense::hover());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                self.texts.pending_empty,
+                egui::FontId::proportional(13.0),
+                MUTED,
+            );
+        } else {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), top_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.ui_pending_inbox(ui);
+                        });
+                },
+            );
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.set_width(ui.available_width());
             if web_button(ui, self.texts.open, Btn::Normal, Some(ui.available_width())).clicked() {
