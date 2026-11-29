@@ -261,7 +261,8 @@ install_app() {
 		python3 -m venv .venv
 	fi
 	info "Building the web interface"
-	(cd frontend && npm ci --no-audit --no-fund --loglevel=error && npm run build --silent)
+	# Keep npm/Vite warnings visible (deprecated deps, chunk size, …) — do not silence.
+	(cd frontend && npm ci --no-audit --no-fund && npm run build)
 	info "Installing the Python package"
 	.venv/bin/pip install -q --upgrade pip
 	# Editable: the app reads repo files at runtime (Pi extensions, companion sources).

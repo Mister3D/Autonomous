@@ -736,9 +736,10 @@ def start_apply(*, home: Path | None = None, force: bool = False) -> dict[str, A
 
             jobs_svc.update_job(job["id"], progress=40, home=home)
             frontend = root / "frontend"
+            # Keep npm/Vite warnings visible (deprecated deps, chunk size, …).
             for label, argv in (
-                ("npm ci", [npm, "ci", "--no-audit", "--no-fund", "--loglevel=error"]),
-                ("npm run build", [npm, "run", "build", "--silent"]),
+                ("npm ci", [npm, "ci", "--no-audit", "--no-fund"]),
+                ("npm run build", [npm, "run", "build"]),
             ):
                 rc = _stream_argv(job["id"], argv, home, cwd=str(frontend))
                 if rc != 0:
