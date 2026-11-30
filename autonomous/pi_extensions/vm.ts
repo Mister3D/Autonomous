@@ -739,7 +739,10 @@ export default function (pi: ExtensionAPI) {
     label: "VM terminal",
     description:
       "Run a non-interactive shell command inside this bot's desktop VM (server-side docker exec). " +
-      "This is the shell for date, curl, ping, apt/pip installs, and any other command. " +
+      "This is the shell for date, apt/pip installs, process checks, and plain fetches that need no browser session. " +
+      "NOT for website signup, login, download walls, or any page with a verification widget " +
+      "(reCAPTCHA / Turnstile / slide-to-verify / challenge iframe): use browser_* + vm_* / " +
+      "browser_frames_snapshot instead — do not claim automation cannot solve that after only curl/CLI. " +
       "User autonomous has passwordless sudo — use `sudo apt-get install -y …` when a package is missing; " +
       "do not invent a permission barrier or ask the user to authorize apt. " +
       "Launching a GUI app: first `command -v` (install if missing); use DISPLAY=:1; " +

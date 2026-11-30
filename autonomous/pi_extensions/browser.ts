@@ -537,9 +537,10 @@ export default function (pi: ExtensionAPI) {
     name: "browser_frames_snapshot",
     label: "Browser frames snapshot",
     description:
-      "Like browser_snapshot, and also walks cross-origin iframes. screen= points " +
-      "are for vm_click / vm_drag (real mouse), not a CDP click. A « SLIDER WIDGET » " +
-      "line is one vm_drag at those coordinates. Prefer calling it WITHOUT query. " +
+      "Like browser_snapshot, and also walks cross-origin iframes (reCAPTCHA / Turnstile / " +
+      "challenge frames). screen= points are for vm_click / vm_drag (real mouse), not a CDP click. " +
+      "A « SLIDER WIDGET » line is one vm_drag at those coordinates. Checkbox / button challenges: " +
+      "vm_click the listed control — this is the path for verification, not curl. Prefer WITHOUT query. " +
       "A drawn widget with no controls: vm_ground inside the box, do not click its center.",
     parameters: Type.Object({
       max_elements: Type.Optional(

@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming + vault + VM terminal)  
 **Key files**: `autonomous/services/{agent,pi_rpc,pi_status,chat,bots,terminal}.py`, `autonomous/pi_extensions/{batch,vault,vm,compaction}.ts`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-11-22 (⚠️ red card only for short host failures)  
+**Last updated**: 2026-11-29 (captcha/signup → tool descriptions, not system-prompt walls)  
 **Previously updated**: 2026-11-20 (chunked compaction only after Pi first-pass failure)
 
 ## User behaviour
@@ -84,6 +84,7 @@ Pi is **not** in the VMs. It's on the host.
 
 ## Pitfalls / non-regressions
 
+- Web signup / download walls with reCAPTCHA: put the rule on **tool descriptions** (`vm_terminal_exec`, `browser_frames_snapshot`), not another paragraph in `_VM_SYSTEM_HINT`. Tools already ship in every LLM request; the append-system-prompt wall is frozen at Pi start and should stay policy/orchestration, not a re-listing of tools. Restart Pi after extension description changes.
 - Pi's extension loader does **not** concatenate adjacent string literals. A description line that drops the `+` is a parse error, the process exits at once, and every bot answers `⚠️ pi process ended`. Every continued string in `pi_extensions/*.ts` needs `+`.
 - Never feed raw chat text to `marked` without escaping `<`/`>` first: a literal `<script …>` (e.g. Vue SFC) opens a real tag, DOMPurify strips it, and **the rest of the bubble disappears**.
 - PATH: serve with `~/.local/bin` visible (the code enriches `PATH` for subprocesses).
