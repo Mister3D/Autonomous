@@ -677,6 +677,8 @@ class PiAgent:
             "pending_images_md": [],  # markdown from files_share_image to embed
             # Successful bot_tell / bot_ask / bot_delegate this run → {tool, to}.
             "mail_sent": [],
+            # Manager orchestration tools used this run (create / tell / delegate).
+            "orch_tools": [],
             "settled": settled,
             "aborted": False,
             "error": None,
@@ -1003,9 +1005,37 @@ class PiAgent:
                 # Reject same-turn CONTINUE packs that jump over missing echoes
                 # (gap steer arrives too late if those tools are already queued).
                 if tool_name == "vm_terminal_exec":
+                    cmd = str((args or {}).get("command") or "")
+                    past = _echo_cmd_past_target(bot, cmd, home=home)
+                    if past:
+                        try:
+                            state["action_count"] = max(
+                                0, int(state.get("action_count") or 1) - 1
+                            )
+                        except Exception:
+                            pass
+                        state["aborted"] = True
+                        mark_silent_abort(bot)
+                        try:
+                            MANAGER.abort(bot)
+                        except Exception:
+                            pass
+                        try:
+                            MANAGER.steer(
+                                bot,
+                                "ECHO COMPLETE — aborted further echoes: "
+                                f"{past}\n"
+                                "Do NOT call vm_terminal_exec again for this task. "
+                                "Reply now with the exact total number of echo calls "
+                                "performed (the target) and stop.",
+                            )
+                        except Exception:
+                            log.exception("echo-complete steer failed for %s", bot)
+                        state["settled"].set()
+                        return
                     skip = _echo_cmd_skips_required(
                         bot,
-                        str((args or {}).get("command") or ""),
+                        cmd,
                         home=home,
                         state=state,
                     )
@@ -1134,6 +1164,9 @@ class PiAgent:
                         state.setdefault("mail_sent", []).append(
                             {"tool": tool_name, "to": to}
                         )
+                    state.setdefault("orch_tools", []).append(tool_name)
+                if tool_name == "bot_create" and not is_error:
+                    state.setdefault("orch_tools", []).append(tool_name)
                 # Nudge: many tiny independent shell calls → batch them.
                 # First steer early; re-steer if the model keeps going turn-by-turn.
                 if tool_name == "vm_terminal_exec" and not is_error:
@@ -1302,6 +1335,21 @@ class PiAgent:
                                 log.exception(
                                     "guard gate retry steer failed for %s", bot
                                 )
+                    # Manager claimed peers without tools → steer in-session.
+                    try:
+                        if _manager_needs_real_orchestration(
+                            bot,
+                            state=state,
+                            home=home,
+                            assistant_content=text or "",
+                        ):
+                            MANAGER.steer(bot, _MANAGER_ORCH_PROMPT)
+                            state["manager_orch_resume"] = True
+                            log.info("manager fake-orch steer for %s", bot)
+                    except Exception:
+                        log.exception(
+                            "manager fake-orch steer failed for %s", bot
+                        )
                     if text and _wants_guard_stop(text):
                         incomplete = _echo_sequence_incomplete_reason(
                             bot, home=home
@@ -1551,6 +1599,19 @@ class PiAgent:
                 need_guard_resume = bool(state.get("guard_resume_task")) and not (
                     stopped_by_guard or soft_busy
                 )
+                need_manager_orch = bool(
+                    state.get("manager_orch_resume")
+                ) and not (stopped_by_guard or soft_busy)
+                if not need_manager_orch:
+                    try:
+                        need_manager_orch = _manager_needs_real_orchestration(
+                            bot,
+                            state=state,
+                            home=home,
+                            assistant_content=final_assistant,
+                        )
+                    except Exception:
+                        log.exception("manager orch check failed for %s", bot)
                 if need_guard_gate and not soft_busy and not need_guard_resume:
                     _queue_pending_guard_gate(
                         bot,
@@ -1642,6 +1703,13 @@ class PiAgent:
                             target=_kick_guard_resume_run,
                             args=(bot, home),
                             name=f"guard-resume-{bot}",
+                            daemon=True,
+                        ).start()
+                    elif need_manager_orch:
+                        threading.Thread(
+                            target=_kick_manager_orchestration_run,
+                            args=(bot, home),
+                            name=f"mgr-orch-{bot}",
                             daemon=True,
                         ).start()
                     elif need_guard_gate:
@@ -2397,6 +2465,126 @@ def _echo_gap_instruction(bot: str, *, home: Path | None, limit: int = 60) -> st
         f"The next command MUST be exactly: echo {chunk[0]}. "
         "Do not jump ahead to a higher N."
     )
+
+
+_MANAGER_ORCH_PROMPT = (
+    "MANAGER — orchestration incomplete. You described peers or deliveries in "
+    "chat without calling the tools. Do this now, with tools only:\n"
+    "1) bot_list (see who exists)\n"
+    "2) bot_create the missing specialists (if any)\n"
+    "3) bot_delegate or bot_tell each specialist a self-contained brief "
+    "(expect_reply when you need a relaunch)\n"
+    "Do not invent @names or claim work was handed off until those tools "
+    "return success. Do not implement their code yourself."
+)
+
+
+def _manager_needs_real_orchestration(
+    bot: str,
+    *,
+    state: dict[str, Any],
+    home: Path | None,
+    assistant_content: str,
+) -> bool:
+    """True when a Manager claimed multi-agent work without orch tools."""
+    if state.get("manager_orch_kicked"):
+        return False
+    if state.get("orch_tools"):
+        return False
+    try:
+        row = bots_svc.get_bot(bot, home=home)
+    except Exception:
+        return False
+    if not row.get("is_manager"):
+        return False
+    user_blob = ""
+    try:
+        for m in reversed(chat_svc.list_messages(bot, limit=40, home=home)):
+            if m.get("role") == "user":
+                user_blob = (m.get("content") or "").lower()
+                break
+    except Exception:
+        log.exception("manager orch user scan failed for %s", bot)
+        return False
+    if not user_blob:
+        return False
+    wants = (
+        ("3" in user_blob or "three" in user_blob)
+        and (
+            "agent" in user_blob
+            or "specialist" in user_blob
+            or "orchestr" in user_blob
+        )
+    )
+    if not wants:
+        return False
+    text = (assistant_content or "").lower()
+    claimed = bool(
+        re.search(r"@[a-z0-9_-]+", text)
+        or "créé" in text
+        or "created" in text
+        or "lancé" in text
+        or "launched" in text
+        or "brief" in text
+    )
+    if not claimed:
+        return False
+    state["manager_orch_kicked"] = True
+    return True
+
+
+def _kick_manager_orchestration_run(bot: str, home: Path | None) -> None:
+    """Force a Manager that faked orchestration to call the real tools."""
+    import time
+
+    time.sleep(1.5)
+    try:
+        if has_pending_human_wait(bot, home=home):
+            return
+        if run_in_progress(bot):
+            return
+        row = bots_svc.get_bot(bot, home=home)
+        if (row.get("status") or "") in ("busy", "waiting"):
+            return
+        get_agent("pi", home=home).start_run(
+            bot, _MANAGER_ORCH_PROMPT, home=home
+        )
+        log.info("kicked manager orchestration resume for %s", bot)
+    except Exception:
+        log.exception("manager orch kick failed for %s", bot)
+
+
+def _echo_cmd_past_target(
+    bot: str,
+    command: str,
+    *,
+    home: Path | None,
+) -> str | None:
+    """Reject ``echo N`` once the echo-N task already has 1..target, or N>target.
+
+    Stops overshoot packs (251+) that inflate tool counts past the asked total.
+    """
+    import re
+
+    target = _echo_task_target(bot, home=home)
+    if not target:
+        return None
+    m = re.fullmatch(r"echo\s+(\d+)", str(command or "").strip())
+    if not m:
+        return None
+    n = int(m.group(1))
+    try:
+        nums, _mx = _echo_progress_from_chat(bot, home=home)
+    except Exception:
+        log.exception("echo past-target scan failed for %s", bot)
+        return None
+    if len(nums) >= target and all(i in nums for i in range(1, target + 1)):
+        return f"echo sequence already complete ({target}/{target}); refused echo {n}"
+    if n > target:
+        return f"echo {n} is past the requested target {target}"
+    if n in nums:
+        return f"echo {n} already succeeded; do not repeat it (next missing may differ)"
+    return None
 
 
 def _echo_cmd_skips_required(

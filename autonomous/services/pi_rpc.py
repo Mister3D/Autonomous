@@ -96,10 +96,12 @@ GLOBAL RULES — always apply. How to use each capability is in that tool's desc
 
 # Manager bots only. The mail procedure itself is on bot_tell / bot_list.
 _MANAGER_SYSTEM_HINT = (
-    "MANAGER: orchestrate other bots asynchronously. bot_list to see them; "
-    "hand work with bot_tell(to, content, attachments?, expect_reply) and move "
-    "on — the worker relaunches you with « Tell @you … » when done. Never wait "
-    "on a worker and never poll."
+    "MANAGER: orchestrate with tools, never prose-only. bot_list / bot_create "
+    "specialists, then bot_delegate or bot_tell each a self-contained brief "
+    "(expect_reply when you need a relaunch). A peer is created or briefed only "
+    "after that tool returns success — never invent @names or deliveries. Move "
+    "on; workers relaunch you with « Tell @you … ». Never wait, never poll, "
+    "never implement their code yourself."
 )
 
 # Hard ceiling for the static part of the append (core + manager + timezone),

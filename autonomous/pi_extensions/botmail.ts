@@ -142,6 +142,8 @@ export default function (pi: ExtensionAPI) {
     label: "Delegate to bot",
     description:
       "MANAGER ONLY: text-only async task (no files). Same as bot_tell with expect_reply. "
+      + "For a multi-agent build: bot_create the specialists, then bot_delegate (or bot_tell) "
+      + "each one with a self-contained brief — do not implement their work yourself. "
       + "To send files to a worker, use bot_tell(to, content, attachments=[…], expect_reply=…) "
       + "— that is the ONLY way to attach files. Do not invent another channel.",
     parameters: Type.Object({
@@ -235,7 +237,9 @@ export default function (pi: ExtensionAPI) {
     label: "Create bots",
     description:
       "MANAGER ONLY: create one or more Autonomous bots in one call. "
-      + "Pass bots:[{name}, …]. Does not create another Manager.",
+      + "Pass bots:[{name}, …]. Does not create another Manager. "
+      + "Bots do not exist until this tool returns « Created N bot(s) » — "
+      + "never invent @names or claim you already created them in chat alone.",
     parameters: Type.Object({
       bots: Type.Array(
         Type.Object({
@@ -398,9 +402,10 @@ export default function (pi: ExtensionAPI) {
     label: "Tell bot",
     description:
       "Send a one-way async message to another bot (like « Tell @name … »). Does not wait. "
-      + "Mentioning @name in chat text only cites them, it delivers nothing — call this tool "
-      + "only when the user (or a standing instruction) explicitly asks you to contact them, "
-      + "and send only what concerns them. "
+      + "Mentioning @name in chat text only cites them — it delivers nothing; you must call this "
+      + "tool (or bot_delegate if you are the Manager). Non-managers: only when the user asks "
+      + "to contact that peer. Managers: this is how you hand work to specialists (after "
+      + "bot_create) — orchestration counts as the standing instruction. "
       + "Confirming delivery is not the end of the task. "
       + "content = a self-contained brief for the peer (they lack this chat): objective, "
       + "relevant facts, constraints, expected result — not the user's raw last sentence. "
