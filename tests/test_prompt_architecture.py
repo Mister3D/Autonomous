@@ -68,6 +68,7 @@ def test_core_keeps_the_global_rules():
     assert "report_user_secret" in core
     assert "long-lived token" in core
     assert "temporary authentication codes" in core
+    assert "same response" in core
     assert "batch_sequential" in core
     assert "fails twice" in core
     assert "user's language" in core

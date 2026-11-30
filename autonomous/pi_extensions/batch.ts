@@ -32,20 +32,15 @@ export default function (pi: ExtensionAPI) {
     name: "batch_sequential",
     label: "Sequential batch",
     description:
-      "Marker only: makes the tool calls of THIS response run one after another. " +
-      "Without it, every call of a response starts at the same time — right for " +
-      "independent calls (two lists, two lookups, two reads): omit this tool then. " +
-      "Include it once, in the same response as the other calls, when they must not " +
-      "overlap and you already know every argument (install then launch; mkdir then " +
-      "write; command N then N+1). Either way the model is called once, after all the " +
-      "results: this does not let a later call read an earlier result. A step that " +
-      "needs a result you do not have yet (a click that needs coordinates, a command " +
-      "that needs the previous output) is one tool, then wait. " +
-      "« One command per tool call » means one command string per vm_terminal_exec — " +
-      "it does NOT mean one tool call per model turn. For many separate commands whose " +
-      "arguments you know, emit a LARGE batch (tens of calls when safe) in ONE response, " +
-      "with no narration between them, sized to end just before the next GUARD review " +
-      "(calls queued past it are aborted and must be redone). Never call this alone.",
+      "Marker only: tool calls of THIS response run one after another. Without it, every " +
+      "call starts at the same time — omit for independent calls (two lists/lookups/reads). " +
+      "Include once with the other calls when they must not overlap and every argument " +
+      "is known (install then launch; command N then N+1). The model runs once after all " +
+      "results — this does not let a later call read an earlier result. Need a prior " +
+      "result first → one tool, then wait. « One command per tool call » does NOT mean " +
+      "one tool call per model turn: for many known commands emit a LARGE batch in ONE " +
+      "response (no narration), sized to end just before the next GUARD review " +
+      "(overflow is aborted). Never call this alone.",
     executionMode: "sequential",
     parameters: Type.Object({
       note: Type.Optional(

@@ -270,16 +270,12 @@ export default function (pi: ExtensionAPI) {
     name: "browser_reset_session",
     label: "Browser reset session",
     description:
-      "Forget this browsing session: cookies, cache and storage of the current site " +
-      "(like opening a brand-new private window). Use it ONLY when vm_look confirms a " +
-      "block page: it just says access is restricted / denied / unusual traffic, with " +
-      "NOTHING to act on. That is a decision about your session, not a puzzle — no reload " +
-      "loop, no curl / wget of that site, no home-made script or installed tooling to get " +
-      "around it. NOT for a login page, a slow page, or a verification widget: a failed " +
-      "widget gets one more try on that widget, and a reset would throw the attempt away. " +
-      "Then click the refresh icon and start over from what you see (fresh visit, logged " +
-      "out). Do not browser_navigate to another URL. At most ONCE per site: if it is still " +
-      "that page, stop and report exactly what you saw.",
+      "Clear cookies/cache/storage for the current site (fresh private window). ONLY when " +
+      "vm_look confirms a block page (access restricted / denied / unusual traffic) with " +
+      "NOTHING to act on — a session decision, not a puzzle. No reload loop, curl/wget, or " +
+      "bypass tooling. NOT for login, slow pages, or verification widgets (retry the widget). " +
+      "Then click refresh and start from what you see. Do not browser_navigate elsewhere. " +
+      "At most ONCE per site; if still blocked, stop and report what you saw.",
     parameters: Type.Object({}),
     execute: async () => {
       if (!apiConfig()) {
@@ -447,15 +443,12 @@ export default function (pi: ExtensionAPI) {
     name: "browser_snapshot",
     label: "Browser DOM snapshot",
     description:
-      "Read interactive controls WITHOUT scrolling or clicking — how you FIND a button, " +
-      "link, or field, and the first step on a page before any click (no query that first " +
-      "time). Each in-view control has screen=x,y = desk pixels for vm_click (real mouse — " +
-      "never browser_click_selector). A BLOCKING OVERLAY line: vm_click its screen= point " +
-      "first; skip [COVERED] controls until it is gone. Off-screen: vm_scroll, then " +
-      "snapshot again. [FOCUSED] and [filled N chars] report field state. A control absent " +
-      "here: browser_frames_snapshot (iframe), else vm_ground (drawn). Gestures (vm_click, " +
-      "vm_drag, vm_scroll, Return) already return the next page — do not snapshot again " +
-      "unless that read is empty. Optional query filters text/name/href.",
+      "Read interactive controls (no scroll/click) — find buttons/fields; first step on a " +
+      "page before any click (no query that first time). In-view controls have screen=x,y " +
+      "for vm_click (real mouse, never browser_click_selector). BLOCKING OVERLAY → click " +
+      "its screen= first; skip [COVERED] until gone. Off-screen → vm_scroll then snapshot. " +
+      "Missing control → browser_frames_snapshot (iframe) or vm_ground (drawn). Gestures " +
+      "already return the next page — re-snapshot only if empty. Optional query filter.",
     parameters: Type.Object({
       max_elements: Type.Optional(
         Type.Number({ description: "Max controls to return (default 60, max 120)" }),

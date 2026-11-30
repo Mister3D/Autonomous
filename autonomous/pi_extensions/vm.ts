@@ -285,15 +285,12 @@ export default function (pi: ExtensionAPI) {
     name: "vm_screenshot",
     label: "VM screenshot",
     description:
-      "Capture this bot's desktop (server-side X11) for the user. Requires a running desk. " +
-      "When show_in_chat=true (default), the tool result includes image markdown — you MUST " +
-      "paste that markdown into your assistant reply where you want the picture to appear. " +
-      "The host does not insert it for you. Do not tell the user to open the tool row. " +
-      "You never see the pixels: before you say what the capture shows (the right app in " +
-      "front, a value on screen), confirm it with vm_look or a process check — never from a " +
-      "silent exit_code=0, never from mental arithmetic. A task done in a graphical app ends " +
-      "with this capture and a short reply. " +
-      "show_in_chat=false: silent file for chaining / grounding prep (no reply markdown).",
+      "Capture this bot's desktop (X11) for the user. Requires a running desk. " +
+      "show_in_chat=true (default): paste that markdown into your assistant reply " +
+      "(host does not insert it; do not tell the user to open the tool row). " +
+      "You never see the pixels — confirm with vm_look or a process check before " +
+      "describing the capture; never from exit_code=0 or mental arithmetic. " +
+      "GUI tasks end with this capture + a short reply. show_in_chat=false: silent chain.",
     parameters: Type.Object({
       show_in_chat: Type.Optional(
         Type.Boolean({
@@ -354,18 +351,13 @@ export default function (pi: ExtensionAPI) {
     name: "vm_look",
     label: "VM look (read the screen)",
     description:
-      "Your EYES (expensive). Fresh desktop screenshot → multimodal model → plain-text " +
-      "description: page/site, exact visible text (errors, banners, dialogs), blockers " +
-      "(consent layer, modal, verification widget, access-denied page, login wall), form " +
-      "state (empty / filled / validation errors) and key data shown. " +
-      "Not the first step, and not before every click: the server refuses it while " +
-      "the latest snapshot lists controls (vm_click the screen= point it repeats). Use it " +
-      "when that read was empty or inconclusive, after a gesture you cannot " +
-      "verify, and before you tell the user what went wrong. Do not call it " +
-      "twice in a row with no gesture between them. Optional `question` is " +
-      "answered first. NEVER click coordinates it states — they are guesses. " +
-      "Click screen= from browser_snapshot, or vm_ground when the control is not " +
-      "in the DOM.",
+      "Your EYES (expensive): fresh desk screenshot → multimodal model → text " +
+      "(page, visible errors/dialogs, blockers, form state). Not first and not before " +
+      "every click — refused while the latest snapshot lists controls (vm_click those " +
+      "screen= points). Use when that read is empty/inconclusive, after an unverified " +
+      "gesture, or before reporting failure. No two calls with no gesture between. " +
+      "Optional `question` answered first. NEVER click coordinates it states (guesses) — " +
+      "use snapshot screen= or vm_ground.",
     parameters: Type.Object({
       question: Type.Optional(
         Type.String({
@@ -410,19 +402,13 @@ export default function (pi: ExtensionAPI) {
     name: "vm_ground",
     label: "GUI ground",
     description:
-      "Locate a UI element on a FRESH desk screenshot via UI-TARS + optional judge. " +
-      "Returns geometry only — does NOT act. Slow (~10 s), but one good ground beats a " +
-      "loop of blind tries. " +
-      "Native desktop app (calculator, dialog, file manager, spreadsheet, drawing — no DOM): " +
-      "this is the normal way to find a control, with no browser_snapshot first; then " +
-      "vm_click / vm_type / vm_key. " +
-      "Browser: only when browser_snapshot / browser_frames_snapshot does NOT list the " +
-      "control (canvas, image, drawn widget); if it has screen=x,y, vm_click that instead. " +
-      "Never replace this with xdotool or guessed coordinates. Do not ground a number digit " +
-      "by digit: focus the field once, then vm_type the whole number or formula. " +
-      "Instruction in English, naming the visible control; pass the gesture as action_hint. " +
-      "If ok=false, do not click and do not invent coordinates. Then: action=click → " +
-      "vm_click; action=drag → vm_drag(x,y,x2,y2) press-drag-release (never click a slider).",
+      "Locate a UI control on a FRESH desk screenshot (UI-TARS). Geometry only — does NOT act. " +
+      "Slow (~10 s); one good ground beats blind loops. Native app (no DOM): normal finder, " +
+      "then vm_click / vm_type / vm_key — no browser_snapshot first. Browser: only if " +
+      "browser_snapshot / browser_frames_snapshot lack the control; else vm_click screen=. " +
+      "Never xdotool or guessed coords. Do not ground digits one-by-one — focus once, " +
+      "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
+      "click or invent coords. Then click→vm_click, drag→vm_drag (never click a slider).",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -529,20 +515,13 @@ export default function (pi: ExtensionAPI) {
     name: "vm_click",
     label: "VM click",
     description:
-      "Click at desktop pixel coordinates with a real pointer (VNC): the mouse " +
-      "glides there. This is the only click — never a CDP / JS click, never " +
-      "browser_click_selector. Coordinates come from " +
-      "browser_snapshot / browser_frames_snapshot (screen=x,y) or from vm_ground " +
-      "(ok=true). Never from vm_look, never a point vm_ground rejected, never a guess. " +
-      "Click only a control whose label matches your intent, and take the shortest path: " +
-      "a target already on screen is clicked directly. Do NOT use it on sliders — use vm_drag. " +
-      "button: left (default), right, middle, double, or move = HOVER only " +
-      "(menus that open on mouse-over). The result IS the next page " +
-      "(controls and visible text): if it already states what the user asked, answer " +
-      "and stop; otherwise click the next screen= point from it. Do not call " +
-      "browser_snapshot, browser_wait_load, or browser_text again unless that read is empty. " +
-      "A click that changes nothing: browser_snapshot once, then vm_look. Never repeat the " +
-      "same action more than twice — change approach.",
+      "Real pointer click (VNC). Only click — never CDP / JS / browser_click_selector. " +
+      "Coords from browser_snapshot / browser_frames_snapshot (screen=) or vm_ground " +
+      "(ok=true) — never vm_look, never a rejected/guessed point. Match the control's " +
+      "label; shortest path. Sliders → vm_drag. button: left|right|middle|double|move " +
+      "(hover). Result IS the next page: answer if it has the fact, else use its screen= " +
+      "points. Do not re-snapshot / wait_load / browser_text unless that read is empty. " +
+      "No change → snapshot once, then vm_look. Never repeat the same action more than twice.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -588,17 +567,12 @@ export default function (pi: ExtensionAPI) {
     name: "vm_type",
     label: "VM type",
     description:
-      "Type or paste text into the currently focused desk window via VNC keystrokes. " +
-      "Click the field first (vm_click) — never use it for secrets (use vault_type). " +
-      "Type a whole number, formula, or expression in ONE call (e.g. 473*984), then " +
-      "vm_key Return. Do not retype, mash BackSpace, or reload a form because a " +
-      "[filled N chars] counter looks odd: vm_look once, then move on. " +
-      "The address bar is only for a web search: click it, type the query, " +
-      "Return. Never type a site URL there. " +
-      "Spreadsheet cell: do not hunt the grid or unhide columns — vm_ground the Name Box " +
-      "(cell-reference field, top left) → vm_click → vm_type the address only (e.g. B6) → " +
-      "vm_key Return → vm_type the value or formula (12, =B6+D5) → vm_key Return. " +
-      "method=type (default) or paste.",
+      "Type/paste into the focused window (VNC). Click the field first; secrets → vault_type. " +
+      "Whole number/formula in ONE call (e.g. 473*984), then vm_key Return. Odd " +
+      "[filled N chars] → vm_look once, do not retype/BackSpace/reload. Address bar = " +
+      "web search only (query + Return), never a site URL. Spreadsheet: Name Box " +
+      "(top-left cell ref) — vm_ground → vm_click → type address (B6) → Return → type " +
+      "value/formula → Return; no grid hunting / column unhide. method=type|paste.",
     parameters: Type.Object({
       text: Type.String({ description: "Text to type into the focused control" }),
       method: Type.Optional(
@@ -764,31 +738,21 @@ export default function (pi: ExtensionAPI) {
     name: "vm_terminal_exec",
     label: "VM terminal",
     description:
-      "Run one non-interactive shell command inside this bot's VM (server-side docker exec; " +
-      "works with no web UI open). cwd is /home/autonomous/workspace (= ~/files). This is the " +
-      "ONLY shell — date, installs, process checks, plain fetches that need no browser session. " +
-      "If there is no desk, this call asks the user for the VM and waits — never invent the output. " +
-      "SUDO: user autonomous has passwordless sudo. A package is missing → `sudo apt-get update` " +
-      "then `sudo apt-get install -y …` (a bare apt-get fails on a lock: that is not a policy " +
-      "block, retry with sudo). Never invent a permission barrier or ask the user to authorize apt. " +
-      "GUI APP: `command -v` (install if missing) → launch with `DISPLAY=:1 setsid …`, and on " +
-      "the first attempt do NOT redirect stderr to /dev/null → confirm the process is alive → " +
-      "raise its window (`wmctrl -a`) so it is not hidden under another one. Install + launch " +
-      "with known arguments go in ONE response with batch_sequential. The shell only installs, " +
-      "launches, and checks: OPERATE the app with vm_ground → vm_click / vm_type / vm_key, never " +
-      "xdotool or a scripted click. When the user asked for work in a graphical app, do it in " +
-      "that UI — a file written from the shell is not that work. Spreadsheet: launch an empty " +
-      "`libreoffice --calc`, never a hand-built .ods. " +
-      "WEBSITES: NOT for signup, login, download walls, or any page with a verification widget " +
-      "(reCAPTCHA / Turnstile / slide-to-verify / challenge iframe): use browser_* + vm_* " +
-      "(browser_frames_snapshot reads the challenge frame) — never claim a captcha cannot be " +
-      "done after only curl / CLI. Do not curl / wget / script (CDP, websocket, in-page fetch) " +
-      "a site you are browsing, and do not install tooling to scrape or bypass it. Chrome " +
-      "starts on the first browser_* call — never run bot-chrome here. " +
-      "Do not `sleep N` to wait for a page: the server skips it. " +
-      "Prefer short commands; raise timeout for long ones. " +
-      "Do NOT use for interactive TUIs (nano/vim/top) — those need the Terminal tab PTY. " +
-      "To read or write bot files without a desk, prefer files_*.",
+      "Run one non-interactive shell command in this bot's VM (docker exec; no UI needed). " +
+      "cwd=/home/autonomous/workspace (= ~/files). This is the ONLY shell — date, installs, " +
+      "process checks, plain fetches (no browser session). No desk → asks the user and waits; " +
+      "never invent output. passwordless sudo: missing package → `sudo apt-get update` then " +
+      "`sudo apt-get install -y …` (bare apt-get lock ≠ policy block). Never invent a " +
+      "permission barrier or ask to authorize apt. GUI: `command -v` → install if needed → " +
+      "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
+      "Install+launch with known args: one response + batch_sequential. Shell installs/" +
+      "launches/checks only — operate with vm_ground → vm_click/type/key, never xdotool. " +
+      "Graphical tasks stay in the GUI (empty `libreoffice --calc`, never a hand-built .ods). " +
+      "NOT for signup/login/download walls or verification widgets (reCAPTCHA / Turnstile / " +
+      "slide-to-verify): use browser_* + vm_* (browser_frames_snapshot) — never claim a " +
+      "captcha cannot be done after only curl / CLI. No curl/wget/CDP scrape of a site you " +
+      "browse; Chrome starts on first browser_* — never bot-chrome. No `sleep N` for pages. " +
+      "No interactive TUIs (nano/vim/top). Prefer files_* for file I/O without a desk.",
     parameters: Type.Object({
       command: Type.String({
         description:
