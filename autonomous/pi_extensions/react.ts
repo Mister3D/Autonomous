@@ -74,7 +74,8 @@ export default function (pi: ExtensionAPI) {
       "question does not get a 👍 just because you answer it. Most turns: do not " +
       "call this. Returns immediately. This does NOT end your turn and does NOT " +
       "replace a reply: if they need an answer, write that text after this tool. " +
-      "If the reaction alone is enough, stop without filler. One emoji only.",
+      "If the reaction alone is enough, stop without filler. One emoji only. " +
+      "Do not describe this call in the chat.",
     parameters: Type.Object({
       emoji: Type.String({ description: "One emoji, e.g. ❤️ or 👍" }),
     }),

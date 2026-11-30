@@ -22,7 +22,7 @@ test("keeps the newest images and leaves a short note on the older ones", () => 
     { type: "text", text: "look" },
     {
       type: "text",
-      text: "(earlier image omitted: this model accepts only a few images per request; the picture is still in the chat)",
+      text: "(earlier image omitted: this model accepts only a few images per request; the picture is still in the chat — take a fresh screenshot if you need that screen)",
     },
   ]);
   assert.equal(next[1].content[0].type, "image");

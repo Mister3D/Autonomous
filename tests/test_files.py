@@ -199,11 +199,11 @@ def test_files_and_legacy_shared_prefixes(home):
     ).resolve()
     files_svc.write_text("alias", "files.txt", "b\n", home=home)
     assert (root / "files.txt").read_text() == "b\n"
-    from autonomous.services.pi_rpc import _FILES_SYSTEM_HINT
+    from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT
 
-    assert "~/files" in _FILES_SYSTEM_HINT
-    assert "private to THIS bot" in _FILES_SYSTEM_HINT
-    assert "Never use the path ~/shared" in _FILES_SYSTEM_HINT
+    assert "~/files" in _CORE_SYSTEM_HINT
+    assert "private to this bot" in _CORE_SYSTEM_HINT
+    assert "Never use the old name ~/shared" in _CORE_SYSTEM_HINT
 
 
 def test_upload_cap_is_ten_gigabytes_and_rejects_the_overflow(home, monkeypatch):

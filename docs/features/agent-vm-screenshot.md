@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{screenshot,x11_screenshot_worker,files,agent}.py`, `autonomous/pi_extensions/vm.ts` (`vm_screenshot`), `POST/GET …/screen/screenshot(s)`, `ToolGroup.vue`  
-**Last updated**: 2026-11-19 (bot pastes capture markdown into its reply — no host auto-embed)
+**Last updated**: 2026-11-30 (paste-markdown rule on `vm_screenshot` tool description)
 
 ## User behaviour
 
@@ -24,7 +24,7 @@
 - Chat event: `role=event`, `meta.kind=screenshot`, `meta.url=…` (absorbed into `ToolGroup`).
 - `vm.ts` calls `POST …/files/share` when `show_in_chat` and returns the markdown for the model to paste.
 - `agent.py` on `tool_execution_end`: auto-embed only `files_share_image` (+ MCP images), **never** `vm_screenshot` — desk captures are the bot’s choice in its reply text.
-- Pi hints (`_VM_SYSTEM_HINT` + tool description) tell the model to paste the markdown into the assistant bubble.
+- The `vm_screenshot` tool description tells the model to paste the markdown into the assistant bubble (no system-prompt wall).
 
 ## Pitfalls / non-regressions
 

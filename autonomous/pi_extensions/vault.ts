@@ -146,7 +146,10 @@ export default function (pi: ExtensionAPI) {
     name: "vault_catalog",
     label: "Vault catalog",
     description:
-      "List labels of secrets/logins in the global Autonomous vault (metadata only, never secret values). Use before request_vault_access.",
+      "List labels of secrets/logins in the global Autonomous vault (metadata only, never secret values). " +
+      "By default you have access to nothing: this is the FIRST step whenever a site or service needs " +
+      "credentials. An entry matches (label / origin) → request_vault_access(entry_id). None does → " +
+      "request_credentials.",
     parameters: Type.Object({}),
     execute: async () => {
       const res = await api("GET", "/vault/catalog");
@@ -175,7 +178,8 @@ export default function (pi: ExtensionAPI) {
     name: "vault_granted",
     label: "Vault grants",
     description:
-      "List vault entries this bot is already allowed to use (metadata only).",
+      "List vault entries this bot is already allowed to use (metadata only). The `user: …` " +
+      "shown is the account identity — read it there, never invent an account or e-mail.",
     parameters: Type.Object({}),
     execute: async () => {
       const cfg = apiConfig();
@@ -214,7 +218,9 @@ export default function (pi: ExtensionAPI) {
     name: "request_vault_access",
     label: "Request vault access",
     description:
-      "Ask the user (via a chat form) to grant this bot access to an existing vault entry. Secret values are never returned to you.",
+      "Ask the user (via a chat form) to grant this bot access to an existing vault entry, and wait " +
+      "for the answer. The grant returns entry_id and the public fields (username, …) — never the " +
+      "password, which only vault_type can use.",
     parameters: Type.Object({
       entry_id: Type.String({ description: "Vault entry id from vault_catalog" }),
       reason: Type.Optional(
@@ -233,9 +239,15 @@ export default function (pi: ExtensionAPI) {
     name: "request_credentials",
     label: "Request credentials",
     description:
-      "Ask the user for credentials via a secure chat form that YOU define. " +
+      "Ask the user for credentials via a secure chat form that YOU define — only when " +
+      "vault_catalog has no matching entry. " +
       "Choose the fields yourself: e.g. only an API key, or username+password, or token+endpoint. " +
-      "Secret field values never pass through the model — only a redacted approval result.",
+      "Secret field values never pass through the model — only a redacted approval result. " +
+      "One-time code sent by e-mail / SMS and not already in this conversation: fields " +
+      "[{id:'otp',label:'Code',secret:true}] (secret=true is required), wait, then type it — " +
+      "never invent a code. A code already in a mail or webhook payload here: vm_type those " +
+      "digits, do not ask for them again. The site wants an approval on another device (nothing " +
+      "to type): no form — tell the user in chat and wait.",
     parameters: Type.Object({
       label: Type.String({
         description: "Short title shown on the form (e.g. 'OpenAI API', 'GitHub login')",
@@ -388,6 +400,13 @@ export default function (pi: ExtensionAPI) {
       "you read from vault_catalog / vault_granted and type with vm_type) into the " +
       "focused window of this bot's desktop " +
       "(VNC keystrokes / clipboard). The cleartext NEVER returns to you — only ok + char count. " +
+      "This is the only way a secret reaches a page or a terminal: never put one in chat, in " +
+      "vm_type, in the username field, or in a shell command, and never invent a password or key. " +
+      "LOGIN: vault_catalog → request_vault_access → browser_snapshot → vm_click the username " +
+      "field → vm_type the username from the grant → vm_click the password field → vault_type → " +
+      "vm_click the submit button (a field missing from the snapshot: vm_ground it, do not guess). " +
+      "Prefer the password path; do not ask the site to send a code unless there is no other. " +
+      "On an auth failure, say that it failed — never quote or hint the secret. " +
       "Requires a grant (vault_granted) and a running desk. Focus the target (e.g. a terminal) first. " +
       "method=type sends keystrokes; method=paste uses clipboard + Ctrl+Shift+V.",
     parameters: Type.Object({

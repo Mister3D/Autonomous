@@ -2,7 +2,7 @@
 
 **Status**: in place (generic — no site hacks)  
 **Key files**: `autonomous/services/browser.py`, `chrome_cdp_worker.py`, `cdp_client.py`, `desk_input.py` (scroll/key/drag), `pi_extensions/browser.ts` + `vm.ts`, `POST /bots/:name/browser/*`, `POST …/screen/scroll|key|drag|ground`  
-**Last updated**: 2026-11-29 (captcha/signup: tool descriptions, not a system-prompt wall)
+**Last updated**: 2026-11-30 (policy on tool descriptions; no `_VM_SYSTEM_HINT`)
 
 ## Action loop (enforced order)
 
@@ -21,7 +21,7 @@ Do not steer the site with CDP scripts, in-page `fetch`, `curl`, or `wget`. Do n
 
 **Navigation discipline** (enforced): `browser_navigate` is the **first open** only. If the tab is already an http(s) page, every URL change is refused (`code=url_change`) — including reload and a link that is on the page. The first URL must be one a **user** message wrote, an http(s) **vault origin** the user stored, or that site's homepage (`code=invented_url` otherwise). An assistant sentence that names a path does not make it allowed. After that, take the **shortest path** on screen: click the visible target, do not detour. A Google search is the address bar (query, then Enter), never a site URL. A reload is one click on the refresh icon. Never bypass a browser security warning.
 
-**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a decision about the **session** (cookies/state), not a puzzle: no reload loops, **no curl/wget** to the site from the VM, no home-made CDP/websocket scripts, no package installs. A failed verification widget is one more try on that widget — do **not** `browser_reset_session` (wiping cookies throws the attempt away). Reset only when `vm_look` shows a page with nothing to click that says access is denied, then one click on the refresh icon, **once**, otherwise report to the user. Do not `browser_navigate` to a new URL. See `_VM_SYSTEM_HINT` in `pi_rpc.py`.
+**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a decision about the **session** (cookies/state), not a puzzle: no reload loops, **no curl/wget** to the site from the VM, no home-made CDP/websocket scripts, no package installs. A failed verification widget is one more try on that widget — do **not** `browser_reset_session` (wiping cookies throws the attempt away). Reset only when `vm_look` shows a page with nothing to click that says access is denied, then one click on the refresh icon, **once**, otherwise report to the user. Do not `browser_navigate` to a new URL. Policy lives on the `browser_reset_session` / `vm_terminal_exec` tool descriptions (see [pi-agent.md](./pi-agent.md) prompt architecture).
 
 **Typing secrets / fields**: `vm_look` says which field is filled. `vault_type` **refuses** to type if the Chrome window has focus and the active element is not an editable field (iframe / terminal / CDP unavailable: not blocked), and accepts `password` as an alias when the entry has only one secret. The retry is `vm_ground` + `vm_click` on the field you see. `vm_look` must **never** provide coordinates.
 
@@ -29,9 +29,7 @@ Do not steer the site with CDP scripts, in-page `fetch`, `curl`, or `wget`. Do n
 
 **Forms**: `browser_snapshot` `screen=` → `vm_click` (real mouse) → type. A point **rejected** by `vm_ground` must never be clicked (real case: it was a "send a code by e-mail" button instead of the password field → false OTP block). Do not reload the form or mash Backspace because a DOM counter disagreed with the screen.
 
-**Verification widgets** (cross-origin iframe): `browser_frames_snapshot` `screen=` when the control is readable, otherwise one `vm_ground`, then one `vm_drag` or `vm_click` (real pointer). A single careful attempt then check; don't stretch a drag beyond ~320px. **No** instructions specific to a site or captcha vendor in the system prompt. The slider line printed by `browser_navigate` / `browser_wait_load` is one `vm_drag`. Signup / download walls with reCAPTCHA: policy lives on the **tool descriptions** (`vm_terminal_exec` refuses that path; `browser_frames_snapshot` is the GUI path) — do not grow `_VM_SYSTEM_HINT` for each failure mode.
-
-**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a reputation decision, not a puzzle: no reload loops, **no curl/wget** to the site from the VM (same IP), no home-made CDP/websocket scripts, no package installs; one click on the refresh icon, then report to the user if it is still blocked (text seen + what was tried). See `_VM_SYSTEM_HINT` in `pi_rpc.py`.
+**Verification widgets** (cross-origin iframe): `browser_frames_snapshot` `screen=` when the control is readable, otherwise one `vm_ground`, then one `vm_drag` or `vm_click` (real pointer). A single careful attempt then check; don't stretch a drag beyond ~320px. **No** instructions specific to a site or captcha vendor anywhere. The slider line printed by `browser_navigate` / `browser_wait_load` is one `vm_drag`. Signup / download walls with reCAPTCHA: policy lives on the **tool descriptions** (`vm_terminal_exec` refuses that path; `browser_frames_snapshot` is the GUI path) — never back into the frozen append-system-prompt.
 
 If `in_viewport=false` on the target → **`vm_scroll`** (VNC wheel) until it is visible, **then** ground. Don't "teleport" the page.
 
@@ -120,4 +118,4 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 python3 -m pytest tests/test_observe_gate.py tests/test_url_policy.py tests/test_browser_cdp_error.py -q
 ```
 
-Restart the Pi session after changing `browser.ts` / `vm.ts` (`DELETE …/messages` or stop_all) so the new system hint / tool text loads.
+Restart the Pi session after changing `browser.ts` / `vm.ts` (`DELETE …/messages` or stop_all) so the new tool descriptions load.

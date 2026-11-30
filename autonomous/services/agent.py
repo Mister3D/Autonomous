@@ -1170,6 +1170,31 @@ class PiAgent:
                             log.exception(
                                 "throughput batch steer failed for %s", bot
                             )
+                # Same method failing again → tell the model to change method.
+                # Not while the guard gate is aborting tools: those did not run.
+                if not (
+                    state.get("aborted")
+                    or state.get("guard_tools_blocked")
+                    or state.get("guard_gate") == "awaiting"
+                ):
+                    approach_details = _tool_result_details(record.get("result"))
+                    approach_steer = _approach_steer_for(
+                        state,
+                        tool_name,
+                        args,
+                        is_error=is_error,
+                        details=approach_details,
+                        timed_out=_tool_timed_out(
+                            _tool_result_text(record.get("result")),
+                            details=approach_details,
+                            is_error=is_error,
+                        ),
+                    )
+                    if approach_steer:
+                        try:
+                            MANAGER.steer(bot, approach_steer)
+                        except Exception:
+                            log.exception("approach steer failed for %s", bot)
                 if tool_name not in _HIDDEN_TOOL_CARDS:
                     result_text = _tool_result_text(record.get("result"))
                     details = _tool_result_details(record.get("result"))
@@ -1229,6 +1254,8 @@ class PiAgent:
             elif rtype == "message_end":
                 message_obj = record.get("message") or {}
                 if message_obj.get("role") == "assistant":
+                    # New model turn: the approach steer may fire again.
+                    state["approach_steered_turn"] = False
                     text = _message_text(message_obj)
                     # If the bubble was already closed on toolcall_start, do NOT
                     # open a second one with the same final text (duplicate chat).
@@ -1939,6 +1966,115 @@ _THROUGHPUT_BATCH_STEER = (
     "response. Fill up to the next GUARD review (or the end of the task). "
     "Do not narrate between them."
 )
+
+# Approach switch — a steer, not a system-prompt paragraph: it is sent only
+# when the host sees one method fail again. The frozen system prompt keeps a
+# single line of principle (``pi_rpc._CORE_SYSTEM_HINT``).
+_APPROACH_SWITCH_STEER = (
+    "APPROACH — {what} failed {n} times in a row. Stop repeating it.\n"
+    "Switch to a less conventional but still legitimate method: another tool, "
+    "another entry point, another order of steps. In one sentence, tell the "
+    "user what failed and what you try next. Do not ask permission to switch."
+)
+
+_APPROACH_LAST_STEER = (
+    "APPROACH — {what} has now failed {n} times in a row.\n"
+    "Make ONE inventive attempt that still obeys every rule: no host shell, no "
+    "leaked secret, no invented URL, no tooling installed to get around a "
+    "website, no reload loop (installing ordinary software in your own VM is "
+    "fine). If that fails too, stop and report exactly what you tried and "
+    "what you saw."
+)
+
+_APPROACH_SWITCH_AT = 2
+_APPROACH_LAST_AT = 4
+
+# A "failure" of these is a human decision or a marker, not a method to change.
+_APPROACH_EXEMPT_TOOLS = frozenset(
+    {
+        "batch_sequential",
+        "react",
+        "report_user_secret",
+        "vm_request_desk",
+        "ask_approval",
+        "ask_clarify",
+        "request_vault_access",
+        "request_credentials",
+        "request_login",
+        "request_secret",
+        "bot_delete",
+        "memory_propose",
+    }
+)
+
+
+def _approach_steer_for(
+    state: dict[str, Any],
+    tool_name: str,
+    args: dict[str, Any] | None,
+    *,
+    is_error: bool,
+    details: dict[str, Any] | None,
+    timed_out: bool = False,
+) -> str | None:
+    """Count consecutive failures of one method; return the steer to send, if any.
+
+    One steer from ``_APPROACH_SWITCH_AT`` failures (change method), one from
+    ``_APPROACH_LAST_AT`` (one inventive attempt, then report). A success of
+    that method resets its count. Nothing is sent beyond that — a third
+    message would only be noise. At most one steer per assistant turn: the
+    caller clears ``state["approach_steered_turn"]`` when the model speaks.
+
+    A method is a tool. The shell is the exception: a non-zero exit is often
+    an answer (``command -v``, ``grep``), so only the *same command* failing
+    again counts as repeating a method.
+    """
+    if tool_name in _APPROACH_EXEMPT_TOOLS:
+        return None
+    details = details or {}
+    streaks: dict[str, int] = state.setdefault("fail_streaks", {})
+    failed = bool(
+        is_error
+        or timed_out
+        or details.get("error")
+        or details.get("ok") is False
+    )
+    key = tool_name
+    what = tool_name
+    if tool_name == "vm_terminal_exec" and not failed:
+        try:
+            exit_code = int(details.get("exit_code") or 0)
+        except (TypeError, ValueError):
+            exit_code = 0
+        command = str((args or {}).get("command") or "").strip()
+        key = f"vm_terminal_exec:{command}"
+        what = "that same vm_terminal_exec command"
+        failed = exit_code != 0
+        if not failed:
+            # A command that ran clears the tool-level streak too.
+            streaks.pop(tool_name, None)
+    sent: dict[str, int] = state.setdefault("approach_sent", {})
+    if not failed:
+        streaks.pop(key, None)
+        sent.pop(key, None)
+        return None
+    count = streaks.get(key, 0) + 1
+    streaks[key] = count
+    if count >= _APPROACH_LAST_AT:
+        due = 2
+    elif count >= _APPROACH_SWITCH_AT:
+        due = 1
+    else:
+        due = 0
+    level = sent.get(key, 0)
+    # One steer per wave of tools (a parallel batch that fails five times is
+    # one attempt, not five), and one level at a time.
+    if due <= level or state.get("approach_steered_turn"):
+        return None
+    sent[key] = level + 1
+    state["approach_steered_turn"] = True
+    template = _APPROACH_SWITCH_STEER if level == 0 else _APPROACH_LAST_STEER
+    return template.format(what=what, n=count)
 
 
 _GUARD_GATE_RUN_PROMPT = (

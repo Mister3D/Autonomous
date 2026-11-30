@@ -154,8 +154,10 @@ export default function (pi: ExtensionAPI) {
     name: "vm_desk_status",
     label: "VM desk status",
     description:
-      "Check whether this bot's VM is running (one container: shell and desktop). " +
-      "If the desk is missing, call vm_request_desk (it waits for the user) — do not keep calling other tools.",
+      "Check whether this bot's VM is running. One VM per bot: terminal, screen, browser and " +
+      "files are the same computer — when you describe it, say only that (no modes, no tabs, " +
+      "no terminal-versus-screen choice). If the desk is missing, call vm_request_desk (it " +
+      "waits for the user) — do not keep calling other tools.",
     parameters: Type.Object({}),
     execute: async () => {
       const cfg = apiConfig();
@@ -200,9 +202,10 @@ export default function (pi: ExtensionAPI) {
     name: "vm_request_desk",
     label: "Request desk authorization",
     description:
-      "Ask the user to authorize creating this bot's VM (shell and desktop together). " +
-      "Posts a chat card and WAITS until the desk is running or denied (like vault). " +
-      "Do NOT call other tools after this — the tool only returns when authorization is resolved.",
+      "Ask the user to authorize creating this bot's VM (one computer: shell, desktop, browser). " +
+      "Posts a chat card and WAITS until the desk is running or denied (like vault). Ask once, " +
+      "and call nothing else meanwhile — the tool only returns when authorization is resolved. " +
+      "It is the only gate: once the desk runs, act. If denied, do not invent a workaround.",
     parameters: Type.Object({
       reason: Type.Optional(
         Type.String({ description: "Short reason shown on the authorization card." }),
@@ -286,6 +289,10 @@ export default function (pi: ExtensionAPI) {
       "When show_in_chat=true (default), the tool result includes image markdown — you MUST " +
       "paste that markdown into your assistant reply where you want the picture to appear. " +
       "The host does not insert it for you. Do not tell the user to open the tool row. " +
+      "You never see the pixels: before you say what the capture shows (the right app in " +
+      "front, a value on screen), confirm it with vm_look or a process check — never from a " +
+      "silent exit_code=0, never from mental arithmetic. A task done in a graphical app ends " +
+      "with this capture and a short reply. " +
       "show_in_chat=false: silent file for chaining / grounding prep (no reply markdown).",
     parameters: Type.Object({
       show_in_chat: Type.Optional(
@@ -351,7 +358,8 @@ export default function (pi: ExtensionAPI) {
       "description: page/site, exact visible text (errors, banners, dialogs), blockers " +
       "(consent layer, modal, verification widget, access-denied page, login wall), form " +
       "state (empty / filled / validation errors) and key data shown. " +
-      "Not the first step when browser_snapshot already lists the control. Use it " +
+      "Not the first step, and not before every click: the server refuses it while " +
+      "the latest snapshot lists controls (vm_click the screen= point it repeats). Use it " +
       "when that read was empty or inconclusive, after a gesture you cannot " +
       "verify, and before you tell the user what went wrong. Do not call it " +
       "twice in a row with no gesture between them. Optional `question` is " +
@@ -403,15 +411,18 @@ export default function (pi: ExtensionAPI) {
     label: "GUI ground",
     description:
       "Locate a UI element on a FRESH desk screenshot via UI-TARS + optional judge. " +
-      "Returns geometry only — does NOT act. " +
-      "No browser_snapshot required for native desktop. Preferred for native desktop apps (calculator, dialogs, XFCE windows) where there " +
-      "is no browser DOM — then vm_click / vm_type. Also use when browser_snapshot / " +
-      "browser_frames_snapshot does NOT list the control (canvas, image, drawn widget). " +
-      "If the control already has screen=x,y from a snapshot, vm_click that instead. " +
-      "Do not replace this with xdotool or guessed clicks in the shell. " +
-      "Pass the gesture as action_hint. Instruction in English. If ok=false, " +
-      "do not invent coordinates. Then: action=click → vm_click; action=drag → " +
-      "vm_drag(x,y,x2,y2) press-drag-release (never click a slider).",
+      "Returns geometry only — does NOT act. Slow (~10 s), but one good ground beats a " +
+      "loop of blind tries. " +
+      "Native desktop app (calculator, dialog, file manager, spreadsheet, drawing — no DOM): " +
+      "this is the normal way to find a control, with no browser_snapshot first; then " +
+      "vm_click / vm_type / vm_key. " +
+      "Browser: only when browser_snapshot / browser_frames_snapshot does NOT list the " +
+      "control (canvas, image, drawn widget); if it has screen=x,y, vm_click that instead. " +
+      "Never replace this with xdotool or guessed coordinates. Do not ground a number digit " +
+      "by digit: focus the field once, then vm_type the whole number or formula. " +
+      "Instruction in English, naming the visible control; pass the gesture as action_hint. " +
+      "If ok=false, do not click and do not invent coordinates. Then: action=click → " +
+      "vm_click; action=drag → vm_drag(x,y,x2,y2) press-drag-release (never click a slider).",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -519,14 +530,19 @@ export default function (pi: ExtensionAPI) {
     label: "VM click",
     description:
       "Click at desktop pixel coordinates with a real pointer (VNC): the mouse " +
-      "glides there. This is the only click. Coordinates come from " +
+      "glides there. This is the only click — never a CDP / JS click, never " +
+      "browser_click_selector. Coordinates come from " +
       "browser_snapshot / browser_frames_snapshot (screen=x,y) or from vm_ground " +
-      "(ok=true). Never from vm_look, never a point vm_ground rejected, never " +
-      "browser_click_selector. Do NOT use it on sliders — use vm_drag. " +
+      "(ok=true). Never from vm_look, never a point vm_ground rejected, never a guess. " +
+      "Click only a control whose label matches your intent, and take the shortest path: " +
+      "a target already on screen is clicked directly. Do NOT use it on sliders — use vm_drag. " +
       "button: left (default), right, middle, double, or move = HOVER only " +
-      "(menus that open on mouse-over). The result includes the new page " +
-      "(controls and visible text). Do not call browser_snapshot, " +
-      "browser_wait_load, or browser_text again unless that read is empty.",
+      "(menus that open on mouse-over). The result IS the next page " +
+      "(controls and visible text): if it already states what the user asked, answer " +
+      "and stop; otherwise click the next screen= point from it. Do not call " +
+      "browser_snapshot, browser_wait_load, or browser_text again unless that read is empty. " +
+      "A click that changes nothing: browser_snapshot once, then vm_look. Never repeat the " +
+      "same action more than twice — change approach.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -574,8 +590,15 @@ export default function (pi: ExtensionAPI) {
     description:
       "Type or paste text into the currently focused desk window via VNC keystrokes. " +
       "Click the field first (vm_click) — never use it for secrets (use vault_type). " +
-      "The address bar is only for a Google search: click it, type the query, " +
-      "Enter. Never type a site URL there. method=type (default) or paste.",
+      "Type a whole number, formula, or expression in ONE call (e.g. 473*984), then " +
+      "vm_key Return. Do not retype, mash BackSpace, or reload a form because a " +
+      "[filled N chars] counter looks odd: vm_look once, then move on. " +
+      "The address bar is only for a web search: click it, type the query, " +
+      "Return. Never type a site URL there. " +
+      "Spreadsheet cell: do not hunt the grid or unhide columns — vm_ground the Name Box " +
+      "(cell-reference field, top left) → vm_click → vm_type the address only (e.g. B6) → " +
+      "vm_key Return → vm_type the value or formula (12, =B6+D5) → vm_key Return. " +
+      "method=type (default) or paste.",
     parameters: Type.Object({
       text: Type.String({ description: "Text to type into the focused control" }),
       method: Type.Optional(
@@ -613,9 +636,9 @@ export default function (pi: ExtensionAPI) {
     name: "vm_scroll",
     label: "VM scroll",
     description:
-      "Real mouse-wheel scroll on the desk via VNC. dy>0 scrolls content down " +
-      "(read further); dy<0 up. Optional x,y = pointer position (defaults center-ish). " +
-      "Prefer this over browser_scroll when browsing visually. " +
+      "Real mouse-wheel scroll on the desk via VNC — the only scroll (never browser_scroll). " +
+      "dy>0 scrolls content down (read further); dy<0 up. Optional x,y = pointer position " +
+      "(defaults center-ish). " +
       "The result includes the new page. Do not snapshot again unless it is empty.",
     parameters: Type.Object({
       dy: Type.Number({
@@ -657,6 +680,7 @@ export default function (pi: ExtensionAPI) {
     description:
       "Press a named key via VNC: Return, Tab, Escape, BackSpace, Delete, " +
       "Left/Up/Right/Down, Page_Up, Page_Down, Home, End, space. Optional repeats. " +
+      "Keys go to the focused window. Escape closes a tip, wizard, or dialog that is in the way. " +
       "Return includes the new page. Do not snapshot again unless that read is empty.",
     parameters: Type.Object({
       key: Type.String({ description: "Key name, e.g. Return or Page_Down" }),
@@ -696,7 +720,9 @@ export default function (pi: ExtensionAPI) {
     description:
       "Drag with the left mouse button from (x,y) to (x2,y2) via VNC. " +
       "Coordinates from browser_frames_snapshot (handle center → end of track) or vm_ground " +
-      "(action=drag). For slide-to-verify widgets: ONE drag. Do not invent coordinates. " +
+      "(action=drag). For slide-to-verify widgets: ONE drag at the coordinates the " +
+      "« SLIDE-TO-VERIFY » / « SLIDER WIDGET » line printed; at most 2 attempts on one " +
+      "widget, then step back and report. Do not invent coordinates. " +
       "The result includes the new page. Do not snapshot again unless it is empty.",
     parameters: Type.Object({
       x: Type.Number({ description: "Start X" }),
@@ -738,21 +764,31 @@ export default function (pi: ExtensionAPI) {
     name: "vm_terminal_exec",
     label: "VM terminal",
     description:
-      "Run a non-interactive shell command inside this bot's desktop VM (server-side docker exec). " +
-      "This is the shell for date, apt/pip installs, process checks, and plain fetches that need no browser session. " +
-      "NOT for website signup, login, download walls, or any page with a verification widget " +
-      "(reCAPTCHA / Turnstile / slide-to-verify / challenge iframe): use browser_* + vm_* / " +
-      "browser_frames_snapshot instead — do not claim automation cannot solve that after only curl/CLI. " +
-      "User autonomous has passwordless sudo — use `sudo apt-get install -y …` when a package is missing; " +
-      "do not invent a permission barrier or ask the user to authorize apt. " +
-      "Launching a GUI app: first `command -v` (install if missing); use DISPLAY=:1; " +
-      "on the first attempt do NOT redirect stderr to /dev/null — you need the real error; " +
-      "then confirm the process is alive before claiming success. " +
-      "If there is no desk, this call asks the user for the VM and waits — do not invent the output. " +
-      "There is no host bash on the Autonomous server. Works even when no user has the web UI open. " +
-      "cwd is /home/autonomous/workspace. For reading/writing bot files prefer files_list/read/write (no desk needed). " +
+      "Run one non-interactive shell command inside this bot's VM (server-side docker exec; " +
+      "works with no web UI open). cwd is /home/autonomous/workspace (= ~/files). This is the " +
+      "ONLY shell — date, installs, process checks, plain fetches that need no browser session. " +
+      "If there is no desk, this call asks the user for the VM and waits — never invent the output. " +
+      "SUDO: user autonomous has passwordless sudo. A package is missing → `sudo apt-get update` " +
+      "then `sudo apt-get install -y …` (a bare apt-get fails on a lock: that is not a policy " +
+      "block, retry with sudo). Never invent a permission barrier or ask the user to authorize apt. " +
+      "GUI APP: `command -v` (install if missing) → launch with `DISPLAY=:1 setsid …`, and on " +
+      "the first attempt do NOT redirect stderr to /dev/null → confirm the process is alive → " +
+      "raise its window (`wmctrl -a`) so it is not hidden under another one. Install + launch " +
+      "with known arguments go in ONE response with batch_sequential. The shell only installs, " +
+      "launches, and checks: OPERATE the app with vm_ground → vm_click / vm_type / vm_key, never " +
+      "xdotool or a scripted click. When the user asked for work in a graphical app, do it in " +
+      "that UI — a file written from the shell is not that work. Spreadsheet: launch an empty " +
+      "`libreoffice --calc`, never a hand-built .ods. " +
+      "WEBSITES: NOT for signup, login, download walls, or any page with a verification widget " +
+      "(reCAPTCHA / Turnstile / slide-to-verify / challenge iframe): use browser_* + vm_* " +
+      "(browser_frames_snapshot reads the challenge frame) — never claim a captcha cannot be " +
+      "done after only curl / CLI. Do not curl / wget / script (CDP, websocket, in-page fetch) " +
+      "a site you are browsing, and do not install tooling to scrape or bypass it. Chrome " +
+      "starts on the first browser_* call — never run bot-chrome here. " +
+      "Do not `sleep N` to wait for a page: the server skips it. " +
       "Prefer short commands; raise timeout for long ones. " +
-      "Do NOT use for interactive TUIs (nano/vim/top) — those need the Terminal tab PTY.",
+      "Do NOT use for interactive TUIs (nano/vim/top) — those need the Terminal tab PTY. " +
+      "To read or write bot files without a desk, prefer files_*.",
     parameters: Type.Object({
       command: Type.String({
         description:

@@ -88,7 +88,10 @@ export default function (pi: ExtensionAPI) {
       "Ask the user to Accept or Refuse via a chat card. BLOCKING: waits until they " +
       "click a button (or write in chat). Use before irreversible / risky actions when " +
       "a standing rule says to ask first (e.g. before a command), or whenever you need " +
-      "explicit consent. Provide a clear prompt describing what you want to do.",
+      "explicit consent. Provide a clear prompt describing what you want to do. " +
+      "Do NOT ask for ordinary work inside your own VM (installing a package, opening an " +
+      "app, editing files there): that computer is yours — act. Inventing a missing " +
+      "permission (« authorize apt ») is forbidden.",
     parameters: Type.Object({
       prompt: Type.String({
         description: "What you want approval for (shown on the card)",

@@ -371,40 +371,54 @@ def test_catchup_advances_next_run(home):
     assert after.get("last_run_at")
 
 
-def test_prompt_can_batch_tools_parallel_or_sequential():
-    from autonomous.services.pi_rpc import (
-        _BATCH_SYSTEM_HINT,
-        _THROUGHPUT_SYSTEM_HINT,
-        _PI_EXTENSIONS,
+def _extension_text(name: str) -> str:
+    import re
+    from pathlib import Path
+
+    from autonomous.services import pi_rpc
+
+    path = Path(pi_rpc.__file__).resolve().parent.parent / "pi_extensions" / name
+    # Join the ``"…" +`` pieces so a phrase can span two source lines.
+    return re.sub(
+        r'"\s*\+?\s*\n\s*\+?\s*"', "", path.read_text(encoding="utf-8")
     )
 
-    hint = _BATCH_SYSTEM_HINT
-    assert "SAME response" in hint or "same response" in hint
-    assert "batch_sequential" in hint
-    assert "same time" in hint
-    assert "one after another" in hint
-    assert "Never call batch_sequential alone" in hint
-    assert "does NOT mean one tool call per model turn" in hint
-    assert "batch_sequential" in _THROUGHPUT_SYSTEM_HINT
+
+def test_prompt_can_batch_tools_parallel_or_sequential():
+    from autonomous.services.agent import _THROUGHPUT_BATCH_STEER
+    from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT, _PI_EXTENSIONS
+
+    # System: one line of principle. The modes are on the tool itself.
+    assert "same response" in _CORE_SYSTEM_HINT
+    assert "batch_sequential" in _CORE_SYSTEM_HINT
+    tool = _extension_text("batch.ts")
+    assert "same time" in tool
+    assert "one after another" in tool
+    assert "Never call this alone" in tool
+    assert "does NOT mean one tool call per model turn" in tool
+    # Throughput is a runtime steer, not a system paragraph.
+    assert "batch_sequential" in _THROUGHPUT_BATCH_STEER
     assert any(path.name == "batch.ts" for path in _PI_EXTENSIONS)
 
 
 def test_prompt_changes_method_after_failure():
-    from autonomous.services.pi_rpc import _APPROACH_SYSTEM_HINT
+    from autonomous.services.agent import (
+        _APPROACH_LAST_STEER,
+        _APPROACH_SWITCH_STEER,
+    )
+    from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT
 
-    hint = _APPROACH_SYSTEM_HINT
-    assert "standard method" in hint
-    assert "less conventional" in hint
-    assert "inventive approach" in hint
-    assert "Do not loop" in hint
-    assert "Two failed attempts" in hint
+    # System: the principle. The ladder is steered when a method fails again.
+    assert "fails twice" in _CORE_SYSTEM_HINT
+    assert "stop repeating it" in _CORE_SYSTEM_HINT
+    assert "less conventional" in _APPROACH_SWITCH_STEER
+    assert "Stop repeating it" in _APPROACH_SWITCH_STEER
+    assert "ONE inventive attempt" in _APPROACH_LAST_STEER
 
 
-def test_prompt_allows_self_relaunch_schedule(home):
-    from autonomous.services.pi_rpc import _events_system_hint
-
-    hint = _events_system_hint(home)
-    assert "Self-relaunch" in hint
-    assert "schedule_create" in hint
-    assert "Do not ask permission" in hint
-    assert "echo" in hint
+def test_prompt_allows_self_relaunch_schedule():
+    tool = _extension_text("events.ts")
+    assert "Self-relaunch" in tool
+    assert "create that schedule yourself" in tool
+    assert "do not ask permission" in tool
+    assert "echo" in tool

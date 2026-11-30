@@ -32,17 +32,20 @@ export default function (pi: ExtensionAPI) {
     name: "batch_sequential",
     label: "Sequential batch",
     description:
-      "Marker only. Include this once in the same response as other tool calls " +
-      "when those calls must run one after another (they must not overlap) and " +
-      "you already know every argument (install then launch; many known shell " +
-      "commands). Prefer a LARGE sequential batch when the user asked for many " +
-      "separate command-tool invocations (each command its own call — never one " +
-      "shell that runs them all). That is still many tool calls in ONE response, " +
-      "not one tool per model turn. They still finish before the next model call; " +
-      "this does not let a later call read an earlier result. " +
-      "Omit this tool when the calls are independent and may start together. " +
-      "Never call this alone. Never use it for a step that needs a result you " +
-      "do not have yet — send that one tool and wait.",
+      "Marker only: makes the tool calls of THIS response run one after another. " +
+      "Without it, every call of a response starts at the same time — right for " +
+      "independent calls (two lists, two lookups, two reads): omit this tool then. " +
+      "Include it once, in the same response as the other calls, when they must not " +
+      "overlap and you already know every argument (install then launch; mkdir then " +
+      "write; command N then N+1). Either way the model is called once, after all the " +
+      "results: this does not let a later call read an earlier result. A step that " +
+      "needs a result you do not have yet (a click that needs coordinates, a command " +
+      "that needs the previous output) is one tool, then wait. " +
+      "« One command per tool call » means one command string per vm_terminal_exec — " +
+      "it does NOT mean one tool call per model turn. For many separate commands whose " +
+      "arguments you know, emit a LARGE batch (tens of calls when safe) in ONE response, " +
+      "with no narration between them, sized to end just before the next GUARD review " +
+      "(calls queued past it are aborted and must be redone). Never call this alone.",
     executionMode: "sequential",
     parameters: Type.Object({
       note: Type.Optional(
