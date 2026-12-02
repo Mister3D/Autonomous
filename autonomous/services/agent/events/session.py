@@ -209,12 +209,16 @@ class RunSession:
         orphan = chat_svc.find_streaming_assistant(self.bot, home=self.home)
         if orphan:
             self.ctx["msg_id"] = orphan["id"]
-            self.ctx["content"] = orphan.get("content") or ""
+            # Do not clobber a draft already staged on message_end (text kept
+            # while tool calls were still pending, then flushed on settle).
+            if not (self.ctx.get("content") or "").strip():
+                self.ctx["content"] = orphan.get("content") or ""
             self.flush_pending_images(persist=True)
             return orphan["id"]
         assistant = chat_svc.create_assistant_placeholder(self.bot, home=self.home)
         self.ctx["msg_id"] = assistant["id"]
-        self.ctx["content"] = ""
+        if not (self.ctx.get("content") or "").strip():
+            self.ctx["content"] = ""
         self.flush_pending_images(persist=True)
         return assistant["id"]
 
@@ -682,16 +686,26 @@ class RunSession:
             # Prefer the open bubble. If toolcall_start / tool_execution_start
             # already closed it — or files_attach opened a streaming orphan via
             # HTTP — reuse/create one so the final reply is not dropped.
+            #
+            # Critical: when this same assistant message still has tool calls,
+            # do NOT create/persist the user-facing bubble yet. Tools would get
+            # a later created_at and appear *under* the answer (orphan tool
+            # group + premature "done" claim while the desktop is still wrong).
+            # Keep the draft in ctx; close_assistant / a later text-only
+            # message_end writes the bubble after the tools.
             if (text or "").strip():
-                self.ctx["assistant_replied"] = True
-                if not self.ctx["msg_id"]:
-                    self.ensure_assistant()
-                # Avoid duplicating text that was already finalised into this
-                # same bubble before a mid-turn toolcall.
-                existing = (self.ctx.get("content") or "").strip()
-                if not existing or existing != text.strip():
+                if _message_has_tool_calls(message_obj):
+                    # Draft only — bubble would sit above later tool cards.
+                    self.ctx["assistant_replied"] = False
                     self.ctx["content"] = text
-                self.flush_pending_images(persist=True)
+                else:
+                    self.ctx["assistant_replied"] = True
+                    if not self.ctx["msg_id"]:
+                        self.ensure_assistant()
+                    # Set content *after* ensure_assistant (it must not wipe the
+                    # draft when opening a fresh placeholder).
+                    self.ctx["content"] = text
+                    self.flush_pending_images(persist=True)
             if self.ctx.get("guard_gate") == "awaiting" and text:
                 if _wants_guard_continue(text):
                     _release_guard_gate(

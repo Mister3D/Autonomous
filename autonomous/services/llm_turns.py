@@ -352,10 +352,15 @@ def finalize_turn(
             meta["model"] = str(model)
         if request is not None and not meta.get("request_file"):
             meta["request"] = _scrub(str(request)[:24_000], home=home)
+        # Rail / previews read ``content`` — keep a short hint, not the
+        # placeholder « LLM turn », once we know what the model said.
+        content_hint = (resp_hint or open_msg.get("content") or "LLM turn").strip()
+        if content_hint.startswith("[tool ") or content_hint == "[tools]":
+            content_hint = open_msg.get("content") or "LLM turn"
         return chat_svc.update_message(
             bot,
             open_msg["id"],
-            open_msg.get("content") or "LLM turn",
+            content_hint[:240] or "LLM turn",
             home=home,
             meta=meta,
         )
@@ -376,8 +381,9 @@ def finalize_turn(
         meta["error"] = _scrub(str(error)[:500], home=home)
     if model:
         meta["model"] = str(model)
+    open_content = (resp_hint or "LLM turn").strip()[:240] or "LLM turn"
     msg = chat_svc.create_message(
-        bot, "LLM turn", role="system", meta=meta, home=home
+        bot, open_content, role="system", meta=meta, home=home
     )
     if response_json is not None:
         try:

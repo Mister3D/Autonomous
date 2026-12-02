@@ -228,6 +228,15 @@ _SECRET_REFORMULATE_STEER = (
     "the secret."
 )
 
+# After the host aborts a vision/tool thrash: one short reply, no more looking.
+_FINISH_AFTER_ABORT_STEER = (
+    "HOST — the previous run was stopped after too much screen work without a "
+    "clear final answer in chat. Reply to the user NOW with the result of their "
+    "request. If you already captured a screenshot, paste its image markdown in "
+    "the reply. Do NOT call vm_look or vm_ground. Prefer one screenshot and a "
+    "short confirmation."
+)
+
 _SECRET_REFORMULATE_MAX = 2
 
 # Per-bot counters / follow-up flags (survive across close_assistant → settle → new run).
@@ -339,3 +348,28 @@ def _kick_secret_reformulate_run(bot: str, home: Path | None) -> None:
         ).start_run(bot, _SECRET_REFORMULATE_STEER, home=home)
     except Exception:
         log.exception("secret reformulate run failed for %s", bot)
+
+
+def _kick_finish_after_abort_run(bot: str, home: Path | None) -> None:
+    """After a spin / screenshot-no-reply abort: one short answer, no look loop."""
+    import time
+
+    time.sleep(0.45)
+    try:
+        row = bots_svc.get_bot(bot, home=home)
+        if (row.get("status") or "") in ("busy", "waiting"):
+            time.sleep(1.2)
+            if (bots_svc.get_bot(bot, home=home).get("status") or "") in (
+                "busy",
+                "waiting",
+            ):
+                log.warning("finish-after-abort deferred — bot %s still busy", bot)
+                return
+        from autonomous.services.agent.lifecycle import get_agent
+
+        get_agent(
+            str(settings_svc.get("agent_backend", home=home, default="pi") or "pi"),
+            home=home,
+        ).start_run(bot, _FINISH_AFTER_ABORT_STEER, home=home)
+    except Exception:
+        log.exception("finish-after-abort run failed for %s", bot)

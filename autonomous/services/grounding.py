@@ -373,12 +373,13 @@ def _remap_point(
     return rx, ry
 
 
-def _verifier_sheet(
+def _marked_desk_frame(
     width: int,
     height: int,
-    rgb: bytearray,
+    rgb: bytes | bytearray,
     points: list[tuple[int, int]],
-) -> tuple[int, int, bytearray]:
+) -> bytearray:
+    """Full-desk RGB with hollow cross (and drag connector) — chat-safe."""
     marked = bytearray(rgb)
     if len(points) >= 2:
         marked = draw_drag_connector(
@@ -395,6 +396,16 @@ def _verifier_sheet(
             radius=14 + i * 2,
             arm=22,
         )
+    return marked
+
+
+def _verifier_sheet(
+    width: int,
+    height: int,
+    rgb: bytearray,
+    points: list[tuple[int, int]],
+) -> tuple[int, int, bytearray]:
+    marked = _marked_desk_frame(width, height, rgb, points)
     sheets: list[tuple[int, int, bytearray]] = [(width, height, marked)]
     for x, y in points:
         sheets.append(zoom_around(width, height, marked, x, y, crop=140, zoom=2))
@@ -735,13 +746,17 @@ def locate(
             return result
 
         sw, sh, sheet = _verifier_sheet(orig_w, orig_h, orig_rgb, points)
+        # Chat: single full-desk frame with the reticle (same coords as click).
+        # Verifier still gets the stacked sheet (desk + zoom inset) — that tall
+        # composite must not be posted to chat (thumbs / CSS % marks mis-align).
+        chat_rgb = _marked_desk_frame(orig_w, orig_h, orig_rgb, points)
         sheet_pub = _chat_image(
             bot,
             home=home,
             caption=f"Grounding · boucle {loop_n}/{max_loops} · croix ({x},{y})",
-            width=sw,
-            height=sh,
-            rgb=sheet,
+            width=orig_w,
+            height=orig_h,
+            rgb=chat_rgb,
             phase="crosshair",
             loop=loop_n,
             x=x,
@@ -820,15 +835,15 @@ def locate(
                 bot,
                 home=home,
                 caption=f"Grounding · boucle {loop_n} · croix après décalage ({nx},{ny})",
-                width=nsw,
-                height=nsh,
-                rgb=nsheet,
+                width=orig_w,
+                height=orig_h,
+                rgb=_marked_desk_frame(orig_w, orig_h, orig_rgb, n_points),
                 phase="crosshair_nudge",
                 loop=loop_n,
                 x=nx,
                 y=ny,
                 enabled=chat,
-            capture_id=shot["id"],
+                capture_id=shot["id"],
             )
             n_verdict = call_verifier(
                 sheet_data_url=data_url_png(nsw, nsh, nsheet),

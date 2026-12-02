@@ -39,6 +39,7 @@ from autonomous.services.agent.slot import (
     touch_run_progress,
 )
 from autonomous.services.agent.steers import (
+    _kick_finish_after_abort_run,
     _kick_secret_reformulate_run,
     _pending_secret_reformulate,
 )
@@ -422,12 +423,27 @@ class PiAgent:
                         )
                     except Exception:
                         log.exception("botmail on_run_finished failed for %s", bot)
+                    need_finish_abort = bool(
+                        (
+                            state.get("spin_aborted")
+                            or state.get("shot_noreply_aborted")
+                        )
+                        and not (final_assistant or "").strip()
+                        and not state.get("assistant_replied")
+                    )
                     if need_secret_fix:
                         # Prefer reformulation over draining a queued user message.
                         threading.Thread(
                             target=_kick_secret_reformulate_run,
                             args=(bot, home),
                             name=f"secret-reform-{bot}",
+                            daemon=True,
+                        ).start()
+                    elif need_finish_abort:
+                        threading.Thread(
+                            target=_kick_finish_after_abort_run,
+                            args=(bot, home),
+                            name=f"finish-abort-{bot}",
                             daemon=True,
                         ).start()
                     elif need_guard_resume:

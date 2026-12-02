@@ -46,3 +46,7 @@ htmlcov/
 
 # Editor / agent local rules
 .cursor/
+
+# Bench campaigns / artefacts — only the procedure README is tracked
+bench/**
+!bench/README.md

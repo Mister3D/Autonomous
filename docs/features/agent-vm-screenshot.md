@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{screenshot,x11_screenshot_worker,files,agent}.py`, `autonomous/pi_extensions/vm.ts` (`vm_screenshot`), `POST/GET …/screen/screenshot(s)`, `ToolGroup.vue`  
-**Last updated**: 2026-11-30 (paste-markdown rule on `vm_screenshot` tool description)
+**Last updated**: 2026-12-02 (normalize files/raw markdown to current bot; never nest /api URLs as path)
 
 ## User behaviour
 
@@ -32,6 +32,7 @@
 - Restart the Pi session after updating `vm.ts` / hints (`DELETE …/messages` or stop_all) so the new instructions load.
 - Don't reintroduce `attach_to_model`: the model tends to force it to `true` and saturated the image limit.
 - Do **not** host-auto-embed `vm_screenshot` into bubbles — the bot chooses where the image sits in its message.
+- Models may paste `files/raw` markdown with a **wrong bot slug**. Host `finalize_assistant` + chat `rewriteWorkspaceImages` rewrite to the current bot using the `path=` query — never treat a full `/api/v1/bots/…/files/raw?…` URL as a relative workspace path (that nested `path=api/v1/…` and broke `<img>`).
 
 ## Quick check
 

@@ -7,7 +7,9 @@ import {
   state,
 } from "./store";
 
-export const THREAD_PAGE = 80;
+// Long tool marathons (echo×250 ≈ 250 tools + reflections) must stay visible
+// without forcing the user to guess that older pages hide most of the work.
+export const THREAD_PAGE = 200;
 
 const latestSeq = new Map();
 
@@ -72,11 +74,25 @@ export async function loadLatestMessages(name) {
       page.hasMore = remote.length >= THREAD_PAGE;
       page.before = remote[0]?.created_at || null;
     }
-    const last = [...remote].reverse().find((m) => !m?.meta?.hidden_prompt && !m?.meta?.hold);
+    const last = [...remote].reverse().find((m) => {
+      if (m?.meta?.hidden_prompt || m?.meta?.hold) return false;
+      const kind = m?.meta?.kind;
+      if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
+      if (kind === "llm_turn") {
+        const hint = String(m?.meta?.response || m?.content || "").trim();
+        return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
+      }
+      if (m?.role === "assistant" || m?.role === "user") {
+        return String(m?.content || "").trim().length > 0;
+      }
+      return false;
+    });
     if (last) {
-      state.previews[name] = String(last.content || "")
-        .replace(/\s+/g, " ")
-        .trim();
+      const raw =
+        last?.meta?.kind === "llm_turn"
+          ? last.meta.response || last.content || ""
+          : last.content || "";
+      state.previews[name] = String(raw).replace(/\s+/g, " ").trim();
     }
   } catch {
     /* ChatPane stays on what it already has. */

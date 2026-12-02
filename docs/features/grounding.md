@@ -2,7 +2,7 @@
 
 **Status**: in place (localisation only — no click)  
 **Key files**: `autonomous/services/grounding{,_image,_parse}.py`, `POST /bots/:name/screen/ground`, `vm_ground` (`pi_extensions/vm.ts`), `grounding.md`  
-**Last updated**: 2026-11-30 (native-app path on vm_ground / vm_terminal_exec descriptions)
+**Last updated**: 2026-12-02 (chat crosshair = full-desk frame only; no CSS mark on baked target)
 
 ## User behaviour
 
@@ -65,6 +65,8 @@ POST /bots/:name/screen/ground
 - Saving `grounder_url` (and runtime `_chat_completions`) uses the same SSRF gate as LLM URLs; redirects are re-checked (`urlopen_safe`).
 - Role separation: the grounder points, the judge validates (short hollow reticle — no full-screen cross).
 - Don't redisplay captures as their own thread items: `meta.grounding` screenshots stay under the expanded `vm_ground` row. Loop notes (`meta.kind=grounding`) stay inside that same tool group and are listed when the group is open — not hidden until the row is expanded.
+- Chat crosshair card is the **full desk** with a hollow reticle (same `x,y` as the click). The verifier still receives desk+zoom stacked vertically — that composite is **not** posted to chat (thumbs / `%` CSS marks mis-aligned on the letterboxed stack). No second CSS `shot-mark` on baked target PNGs.
+- Pointer overlays (`vm_click` / drag / scroll): blue/green CSS mark (or drag SVG) on the raw capture. `.shot-frame` shrink-wraps desk aspect so `%` left/top match the pixel — do not put `width:100%` + `max-height` + `object-fit:contain` on that frame (letterbox drifts the mark). Zoom lightbox re-applies the same mark/SVG (the PNG file itself is unmarked).
 - Coords = original capture after remap.
 - `show_in_chat=false` for silent tests.
 - Restart the Pi session after changing `vm.ts`.

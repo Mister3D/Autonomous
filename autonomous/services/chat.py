@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from autonomous.db import get_db
 from autonomous.services import bots as bots_svc
@@ -685,6 +687,40 @@ def update_message(
     return message
 
 
+_BOT_FILES_RAW_MD = re.compile(
+    r"!\[([^\]]*)\]\(/api/v1/bots/[^/\s\)]+/files/raw\?path=([^)]+)\)"
+)
+
+
+def rewrite_assistant_image_urls(bot: str, content: str) -> str:
+    """Point pasted ``files/raw`` markdown at *this* bot.
+
+    Models sometimes invent a wrong slug (``b123-b-paint``). Leaving that URL
+    as-is 404s; the chat rewriter must also not nest the whole ``/api/...``
+    string as ``path=`` under the current bot.
+    """
+    text = str(content or "")
+    if "/files/raw?path=" not in text:
+        return text
+
+    def _fix(match: re.Match[str]) -> str:
+        alt = match.group(1)
+        raw_path = unquote(str(match.group(2) or "").strip())
+        if (
+            not raw_path
+            or ".." in raw_path
+            or raw_path.startswith("/api/")
+            or raw_path.startswith("api/")
+        ):
+            return match.group(0)
+        return (
+            f"![{alt}](/api/v1/bots/{quote(bot, safe='')}/files/raw?"
+            f"path={quote(raw_path, safe='/')})"
+        )
+
+    return _BOT_FILES_RAW_MD.sub(_fix, text)
+
+
 def finalize_assistant(
     bot: str,
     msg_id: str,
@@ -695,7 +731,13 @@ def finalize_assistant(
 ) -> dict[str, Any]:
     meta = dict(meta or {})
     meta["streaming"] = False
-    return update_message(bot, msg_id, content, home=home, meta=meta)
+    return update_message(
+        bot,
+        msg_id,
+        rewrite_assistant_image_urls(bot, content),
+        home=home,
+        meta=meta,
+    )
 
 
 def discard_message(

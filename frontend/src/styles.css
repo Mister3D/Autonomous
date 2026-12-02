@@ -5446,6 +5446,32 @@ button.msg-queued-action:disabled {
   background: rgba(0, 0, 0, 0.04);
 }
 
+/*
+ * Overlays (grounding target, pointer click/drag/scroll): the mark / SVG is
+ * positioned in % of .shot-frame. The frame must match the image aspect —
+ * width:100% + max-height + object-fit:contain letterboxes and drifts the mark.
+ */
+.tool-nested-shot.target-shot,
+.tool-nested-shot.pointer-canvas {
+  max-width: min(32rem, 100%);
+}
+
+.tool-nested-shot.target-shot .shot-frame,
+.tool-nested-shot.pointer-canvas .shot-frame {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.tool-nested-shot.target-shot img,
+.tool-nested-shot.pointer-canvas .shot-frame img {
+  width: auto;
+  max-width: 100%;
+  max-height: 16rem;
+  height: auto;
+  object-fit: contain;
+}
+
 /* Folded tool group: last user-facing desk capture stays visible (not in the bubble). */
 .tool-group-shot-preview {
   margin: 0;
@@ -7403,16 +7429,51 @@ a.bot-mention:hover,
   background: rgba(12, 12, 16, 0.78);
   cursor: zoom-out;
 }
+.img-lightbox-frame {
+  position: relative;
+  display: inline-block;
+  max-width: min(96vw, 1200px);
+  max-height: 92vh;
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  background: #111;
+  cursor: default;
+  overflow: hidden;
+}
+.img-lightbox-frame img,
 .img-lightbox img {
+  display: block;
   max-width: min(96vw, 1200px);
   max-height: 92vh;
   width: auto;
   height: auto;
   object-fit: contain;
   border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
-  background: #111;
   cursor: default;
+}
+/* Marks / drag SVG cloned from the thumb — slightly larger in zoom. */
+.img-lightbox-frame .shot-mark {
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  border-width: 3px;
+}
+.img-lightbox-frame .shot-mark::before {
+  height: 40px;
+  margin-top: -20px;
+}
+.img-lightbox-frame .shot-mark::after {
+  width: 40px;
+  margin-left: -20px;
+}
+.img-lightbox-frame .pointer-drag-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 .img-lightbox-close {
   position: absolute;
