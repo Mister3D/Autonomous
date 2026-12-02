@@ -92,7 +92,6 @@ from autonomous.services.agent.steers import (
     _MID_RUN_STEER_PREFIX,
     _SECRET_REFORMULATE_MAX,
     _SECRET_REFORMULATE_STEER,
-    _THROUGHPUT_BATCH_STEER,
     _approach_steer_for,
     _kick_secret_reformulate_run,
     _maybe_reformulate_secret_leak,

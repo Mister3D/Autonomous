@@ -245,6 +245,16 @@ class PiAgent:
                         )
                         state["settled"].set()
                         return
+                # Pi RPC: disposition "handled" means no agent run started —
+                # do not wait for agent_settled (see Pi rpc.md).
+                disposition = ""
+                data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+                if isinstance(data, dict):
+                    disposition = str(data.get("disposition") or "").strip().lower()
+                if not disposition:
+                    disposition = str(resp.get("disposition") or "").strip().lower()
+                if disposition == "handled":
+                    state["settled"].set()
                 # Wait until Pi settles. While a vault/desk card is pending,
                 # flip busy → waiting so the UI shows a user-wait (not Working).
                 while not state["settled"].wait(timeout=2.0):
@@ -470,6 +480,12 @@ class PiAgent:
         MANAGER.stop(bot)
         # Free the in-memory run slot immediately so the next send is not skipped.
         clear_active_run(bot)
+        try:
+            from autonomous.services import llm_heavy_gate as gate_svc
+
+            gate_svc.release_bot(bot)
+        except Exception:
+            log.exception("llm gate release_bot failed after stop for %s", bot)
         try:
             chat_svc.close_running_tools(
                 bot,

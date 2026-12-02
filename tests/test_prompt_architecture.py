@@ -58,6 +58,8 @@ def test_append_is_frozen_text_with_no_clock(home):
 
 def test_core_keeps_the_global_rules():
     core = pi_rpc._CORE_SYSTEM_HINT
+    assert "Act with tools" in core
+    assert "GUI work" in core or "desktop and browser" in core
     assert "ONE private VM per bot" in core
     assert "no shell on the Autonomous host" in core
     assert "vm_terminal_exec" in core

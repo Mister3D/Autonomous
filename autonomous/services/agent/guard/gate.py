@@ -116,10 +116,18 @@ def _release_guard_gate(
         # that gate-aborted tools did not run.
         if not state.get("guard_continue_steered"):
             state["guard_continue_steered"] = True
-            try:
-                MANAGER.steer(bot, _GUARD_CONTINUE_STEER)
-            except Exception:
-                log.exception("guard continue steer failed for %s", bot)
+            # Off the Pi event thread — sync steer deadlocks the stdout reader.
+            import threading
+
+            def _steer() -> None:
+                try:
+                    MANAGER.steer(bot, _GUARD_CONTINUE_STEER)
+                except Exception:
+                    log.exception("guard continue steer failed for %s", bot)
+
+            threading.Thread(
+                target=_steer, name=f"guard-steer-{bot}", daemon=True
+            ).start()
     state["guard_gate"] = None
     state["guard_gate_count"] = None
     state["guard_tools_blocked"] = False

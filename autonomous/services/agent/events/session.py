@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 from autonomous.services import bots as bots_svc
@@ -27,9 +28,9 @@ from autonomous.services.agent.guard.gate import (
 from autonomous.services.agent.guard.phase import RunPhase
 from autonomous.services.agent.slot import touch_run_progress
 from autonomous.services.agent.steers import (
-    _THROUGHPUT_BATCH_STEER,
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
+    spin_should_abort,
 )
 from autonomous.services.agent.tools_ui import (
     _HIDDEN_TOOL_CARDS,
@@ -49,6 +50,101 @@ from autonomous.services.events import BUS
 from autonomous.services.pi_rpc import MANAGER
 
 log = logging.getLogger("autonomous.agent.events")
+
+# After the last tool of a wave finishes, if Pi emits no further events we
+# abort so the host can settle (Pi can hang after writing the final turn to
+# the session file without sending agent_settled on the RPC pipe).
+_POST_TOOLS_STALL_SEC = 90.0
+
+# When the run already captured a screenshot but never wrote an assistant
+# reply, a high tool count means the model is thrashing (look/shell/click)
+# instead of answering. Abort so the bot can idle with the evidence already
+# in chat. Shell-only marathons (no screenshot) are unaffected.
+_SHOT_NO_REPLY_ABORT_AT = 100
+
+
+def _async_steer(bot: str, message: str) -> None:
+    """Steer off the Pi stdout thread — ``request()`` must not block on_event."""
+
+    def _run() -> None:
+        try:
+            MANAGER.steer(bot, message)
+        except Exception:
+            log.exception("async steer failed for %s", bot)
+
+    threading.Thread(
+        target=_run, name=f"pi-steer-{bot}", daemon=True
+    ).start()
+
+
+def _async_abort_settle(bot: str, state: dict[str, Any], *, reason: str) -> None:
+    """Abort Pi off the stdout thread and force settled if needed."""
+
+    def _run() -> None:
+        try:
+            MANAGER.abort(bot)
+        except Exception:
+            log.exception("%s abort failed for %s", reason, bot)
+        settled = state.get("settled")
+        if settled is not None and not settled.is_set():
+            settled.set()
+
+    threading.Thread(
+        target=_run, name=f"pi-abort-{reason}-{bot}", daemon=True
+    ).start()
+
+
+def _message_has_tool_calls(message_obj: dict[str, Any]) -> bool:
+    content = message_obj.get("content")
+    if not isinstance(content, list):
+        return False
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in ("toolCall", "tool_use", "tool_call"):
+            return True
+    return False
+
+
+def _schedule_post_tools_stall_watch(bot: str, settled: threading.Event) -> None:
+    """If Pi goes silent after tools, abort so the worker can idle."""
+
+    def _watch() -> None:
+        if settled.wait(timeout=_POST_TOOLS_STALL_SEC):
+            return
+        try:
+            from autonomous.services.agent.slot import (
+                _LAST_PROGRESS,
+                _PROGRESS_LOCK,
+                run_in_progress,
+            )
+
+            if not run_in_progress(bot) or settled.is_set():
+                return
+            with _PROGRESS_LOCK:
+                last = float(_LAST_PROGRESS.get(bot) or 0.0)
+            import time as _time
+
+            if last and (_time.monotonic() - last) < (_POST_TOOLS_STALL_SEC - 5.0):
+                # Fresh events arrived after this watch was armed — leave it.
+                return
+            log.warning(
+                "Pi silent for %.0fs after tools for bot=%s — aborting stalled run",
+                _POST_TOOLS_STALL_SEC,
+                bot,
+            )
+            try:
+                MANAGER.abort(bot)
+            except Exception:
+                log.exception("stall abort failed for %s", bot)
+            if not settled.is_set():
+                settled.set()
+        except Exception:
+            log.exception("post-tools stall watch failed for %s", bot)
+
+    threading.Thread(
+        target=_watch, name=f"pi-stall-{bot}", daemon=True
+    ).start()
 
 
 class RunSession:
@@ -282,6 +378,8 @@ class RunSession:
                         bot=self.bot,
                     )
         elif etype == "toolcall_start":
+            # New model response (tool-only or mixed) — allow another APPROACH.
+            self.ctx["approach_steered_turn"] = False
             # Close open text bubble so the tool card sits between turns.
             # Do not open a new llm_turn here: message_end often already
             # finalised the reflection; opening again duplicated the row.
@@ -465,42 +563,9 @@ class RunSession:
                 self.ctx.setdefault("mail_sent", []).append(
                     {"tool": tool_name, "to": to}
                 )
-        # Nudge: many tiny independent shell calls → batch them.
-        # First steer early; re-steer if the model keeps going turn-by-turn.
         if tool_name == "vm_terminal_exec" and not is_error:
             cmd = str((args or {}).get("command") or "").strip()
             _remember_done_shell(self.bot, cmd)
-            simple = bool(
-                cmd
-                and "\n" not in cmd
-                and ";" not in cmd
-                and "&&" not in cmd
-                and "|" not in cmd
-                and len(cmd) < 80
-            )
-            streak = int(self.ctx.get("simple_shell_streak") or 0)
-            self.ctx["simple_shell_streak"] = streak + 1 if simple else 0
-            should_steer = False
-            if simple and not self.ctx.get("throughput_steered"):
-                if self.ctx["simple_shell_streak"] >= 3:
-                    self.ctx["throughput_steered"] = True
-                    self.ctx["post_steer_simple"] = 0
-                    should_steer = True
-            elif simple and self.ctx.get("throughput_steered"):
-                post = int(self.ctx.get("post_steer_simple") or 0) + 1
-                self.ctx["post_steer_simple"] = post
-                # Model ignored the nudge — remind every 5 more singles.
-                if post % 5 == 0:
-                    should_steer = True
-            elif not simple:
-                self.ctx["post_steer_simple"] = 0
-            if should_steer:
-                try:
-                    MANAGER.steer(self.bot, _THROUGHPUT_BATCH_STEER)
-                except Exception:
-                    log.exception(
-                        "throughput batch steer failed for %s", self.bot
-                    )
         # Same method failing again → tell the model to change method.
         # Not while the guard gate is aborting tools: those did not run.
         if not (
@@ -522,10 +587,37 @@ class RunSession:
                 ),
             )
             if approach_steer:
-                try:
-                    MANAGER.steer(self.bot, approach_steer)
-                except Exception:
-                    log.exception("approach steer failed for %s", self.bot)
+                # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
+                _async_steer(self.bot, approach_steer)
+            if spin_should_abort(self.ctx) and not self.ctx.get("spin_aborted"):
+                # Look/ground ceiling — stop the run so the bot can idle
+                # instead of vision-looping until the wall clock expires.
+                self.ctx["spin_aborted"] = True
+                log.warning(
+                    "spin look ceiling hit for bot=%s total=%s — aborting",
+                    self.bot,
+                    self.ctx.get("spin_look_total"),
+                )
+                _async_abort_settle(self.bot, self.ctx, reason="spin")
+            elif (
+                self.ctx.get("last_shot_id")
+                and not self.ctx.get("assistant_replied")
+                and int(self.ctx.get("action_count") or 0)
+                >= _SHOT_NO_REPLY_ABORT_AT
+                and not self.ctx.get("shot_noreply_aborted")
+            ):
+                self.ctx["shot_noreply_aborted"] = True
+                log.warning(
+                    "screenshot without assistant reply after %s tools "
+                    "for bot=%s — aborting",
+                    self.ctx.get("action_count"),
+                    self.bot,
+                )
+                _async_abort_settle(self.bot, self.ctx, reason="shot-noreply")
+        if int(self.ctx.get("tools_in_flight") or 0) == 0 and not self.ctx[
+            "settled"
+        ].is_set():
+            _schedule_post_tools_stall_watch(self.bot, self.ctx["settled"])
         if tool_name not in _HIDDEN_TOOL_CARDS:
             result_text = _tool_result_text(record.get("result"))
             details = _tool_result_details(record.get("result"))
@@ -587,10 +679,18 @@ class RunSession:
             # New self.model turn: the approach steer may fire again.
             self.ctx["approach_steered_turn"] = False
             text = _message_text(message_obj)
-            # If the bubble was already closed on toolcall_start, do NOT
-            # open a second one with the same final text (duplicate chat).
-            if text and self.ctx["msg_id"]:
-                self.ctx["content"] = text
+            # Prefer the open bubble. If toolcall_start / tool_execution_start
+            # already closed it — or files_attach opened a streaming orphan via
+            # HTTP — reuse/create one so the final reply is not dropped.
+            if (text or "").strip():
+                self.ctx["assistant_replied"] = True
+                if not self.ctx["msg_id"]:
+                    self.ensure_assistant()
+                # Avoid duplicating text that was already finalised into this
+                # same bubble before a mid-turn toolcall.
+                existing = (self.ctx.get("content") or "").strip()
+                if not existing or existing != text.strip():
+                    self.ctx["content"] = text
                 self.flush_pending_images(persist=True)
             if self.ctx.get("guard_gate") == "awaiting" and text:
                 if _wants_guard_continue(text):
@@ -606,12 +706,7 @@ class RunSession:
                     )
                 elif (text or "").strip() and not _wants_guard_token(text):
                     # Spoke without the mandatory token — re-steer, keep gate.
-                    try:
-                        MANAGER.steer(self.bot, _GUARD_GATE_RETRY_STEER)
-                    except Exception:
-                        log.exception(
-                            "guard gate retry steer failed for %s", self.bot
-                        )
+                    _async_steer(self.bot, _GUARD_GATE_RETRY_STEER)
             if text and _wants_guard_stop(text):
                 self.ctx["aborted"] = True
                 self.ctx["error"] = (
@@ -695,6 +790,48 @@ class RunSession:
                 self.ctx["llm_turn_ensured"] = False
             except Exception:
                 log.exception("llm_turn finalize failed for %s", self.bot)
+            # Terminal text-only reply: persist the bubble now, and if Pi never
+            # emits agent_settled (known hang after session write), abort soon.
+            stop = str(message_obj.get("stopReason") or "").lower()
+            terminal = stop in (
+                "stop",
+                "end_turn",
+                "end-turn",
+                "length",
+                "max_tokens",
+            )
+            if (
+                terminal
+                and (text or "").strip()
+                and not _message_has_tool_calls(message_obj)
+                and not self.ctx["settled"].is_set()
+            ):
+                try:
+                    self.close_assistant()
+                except Exception:
+                    log.exception(
+                        "finalize terminal assistant failed for %s", self.bot
+                    )
+
+                def _settle_nudge() -> None:
+                    if self.ctx["settled"].wait(timeout=20.0):
+                        return
+                    log.warning(
+                        "no agent_settled after terminal reply for bot=%s — aborting",
+                        self.bot,
+                    )
+                    try:
+                        MANAGER.abort(self.bot)
+                    except Exception:
+                        log.exception("terminal settle abort failed for %s", self.bot)
+                    if not self.ctx["settled"].is_set():
+                        self.ctx["settled"].set()
+
+                threading.Thread(
+                    target=_settle_nudge,
+                    name=f"pi-settle-{self.bot}",
+                    daemon=True,
+                ).start()
 
     def on_auto_retry_end(self, record: dict[str, Any]) -> None:
         if record.get("success") is False and not self.ctx["settled"].is_set():

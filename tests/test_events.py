@@ -385,10 +385,10 @@ def _extension_text(name: str) -> str:
 
 
 def test_prompt_can_batch_tools_parallel_or_sequential():
-    from autonomous.services.agent import _THROUGHPUT_BATCH_STEER
     from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT, _PI_EXTENSIONS
 
-    # System: one line of principle. The modes are on the tool itself.
+    # System: one line of principle. The modes are on the tool itself —
+    # no host throughput steer that sniffs short shell streaks.
     assert "same response" in _CORE_SYSTEM_HINT
     assert "batch_sequential" in _CORE_SYSTEM_HINT
     tool = _extension_text("batch.ts")
@@ -396,8 +396,6 @@ def test_prompt_can_batch_tools_parallel_or_sequential():
     assert "one after another" in tool
     assert "Never call this alone" in tool
     assert "does NOT mean one tool call per model turn" in tool
-    # Throughput is a runtime steer, not a system paragraph.
-    assert "batch_sequential" in _THROUGHPUT_BATCH_STEER
     assert any(path.name == "batch.ts" for path in _PI_EXTENSIONS)
 
 

@@ -12,19 +12,6 @@ from autonomous.services.pi_rpc import MANAGER
 
 log = logging.getLogger("autonomous.agent")
 
-_THROUGHPUT_BATCH_STEER = (
-    "THROUGHPUT — you have been issuing many independent short shell tool "
-    "calls one model turn at a time. That is too slow.\n"
-    "For every remaining command whose arguments you already know, emit them "
-    "NOW in one response: each command is still its own vm_terminal_exec "
-    "call (never invent a bash/shell tool), and include batch_sequential "
-    "once so they run one after another without a model turn between each. "
-    "A large pack (tens of calls when safe) is expected — not two or three. "
-    "\"One command per tool call\" still means many tool calls in this same "
-    "response. Fill up to the next GUARD review (or the end of the task). "
-    "Do not narrate between them."
-)
-
 # Approach switch — a steer, not a system-prompt paragraph: it is sent only
 # when the host sees one method fail again. The frozen system prompt keeps a
 # single line of principle (``pi_rpc._CORE_SYSTEM_HINT``).
@@ -47,6 +34,40 @@ _APPROACH_LAST_STEER = (
 _APPROACH_SWITCH_AT = 2
 
 _APPROACH_LAST_AT = 4
+
+# Vision/read loops that "succeed" forever without progressing the task.
+_SPIN_TOOLS = frozenset({"vm_look", "vm_ground"})
+# Only these successes count as real GUI progress (clear the look streak).
+# Shell / click / screenshot between looks must NOT reset — models often
+# interleave `vm_terminal_exec` (xdotool, wmctrl…) and never trip the spin.
+_SPIN_PROGRESS_TOOLS = frozenset(
+    {
+        "vm_type",
+        "vm_key",
+        "vm_hotkey",
+        "vm_clipboard_paste",
+        "vm_drag",
+    }
+)
+_SPIN_SWITCH_AT = 8
+_SPIN_LAST_AT = 16
+# Absolute look/ground count for this run (typing does not clear it). Past
+# this, the host aborts so a look loop cannot keep the bot busy forever.
+_SPIN_ABORT_AT = 40
+
+_APPROACH_SPIN_STEER = (
+    "APPROACH — screen reading ({what}) ran {n} times without finishing the task.\n"
+    "Stop another look/ground cycle. Prefer keyboard, Name Box, menus, typing "
+    "values, or a different tool. In one sentence, tell the user what you change. "
+    "Do not ask permission."
+)
+
+_APPROACH_SPIN_LAST_STEER = (
+    "APPROACH — screen reading ({what}) has now run {n} times with no typing progress.\n"
+    "Do NOT call vm_look or vm_ground again this turn. Use the Name Box or keyboard "
+    "shortcuts to reach cells, type the values, then take ONE screenshot and answer "
+    "the user. In one sentence say what you change."
+)
 
 # A "failure" of these is a human decision or a marker, not a method to change.
 _APPROACH_EXEMPT_TOOLS = frozenset(
@@ -113,9 +134,40 @@ def _approach_steer_for(
             streaks.pop(tool_name, None)
     sent: dict[str, int] = state.setdefault("approach_sent", {})
     if not failed:
+        # Success resets fail counts for this method…
         streaks.pop(key, None)
         sent.pop(key, None)
+        # …but a long vision/read streak without typing progress is a spin loop.
+        if tool_name in _SPIN_TOOLS:
+            spin_n = int(state.get("spin_look_count") or 0) + 1
+            state["spin_look_count"] = spin_n
+            state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
+            if state.get("approach_steered_turn"):
+                return None
+            last_sent = int(sent.get("spin:look", 0) or 0)
+            if spin_n >= _SPIN_LAST_AT and last_sent < 2:
+                sent["spin:look"] = 2
+                state["approach_steered_turn"] = True
+                return _APPROACH_SPIN_LAST_STEER.format(
+                    what="vm_look/vm_ground", n=spin_n
+                )
+            if spin_n >= _SPIN_SWITCH_AT and last_sent < 1:
+                sent["spin:look"] = 1
+                state["approach_steered_turn"] = True
+                return _APPROACH_SPIN_STEER.format(
+                    what="vm_look/vm_ground", n=spin_n
+                )
+            return None
+        if tool_name in _SPIN_PROGRESS_TOOLS:
+            state["spin_look_count"] = 0
+            sent.pop("spin:look", None)
         return None
+    # Failures of look/ground still advance the spin streak (failed reads
+    # are the same loop). Other tool failures keep the look count.
+    if tool_name in _SPIN_TOOLS:
+        spin_n = int(state.get("spin_look_count") or 0) + 1
+        state["spin_look_count"] = spin_n
+        state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
     count = streaks.get(key, 0) + 1
     streaks[key] = count
     if count >= _APPROACH_LAST_AT:
@@ -133,6 +185,12 @@ def _approach_steer_for(
     state["approach_steered_turn"] = True
     template = _APPROACH_SWITCH_STEER if level == 0 else _APPROACH_LAST_STEER
     return template.format(what=what, n=count)
+
+
+def spin_should_abort(state: dict[str, Any]) -> bool:
+    """True when look/ground total for this run exceeds the hard ceiling."""
+    return int(state.get("spin_look_total") or 0) >= _SPIN_ABORT_AT
+
 
 _MID_RUN_STEER_PREFIX = (
     "MID-TASK MESSAGE — someone wrote while you were working.\n"

@@ -27,7 +27,9 @@ from autonomous.services.errors import AutonomousError, ValidationError
 log = logging.getLogger("autonomous.llm_heavy_gate")
 
 _LEASE_TTL_SEC = 15 * 60
-_DEFAULT_WAIT_SEC = 10 * 60
+# Keep the HTTP acquire short: a blocked provider call must not freeze the
+# next turn for minutes. Callers fail-open when this times out.
+_DEFAULT_WAIT_SEC = 20
 
 _DEFAULT_MAX_CONCURRENT = 2
 _DEFAULT_TOKEN_THRESHOLD = 10000
@@ -397,6 +399,30 @@ def release(lease_id: str | None) -> dict[str, Any]:
             )
             return {"ok": True, "released": True, "pool": pool or None, "active": active}
         return {"ok": True, "released": False, "active": len(_leases)}
+
+
+def release_bot(bot: str | None) -> dict[str, Any]:
+    """Free every lease held by ``bot`` (stop / settle cleanup)."""
+    name = (bot or "").strip()
+    if not name:
+        return {"ok": True, "released": 0, "active": len(_leases)}
+    with _cond:
+        doomed = [
+            lid
+            for lid, meta in _leases.items()
+            if str(meta.get("bot") or "") == name
+        ]
+        for lid in doomed:
+            _leases.pop(lid, None)
+        if doomed:
+            _cond.notify_all()
+            log.info(
+                "llm gate: released %s lease(s) for bot=%s active=%s",
+                len(doomed),
+                name,
+                len(_leases),
+            )
+        return {"ok": True, "released": len(doomed), "active": len(_leases)}
 
 
 def _active_count(pool: str | None = None) -> int:
