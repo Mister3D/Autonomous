@@ -31,7 +31,7 @@ def test_silent_busy_zombie_retries_without_live_worker(home, monkeypatch):
         bots_svc.patch_bot(bot, {"status": "idle"}, home=home)
         return {"ok": True, "action": "resumed"}
 
-    monkeypatch.setattr(chat_svc, "retry_unprocessed", fake_retry)
+    monkeypatch.setattr(agent_svc, "retry_unprocessed", fake_retry)
 
     recovered = agent_svc.recover_silent_busy_runs(home=home, grace_sec=1.0)
     assert recovered == ["zombie"]
@@ -48,7 +48,7 @@ def test_silent_busy_live_worker_respects_grace(home, monkeypatch):
     called: list[str] = []
 
     monkeypatch.setattr(
-        chat_svc,
+        agent_svc,
         "retry_unprocessed",
         lambda *a, **k: called.append("x") or {"ok": True, "action": "noop"},
     )
@@ -75,7 +75,7 @@ def test_silent_busy_skips_human_wait(home, monkeypatch):
     bots_svc.patch_bot("wait", {"status": "busy"}, home=home)
     called: list[str] = []
     monkeypatch.setattr(
-        chat_svc,
+        agent_svc,
         "retry_unprocessed",
         lambda *a, **k: called.append("x") or {"ok": True, "action": "noop"},
     )
@@ -94,7 +94,7 @@ def test_silent_busy_cooldown(home, monkeypatch):
         bots_svc.patch_bot(bot, {"status": "busy"}, home=home)
         return {"ok": True, "action": "noop"}
 
-    monkeypatch.setattr(chat_svc, "retry_unprocessed", fake_retry)
+    monkeypatch.setattr(agent_svc, "retry_unprocessed", fake_retry)
     assert agent_svc.recover_silent_busy_runs(home=home, grace_sec=0.0) == ["cool"]
     bots_svc.patch_bot("cool", {"status": "busy"}, home=home)
     assert agent_svc.recover_silent_busy_runs(home=home, grace_sec=0.0) == []
@@ -116,6 +116,6 @@ def test_silent_busy_resumes_pending_interrupt_card(home, monkeypatch):
         chat_svc._mark_resume_cards(bot, state="resumed", home=home)
         return {"ok": True, "action": "resumed"}
 
-    monkeypatch.setattr(chat_svc, "retry_unprocessed", fake_retry)
+    monkeypatch.setattr(agent_svc, "retry_unprocessed", fake_retry)
     assert agent_svc.recover_silent_busy_runs(home=home, grace_sec=0.0) == ["card"]
     assert called == ["card"]

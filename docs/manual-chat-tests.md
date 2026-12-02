@@ -1,10 +1,14 @@
 # Manual chat test prompts
 
 **Status**: living catalogue  
-**Last updated**: 2026-11-18
+**Last updated**: 2026-11-30 (host no longer special-cases these prompts)
 
 Copy-paste prompts for live bot evaluation in Autonomous chat.  
 Source language: **English** (paste as-is into the composer).
+
+These scenarios evaluate the **generic** agent + tools. The host must **not**
+detect prompt keywords (echo-250, “3 specialists”, …) or rewrite `GUARD:STOP` /
+inject gap lists to make a scenario pass.
 
 ## How to run later
 

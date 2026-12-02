@@ -40,8 +40,7 @@ export default function (pi: ExtensionAPI) {
       "result first → one tool, then wait. « One command per tool call » does NOT mean " +
       "one tool call per model turn: for many known commands emit a LARGE batch in ONE " +
       "response (no narration), sized to end just before the next GUARD review " +
-      "(overflow is aborted). When the user asked for exactly N echoes, stop at N — " +
-      "do not emit echo N+1. Never call this alone.",
+      "(overflow is aborted). Never call this alone.",
     executionMode: "sequential",
     parameters: Type.Object({
       note: Type.Optional(

@@ -60,10 +60,11 @@ _PI_EXTENSIONS = (
 #   (or an argument description) in ``pi_extensions/*.ts``. Tool schemas ship
 #   with every request anyway, so nothing here repeats them.
 # * Steers — guidance that depends on what just happened is sent at runtime:
-#   guard review / resume, echo gap-fill, throughput batching, approach switch
-#   after repeated failures (``agent.py``), desk / approval resume
-#   (``chat.py``), peer-mail envelopes (``botmail.py``), the notebook trailer
-#   on each ``prompt()`` (``notebook.attach_prompt``).
+#   guard review / resume, throughput batching, approach switch after repeated
+#   failures (``agent.py``), desk / approval resume (``chat.py``), peer-mail
+#   envelopes (``botmail.py``), the notebook trailer on each ``prompt()``
+#   (``notebook.attach_prompt``). No host harness for specific manual-test
+#   prompts (echo-N, fixed “N specialists”, …).
 #
 # Before adding a sentence below: if it names one tool, put it on that tool.
 # If it depends on the situation, make it a steer. ``APPEND_STATIC_BUDGET``
