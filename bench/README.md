@@ -4,13 +4,15 @@ Procedure for a **Cursor session** that replays (or archives) a battery of manua
 
 Product docs entry: [`docs/README.md`](../docs/README.md). Scenario catalogue: [`docs/manual-chat-tests.md`](../docs/manual-chat-tests.md). PDF export: [`docs/features/chat-export-pdf.md`](../docs/features/chat-export-pdf.md).
 
-Campaign folders under `bench/` are **local only** (gitignored). Only this README is tracked.
+Campaign folders under `bench/` are **local only** (gitignored). Tracked: this README, [`soft_pass.py`](./soft_pass.py) (hard Pass checks), and [`run_campaign.py`](./run_campaign.py).
 
 ## Layout
 
 ```text
 bench/
   README.md                 ← this file (stable rules; tracked)
+  soft_pass.py              ← hard Pass checks (manual Expect); tracked
+  run_campaign.py           ← sequential campaign runner; tracked
   YYYY-MM-DD/               ← one folder per campaign (local machine date)
     README.md               ← full campaign stats
     <bot-slug>.pdf          ← one PDF per bot that ran
@@ -81,13 +83,18 @@ Each `bench/YYYY-MM-DD/README.md` must include at least:
    - desk / grants;
    - post the catalogue prompt;
    - wait for idle (or a documented timeout);
-   - record wall / tools / PASS-FAIL (manual criteria, not only a soft scorer);
+   - record wall / tools / PASS-FAIL with [`soft_pass.py`](./soft_pass.py) (and still spot-check the PDF / desk against the manual);
    - export the PDF into the campaign folder;
    - **keep** the bot.
 4. Update the campaign README (final table, PDF list, open bots).
 5. Do not ask the human unless truly blocked (auth, serve down, missing secret).
 
+## Scoring
+
+- **Source of truth for Pass/Fail**: each scenario’s **Expect** in [`docs/manual-chat-tests.md`](../docs/manual-chat-tests.md).
+- **Automated judgement**: [`bench/soft_pass.py`](./soft_pass.py) — outcome checks (image / path / peers / reply). Tool-call **counts** are not a Pass gate except **tool-echo-250** (Expect = 250 shell calls). Vault amount / epub payload remain **text approximations**; say so in the campaign README.
+- Do **not** use `/tmp/mct_*.py` `soft_pass` for scoring anymore (those old helpers were too soft and produced false 11/11). `/tmp/mct_*` may still supply prompts / API helpers for a session.
+
 ## Out of scope for this folder
 
-- `/tmp/mct_*.py` scripts are session harnesses: if reused, their `soft_pass` remain **approximations** — say so in the campaign README when the judgement is not the manual’s.
 - Do not commit secrets (token, vault). Discussion PDFs may contain business context: check before a public push.

@@ -47,6 +47,8 @@ htmlcov/
 # Editor / agent local rules
 .cursor/
 
-# Bench campaigns / artefacts — only the procedure README is tracked
+# Bench campaigns / artefacts — procedure + scorer harness are tracked
 bench/**
 !bench/README.md
+!bench/soft_pass.py
+!bench/run_campaign.py

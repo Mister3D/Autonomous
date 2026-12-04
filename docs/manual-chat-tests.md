@@ -1,14 +1,18 @@
 # Manual chat test prompts
 
 **Status**: living catalogue  
-**Last updated**: 2026-11-30 (host no longer special-cases these prompts)
+**Last updated**: 2026-12-02 (host no longer special-cases these prompts; bench scorer hardened)
 
 Copy-paste prompts for live bot evaluation in Autonomous chat.  
 Source language: **English** (paste as-is into the composer).
 
 These scenarios evaluate the **generic** agent + tools. The host must **not**
 detect prompt keywords (echo-250, “3 specialists”, …) or rewrite `GUARD:STOP` /
-inject gap lists to make a scenario pass.
+inject gap lists to make a scenario pass. Tool descriptions and steers stay
+**generic** (no scenario literals such as `473×984` or fixed sheet cells).
+
+**Bench scoring**: automated campaigns use [`bench/soft_pass.py`](../bench/soft_pass.py)
+(hard Pass checks). Do not treat an old `/tmp/mct_*` soft scorer as the manual.
 
 ## How to run later
 

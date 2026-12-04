@@ -57,16 +57,16 @@ _SPIN_ABORT_AT = 40
 
 _APPROACH_SPIN_STEER = (
     "APPROACH — screen reading ({what}) ran {n} times without finishing the task.\n"
-    "Stop another look/ground cycle. Prefer keyboard, Name Box, menus, typing "
-    "values, or a different tool. In one sentence, tell the user what you change. "
+    "Stop another look/ground cycle. Prefer keyboard, menus, typing values, or a "
+    "different tool. In one sentence, tell the user what you change. "
     "Do not ask permission."
 )
 
 _APPROACH_SPIN_LAST_STEER = (
     "APPROACH — screen reading ({what}) has now run {n} times with no typing progress.\n"
-    "Do NOT call vm_look or vm_ground again this turn. Use the Name Box or keyboard "
-    "shortcuts to reach cells, type the values, then take ONE screenshot and answer "
-    "the user. In one sentence say what you change."
+    "Do NOT call vm_look or vm_ground again this turn. Prefer keyboard shortcuts or "
+    "menus to act, type what you need, then take ONE screenshot and answer the "
+    "user. In one sentence say what you change."
 )
 
 # A "failure" of these is a human decision or a marker, not a method to change.

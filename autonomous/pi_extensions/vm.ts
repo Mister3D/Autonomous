@@ -568,13 +568,12 @@ export default function (pi: ExtensionAPI) {
     label: "VM type",
     description:
       "Type/paste into the focused window (VNC). Click the field first; secrets → vault_type. " +
-      "Whole number/formula in ONE call (e.g. 473*984), then vm_key Return. Odd " +
-      "[filled N chars] → vm_look once, do not retype/BackSpace/reload. Address bar = " +
-      "web search only (query + Return), never a site URL. Spreadsheet cells (mandatory): " +
-      "for EACH of B6, D5, F9 use the Name Box only — vm_ground « Name Box » → vm_click → " +
-      "vm_type address → Return → vm_type value/formula → Return. Never click the grid to " +
-      "find cells; never unhide columns. After F9 shows the sum: vm_screenshot + a short " +
-      "reply that literally names B6, D5, F9 and the sum — then stop. method=type|paste.",
+      "Whole number/formula in ONE call, then vm_key Return. Odd [filled N chars] → vm_look " +
+      "once, do not retype/BackSpace/reload. Address bar = web search only (query + Return), " +
+      "never a site URL. Spreadsheet: jump to a cell via the Name Box or keyboard shortcuts " +
+      "(vm_ground/click the Name Box → type the address → Return → type the value/formula → " +
+      "Return) rather than hunting cells by clicking the grid; never unhide columns. " +
+      "method=type|paste.",
     parameters: Type.Object({
       text: Type.String({ description: "Text to type into the focused control" }),
       method: Type.Optional(

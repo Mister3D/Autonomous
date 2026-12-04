@@ -2,8 +2,8 @@
 
 **Status**: in place (chat streaming + vault + VM terminal)  
 **Key files**: `autonomous/services/agent/` (package), `autonomous/services/{pi_rpc,pi_status,chat,bots,terminal}.py`, `autonomous/pi_extensions/{batch,vault,vm,compaction}.ts`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-02 (no assistant bubble while tool calls pending; finish-after-abort; rail preview skips « LLM turn »)  
-**Previously updated**: 2026-12-02 (settle after terminal reply; no sync steer on Pi stdout; short LLM gate wait)
+**Last updated**: 2026-12-02 (no MCT host special-case; generic vm_type / spin steers; bench soft_pass hardened)  
+**Previously updated**: 2026-12-02 (no assistant bubble while tool calls pending; finish-after-abort; rail preview skips « LLM turn »)
 
 ## User behaviour
 
@@ -105,6 +105,7 @@ Pi is **not** in the VMs. It's on the host.
 ## Pitfalls / non-regressions
 
 - Before adding a sentence to `_CORE_SYSTEM_HINT`: if it names one tool, put it on that tool; if it depends on the situation, make it a steer. Web signup / captcha / spreadsheet / navigate / block-page rules live on tool descriptions (`vm_terminal_exec`, `browser_frames_snapshot`, `browser_navigate`, `browser_reset_session`, …), never back in the frozen append. Tools already ship in every LLM request. Restart Pi after extension description changes.
+- **Manual chat tests (MCT)**: the host must not detect scenario keywords (echo-250, “3 specialists”, …), inject echo gap lists, or rewrite `GUARD:STOP`. Tool text stays generic (no scenario literals like `473×984` / fixed sheet cells). Bench scoring uses [`bench/soft_pass.py`](../../bench/soft_pass.py), not the old `/tmp/mct_*` soft helpers.
 - Pi's extension loader does **not** concatenate adjacent string literals. A description line that drops the `+` is a parse error, the process exits at once, and every bot answers `⚠️ pi process ended`. Every continued string in `pi_extensions/*.ts` needs `+`.
 - Never feed raw chat text to `marked` without escaping `<`/`>` first: a literal `<script …>` (e.g. Vue SFC) opens a real tag, DOMPurify strips it, and **the rest of the bubble disappears**.
 - PATH: serve with `~/.local/bin` visible (the code enriches `PATH` for subprocesses).
