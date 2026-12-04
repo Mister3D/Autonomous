@@ -205,10 +205,9 @@ def _fetch_branch(
 
 
 def _ensure_venv(root: Path, log) -> Path:
-    """Return ``.venv/bin/python``, creating the venv when missing (fresh clones)."""
+    """Return ``.venv/bin/python``, creating the venv when missing (install.sh layout)."""
     venv_python = root / ".venv" / "bin" / "python"
-    venv_pip = root / ".venv" / "bin" / "pip"
-    if venv_python.is_file() and venv_pip.is_file():
+    if venv_python.is_file():
         return venv_python
     py = shutil.which("python3") or sys.executable
     if not py:
@@ -225,6 +224,31 @@ def _ensure_venv(root: Path, log) -> Path:
         err = ((proc.stderr or proc.stdout or "venv failed")[:300]).strip()
         raise RuntimeError(f"Could not create .venv: {err}")
     return venv_python
+
+
+def _resolve_apply_python(root: Path, log) -> str:
+    """Python used for ``pip install -e`` after a self-update.
+
+    Prefer ``.venv`` (install.sh). Many live installs run from system / other
+    interpreters with no ``.venv`` at the repo root — never block Update on that;
+    fall back to the currently running interpreter.
+    """
+    venv_python = root / ".venv" / "bin" / "python"
+    if venv_python.is_file():
+        return str(venv_python)
+    try:
+        return str(_ensure_venv(root, log))
+    except RuntimeError as exc:
+        current = sys.executable or shutil.which("python3") or ""
+        if not current:
+            raise RuntimeError(
+                f".venv missing and no Python available ({exc})"
+            ) from exc
+        log(
+            f".venv unavailable ({exc}); "
+            f"using current interpreter {current}"
+        )
+        return current
 
 
 def _fetch_remote_name(home: Path | None) -> str:
@@ -809,7 +833,7 @@ def start_apply(*, home: Path | None = None, force: bool = False) -> dict[str, A
             npm = shutil.which("npm")
             if not npm:
                 raise RuntimeError("npm not found")
-            venv_python = _ensure_venv(root, log)
+            py = _resolve_apply_python(root, log)
 
             jobs_svc.update_job(job["id"], progress=40, home=home)
             frontend = root / "frontend"
@@ -823,7 +847,6 @@ def start_apply(*, home: Path | None = None, force: bool = False) -> dict[str, A
                     raise RuntimeError(f"{label} failed (exit {rc})")
 
             jobs_svc.update_job(job["id"], progress=75, home=home)
-            py = str(venv_python if venv_python.is_file() else sys.executable)
             # Isolated pip build envs ignore PYTHONWARNINGS — filter the job log instead.
             rc = _stream_argv(
                 job["id"],

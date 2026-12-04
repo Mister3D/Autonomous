@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/updates.py`, `autonomous/api/setup_routes.py` (`/setup/update*`), `frontend/src/components/SetupPanel.vue`, Settings → General  
-**Last updated**: 2026-12-04 (fetch refspec for single-branch clones; recreate missing .venv on apply)
+**Last updated**: 2026-12-04 (Update falls back to sys.executable when .venv is absent)
 
 ## User behaviour
 
@@ -35,7 +35,7 @@
 - Branch names are validated (`[A-Za-z0-9._/-]`, no `..`); remote URLs must be `https://` / `ssh://` / `git@…` (`http://` and `git://` rejected).
 - Do not point `update.remote_url` at a repo you do not control.
 - Fetch always uses an explicit refspec (`+refs/heads/<branch>:refs/remotes/<remote>/<branch>`). A plain `git fetch origin dev` does **not** create `origin/dev` on single-branch / shallow clones — that used to surface as « Branch dev is not on the repository » after `git clone --depth 1` / `--single-branch`. `install.sh` clones with `--no-single-branch` and widens `remote.origin.fetch` on re-run.
-- Apply recreates a missing `.venv` (`python3 -m venv`) instead of failing with « re-run install.sh ».
+- Apply prefers `.venv` (creates it when possible). If the repo has no `.venv` — common when the hub was installed into the system interpreter / another venv — Update uses **`sys.executable`** for `pip install -e .` and does **not** fail with « .venv missing — re-run install.sh ».
 
 ## Quick check
 
