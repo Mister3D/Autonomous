@@ -24,3 +24,16 @@ def test_two_calls_two_images(home, monkeypatch):
     assert (d / f"{a['id']}.png").read_bytes() != (d / f"{b['id']}.png").read_bytes()
     assert posted[0]["capture_id"] == "cap-1" and posted[0]["screenshot_id"] == a["id"]
     assert posted[1]["capture_id"] == "cap-2" and posted[1]["screenshot_id"] == b["id"]
+
+
+def test_marked_desk_frame_not_stacked():
+    """Chat posts the desk with reticle; verifier sheet alone is desk+zoom tall."""
+    w, h = 8, 6
+    rgb = bytearray([40, 40, 40] * (w * h))
+    points = [(3, 2)]
+    desk = g_svc._marked_desk_frame(w, h, rgb, points)
+    assert len(desk) == w * h * 3
+    sw, sh, sheet = g_svc._verifier_sheet(w, h, rgb, points)
+    assert sw >= w
+    assert sh > h
+    assert len(sheet) == sw * sh * 3

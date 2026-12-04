@@ -1270,7 +1270,11 @@ a:focus-visible {
 
 .settings-inline > input[type="number"] {
   flex: none;
+  box-sizing: border-box;
+  width: 7rem;
+  max-width: 7rem;
   margin-left: auto;
+  text-align: right;
 }
 
 .lang-opt {
@@ -3087,9 +3091,10 @@ label.muted,
 
 .files-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-height: 38px;
 }
 
 .files-crumb {
@@ -3133,6 +3138,46 @@ label.muted,
   gap: 0.3rem;
 }
 
+.file-action-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+/* Lift the whole wrap so the tip paints above sibling file-action buttons
+   (they come later in the DOM and would otherwise cover the bubble). */
+.file-action-wrap.tip-open {
+  z-index: 40;
+}
+
+/* Teleported to body (fixed) so it sits above the conversation card and is not
+   clipped by .inspector-body overflow. Coordinates come from placeZipTip(). */
+.file-action-tip {
+  position: fixed;
+  z-index: 10000;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.28rem 0.55rem;
+  border-radius: 8px;
+  background: #1c1c1e;
+  color: #f5f5f7;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+.file-action-tip::after {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  right: 0.85rem;
+  border: 5px solid transparent;
+  border-bottom-color: #1c1c1e;
+}
+
 .file-action {
   display: inline-flex;
   align-items: center;
@@ -3143,13 +3188,58 @@ label.muted,
 
 .file-action.icon-only,
 .file-action.is-icon-only {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   padding: 0;
 }
 
+.file-action.is-icon-only .ui-btn-icon {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+/* Override .library .fi (16px) — head actions need a clearer glyph. */
 .file-action .fi {
+  width: 20px;
+  height: 20px;
   color: var(--accent-2);
+}
+
+.file-action .fi.fi-mkdir,
+.file-action .fi.fi-zip {
+  width: 22px;
+  height: 22px;
+  overflow: visible;
+}
+
+.file-action .fi.fi-mkdir .fi-mkdir-badge {
+  fill: var(--accent-2);
+  stroke: var(--bg-elev, #fff);
+  stroke-width: 1.6;
+}
+
+.file-action .fi.fi-mkdir .fi-mkdir-plus {
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.file-action .fi.fi-zip .fi-zip-track {
+  stroke: var(--accent-2);
+  stroke-width: 1.6;
+}
+
+.file-action .fi.fi-zip .fi-zip-teeth {
+  stroke: var(--accent-2);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.file-action .fi.fi-zip .fi-zip-pull {
+  fill: var(--accent-2);
+  stroke: none;
 }
 
 .mkdir-form {
@@ -3187,6 +3277,37 @@ label.muted,
   margin: 0;
   color: var(--danger);
   font-size: 0.8rem;
+}
+
+.files-zip-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.files-zip-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 80%, transparent);
+  overflow: hidden;
+}
+
+.files-zip-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-2);
+  transition: width 0.2s ease;
+}
+
+.files-zip-progress-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
 }
 
 .files-empty {
@@ -5325,6 +5446,32 @@ button.msg-queued-action:disabled {
   background: rgba(0, 0, 0, 0.04);
 }
 
+/*
+ * Overlays (grounding target, pointer click/drag/scroll): the mark / SVG is
+ * positioned in % of .shot-frame. The frame must match the image aspect —
+ * width:100% + max-height + object-fit:contain letterboxes and drifts the mark.
+ */
+.tool-nested-shot.target-shot,
+.tool-nested-shot.pointer-canvas {
+  max-width: min(32rem, 100%);
+}
+
+.tool-nested-shot.target-shot .shot-frame,
+.tool-nested-shot.pointer-canvas .shot-frame {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.tool-nested-shot.target-shot img,
+.tool-nested-shot.pointer-canvas .shot-frame img {
+  width: auto;
+  max-width: 100%;
+  max-height: 16rem;
+  height: auto;
+  object-fit: contain;
+}
+
 /* Folded tool group: last user-facing desk capture stays visible (not in the bubble). */
 .tool-group-shot-preview {
   margin: 0;
@@ -7282,16 +7429,51 @@ a.bot-mention:hover,
   background: rgba(12, 12, 16, 0.78);
   cursor: zoom-out;
 }
+.img-lightbox-frame {
+  position: relative;
+  display: inline-block;
+  max-width: min(96vw, 1200px);
+  max-height: 92vh;
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  background: #111;
+  cursor: default;
+  overflow: hidden;
+}
+.img-lightbox-frame img,
 .img-lightbox img {
+  display: block;
   max-width: min(96vw, 1200px);
   max-height: 92vh;
   width: auto;
   height: auto;
   object-fit: contain;
   border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
-  background: #111;
   cursor: default;
+}
+/* Marks / drag SVG cloned from the thumb — slightly larger in zoom. */
+.img-lightbox-frame .shot-mark {
+  width: 28px;
+  height: 28px;
+  margin-left: -14px;
+  margin-top: -14px;
+  border-width: 3px;
+}
+.img-lightbox-frame .shot-mark::before {
+  height: 40px;
+  margin-top: -20px;
+}
+.img-lightbox-frame .shot-mark::after {
+  width: 40px;
+  margin-left: -20px;
+}
+.img-lightbox-frame .pointer-drag-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 .img-lightbox-close {
   position: absolute;

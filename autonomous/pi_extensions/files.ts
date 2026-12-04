@@ -76,8 +76,10 @@ export default function (pi: ExtensionAPI) {
     name: "files_list",
     label: "List bot files",
     description:
-      "List files/folders in this bot's private ~/files (same folder as ~/workspace). " +
-      "Other bots cannot see them. No running desk required. " +
+      "List files/folders in this bot's private ~/files (same folder as ~/workspace in the VM " +
+      "and as the Files inspector). Other bots cannot see them. The files_* tools need no " +
+      "running desk and no shell. A directory still named `shared` may be visible: ignore it — " +
+      "it is not shared with anyone. " +
       "Prefer this over vm_terminal_exec when you only need to browse bot files.",
     parameters: Type.Object({
       path: Type.Optional(
@@ -146,7 +148,7 @@ export default function (pi: ExtensionAPI) {
     description:
       "Create or overwrite a UTF-8 text file in this bot's private ~/files. " +
       "Parents are created as needed. Visible in the Files inspector " +
-      "and inside the VM at ~/workspace.",
+      "and inside the VM at ~/workspace. Text only — never overwrite an image with it.",
     parameters: Type.Object({
       path: Type.String({ description: "Relative file path under ~/files" }),
       content: Type.String({ description: "Full file contents (UTF-8)" }),
@@ -238,9 +240,12 @@ export default function (pi: ExtensionAPI) {
     name: "files_share_image",
     label: "Share image in chat",
     description:
-      "Prepare an image from this bot's private ~/files to show INSIDE your reply text. " +
+      "Prepare an image from this bot's private ~/files to show INSIDE your reply text — " +
+      "one call per image. " +
       "Returns a markdown image line — you MUST paste that exact markdown into your " +
-      "assistant text (rendered inline). png/jpg/webp/gif/svg/bmp. " +
+      "assistant text (rendered inline). png/jpg/webp/gif/svg/bmp. Only that markdown " +
+      "works: never invent an image URL, an external http(s) link, or a path — those " +
+      "break the chat. " +
       "For PDF/zip/other non-preview files use files_attach instead. " +
       "No desk required, no vm_screenshot.",
     parameters: Type.Object({
@@ -283,7 +288,9 @@ export default function (pi: ExtensionAPI) {
     description:
       "Attach a non-image workspace file (PDF, zip, doc, …) to your assistant reply " +
       "as a download card. Do NOT use for images — use files_share_image + markdown instead. " +
-      "",
+      "A file the user asked you to download or generate goes under ~/files; report its " +
+      "exact path, and attach it when that helps. No URL given for a named work: find a " +
+      "legitimate source first (web search) — never a login bypass.",
     parameters: Type.Object({
       path: Type.String({
         description: "Relative path under ~/files, e.g. 'report.pdf'",

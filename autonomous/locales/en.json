@@ -35,6 +35,8 @@
   "files.not_found": "Path not found",
   "files.forbidden": "Path outside bot directory",
   "files.exists": "A file with that name already exists",
+  "files.zip_too_large": "Folder is too large to zip ({size} > {max} limit)",
+  "files.zip_too_many": "Folder has too many files to zip ({count} > {max} limit)",
   "job.not_found": "Job '{id}' not found",
   "health.ok": "Autonomous {version} OK",
   "serve.starting": "Serving on http://{host}:{port}",

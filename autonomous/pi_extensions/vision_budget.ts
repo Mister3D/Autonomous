@@ -16,7 +16,7 @@ type Block = { type?: string; text?: string };
 type Msg = { role?: string; content?: string | Block[] };
 
 const PLACEHOLDER =
-  "(earlier image omitted: this model accepts only a few images per request; the picture is still in the chat)";
+  "(earlier image omitted: this model accepts only a few images per request; the picture is still in the chat — take a fresh screenshot if you need that screen)";
 
 export function visionCap(): number {
   let cap = parseCap(process.env.AUTONOMOUS_MAX_IMAGES, 2);

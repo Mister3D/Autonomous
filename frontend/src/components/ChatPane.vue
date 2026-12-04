@@ -22,7 +22,34 @@
       <button type="button" class="img-lightbox-close" :aria-label="t('chat.closeLightbox')" @click="closeLightbox">
         ×
       </button>
-      <img :src="lightboxSrc" :alt="lightboxAlt" @click.stop />
+      <!-- Frame shrink-wraps the img so % marks / drag SVG land on the pixel (same as thumbs). -->
+      <div class="img-lightbox-frame" @click.stop>
+        <img :src="lightboxSrc" :alt="lightboxAlt" />
+        <span
+          v-if="lightboxMark"
+          class="shot-mark"
+          :class="lightboxMark.cls"
+          :style="lightboxMark.style"
+          aria-hidden="true"
+        />
+        <svg
+          v-else-if="lightboxDrag"
+          class="pointer-drag-svg"
+          :viewBox="lightboxDrag.viewBox"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <line
+            :x1="lightboxDrag.x1"
+            :y1="lightboxDrag.y1"
+            :x2="lightboxDrag.x2"
+            :y2="lightboxDrag.y2"
+            class="pointer-drag-line"
+          />
+          <circle :cx="lightboxDrag.x1" :cy="lightboxDrag.y1" r="14" class="pointer-drag-start" />
+          <circle :cx="lightboxDrag.x2" :cy="lightboxDrag.y2" r="14" class="pointer-drag-end" />
+        </svg>
+      </div>
     </div>
     <input
       ref="fileInput"
@@ -1540,8 +1567,31 @@ function rewriteWorkspaceImages(content, botName) {
     (full, alt, url) => {
       const raw = String(url || "").trim();
       if (!raw) return full;
-      if (raw.includes(`/api/v1/bots/${botName}/files/raw`)) return full;
       if (/^https?:\/\//i.test(raw) || raw.startsWith("data:")) return full;
+      // Absolute Autonomous files URL — possibly with a wrong bot slug from the
+      // model (e.g. b123-b-paint). Never nest that URL as path= under the
+      // current bot; rebuild with this bot + the screenshot path query.
+      const apiRaw = raw.match(
+        /^\/api\/v1\/bots\/[^/]+\/files\/raw(?:\?([^#]*))?/i,
+      );
+      if (apiRaw) {
+        let filePath = "";
+        try {
+          filePath = new URLSearchParams(apiRaw[1] || "").get("path") || "";
+        } catch {
+          filePath = "";
+        }
+        if (
+          filePath &&
+          !filePath.includes("..") &&
+          !filePath.startsWith("/api/")
+        ) {
+          const src = `/api/v1/bots/${encodeURIComponent(botName)}/files/raw?path=${encodeURIComponent(filePath)}`;
+          return `![${alt}](${src})`;
+        }
+        return full;
+      }
+      if (raw.startsWith("/api/")) return full;
       // Local-ish path: renard.svg, files/x.png, shared/x.png, ./foo.jpg
       const path = raw
         .replace(/^\/+/, "")
@@ -1679,16 +1729,65 @@ function scrollToMessage(msgId) {
 
 const lightboxSrc = ref("");
 const lightboxAlt = ref("");
+/** CSS mark cloned from .shot-frame (pointer click/scroll). */
+const lightboxMark = ref(null);
+/** Drag overlay cloned from .pointer-drag-svg. */
+const lightboxDrag = ref(null);
 
-function openLightbox(src, alt = "") {
+function openLightbox(src, alt = "", overlay = null) {
   if (!src) return;
   lightboxSrc.value = src;
   lightboxAlt.value = alt || "";
+  lightboxMark.value = overlay?.mark || null;
+  lightboxDrag.value = overlay?.drag || null;
 }
 
 function closeLightbox() {
   lightboxSrc.value = "";
   lightboxAlt.value = "";
+  lightboxMark.value = null;
+  lightboxDrag.value = null;
+}
+
+/** Copy pointer / mark overlays from a thumb .shot-frame into the lightbox. */
+function overlayFromFrame(img) {
+  const frame = img?.closest?.(".shot-frame");
+  if (!frame) return null;
+  const mark = frame.querySelector(".shot-mark");
+  if (mark) {
+    const cls = [...mark.classList].filter((c) => c && c !== "shot-mark");
+    return {
+      mark: {
+        cls,
+        style: {
+          left: mark.style.left || "",
+          top: mark.style.top || "",
+        },
+      },
+    };
+  }
+  const svg = frame.querySelector("svg.pointer-drag-svg");
+  if (!svg) return null;
+  const line = svg.querySelector("line");
+  if (!line) return null;
+  const num = (el, attr) => {
+    const v = Number(el?.getAttribute?.(attr));
+    return Number.isFinite(v) ? v : null;
+  };
+  const x1 = num(line, "x1");
+  const y1 = num(line, "y1");
+  const x2 = num(line, "x2");
+  const y2 = num(line, "y2");
+  if (x1 == null || y1 == null || x2 == null || y2 == null) return null;
+  return {
+    drag: {
+      viewBox: svg.getAttribute("viewBox") || `0 0 ${Math.max(x1, x2) + 1} ${Math.max(y1, y2) + 1}`,
+      x1,
+      y1,
+      x2,
+      y2,
+    },
+  };
 }
 
 function onChatClick(e) {
@@ -1700,19 +1799,23 @@ function onChatClick(e) {
     return;
   }
   const thumb = e.target?.closest?.(
-    ".bubble img, .shot-card img, a.bubble-thumb, .bubble-thumb img",
+    ".bubble img, .shot-card img, a.bubble-thumb, .bubble-thumb img, .shot-card .shot-mark, .shot-card .pointer-drag-svg",
   );
   if (thumb) {
-    const img = thumb.tagName === "IMG" ? thumb : thumb.querySelector("img");
+    const card = thumb.closest?.(".shot-card") || thumb;
+    const img =
+      thumb.tagName === "IMG"
+        ? thumb
+        : card.querySelector?.("img") || thumb.querySelector?.("img");
     const src =
       img?.currentSrc ||
       img?.getAttribute("src") ||
-      thumb.getAttribute("href") ||
+      thumb.getAttribute?.("href") ||
       "";
     if (src) {
       e.preventDefault();
       e.stopPropagation();
-      openLightbox(src, img?.getAttribute("alt") || "");
+      openLightbox(src, img?.getAttribute("alt") || "", overlayFromFrame(img));
       return;
     }
   }
@@ -2461,8 +2564,11 @@ const thread = computed(() => {
     if (isEmptyAssistant(m)) {
       continue;
     }
-    // Mid-run asides: stay in the tool group (chronological). Never fold image
-    // markdown (must stay a real bubble) or GUARD:CONTINUE/STOP (centred card).
+    // Mid-run asides: stay in the tool group (chronological). GUARD cards stay
+    // centred. Image markdown used to force a full bubble even when tools kept
+    // running after — that left a premature answer then an orphan tool strip.
+    // When more tools follow, fold image asides as run_text too; the final
+    // settle bubble (no tools after) remains a real message.
     // Look past llm_turns so a seal after the final reply does not mis-classify
     // it. While the bot is still busy and no later item exists yet, fold too —
     // otherwise the aside flashes as a full bubble then shrinks when the next
@@ -2470,7 +2576,6 @@ const thread = computed(() => {
     if (
       m?.role === "assistant" &&
       activityBuf.length &&
-      !hasChatImageMarkdown(m) &&
       !guardReply(m)
     ) {
       const next = nextAfterLlmTurns(i + 1);

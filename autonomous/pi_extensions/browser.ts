@@ -96,8 +96,9 @@ export default function (pi: ExtensionAPI) {
     name: "browser_tabs",
     label: "Browser tabs",
     description:
-      "List open Chrome page tabs via CDP in the bot desk. Chrome must be running " +
-      "(e.g. bot-chrome URL). Use before browser_navigate / browser_text.",
+      "List open Chrome page tabs in the bot desk. Chrome is not started with the desk: " +
+      "the first browser_* call starts it on the server — never run bot-chrome or a second " +
+      "Chrome yourself. Use before browser_navigate / browser_text.",
     parameters: Type.Object({}),
     execute: async () => {
       if (!apiConfig()) {
@@ -192,11 +193,12 @@ export default function (pi: ExtensionAPI) {
     description:
       "FIRST OPEN ONLY. The server refuses this as soon as a page is already " +
       "open (code=url_change), including a reload or a link you can see. " +
-      "The first URL must be one the user wrote, or that site's homepage — " +
-      "a guessed path is refused (code=invented_url). After the open: click " +
-      "what you see (shortest path). Google search: click the address bar, " +
-      "type the query, Enter. Reload: click the refresh icon. Never type a " +
-      "site URL into the address bar.",
+      "The first URL must be one the user wrote, a vault_catalog origin that is an " +
+      "http(s) URL, or that site's homepage — a guessed path (/account, /orders…) is " +
+      "refused (code=invented_url). After the open: move by clicking " +
+      "what you see (shortest path). Web search: click the address bar, " +
+      "type the query, Return. Reload: click the refresh icon. Never type a " +
+      "site URL into the address bar. A browser security warning: go back, never bypass it.",
     parameters: Type.Object({
       url: Type.String({ description: "Absolute URL, e.g. https://example.com" }),
     }),
@@ -268,15 +270,12 @@ export default function (pi: ExtensionAPI) {
     name: "browser_reset_session",
     label: "Browser reset session",
     description:
-      "Forget this browsing session: cookies, cache and storage of the current site " +
-      "(like opening a brand-new private window). Use it ONLY when vm_look confirms a " +
-      "page that just says access is restricted / blocked with nothing to act on: " +
-      "such a block is tied to the session state, not to you. NOT for a login page, " +
-      "a verification widget you can still act on, or a slow page. " +
-      "Then click the refresh icon and start over from what you see (fresh visit). " +
-      "Do not browser_navigate to another URL. " +
-      "You will be logged out of that site; log in again afterwards. At most 2 resets " +
-      "per site, then report to the user.",
+      "Clear cookies/cache/storage for the current site (fresh private window). ONLY when " +
+      "vm_look confirms a block page (access restricted / denied / unusual traffic) with " +
+      "NOTHING to act on — a session decision, not a puzzle. No reload loop, curl/wget, or " +
+      "bypass tooling. NOT for login, slow pages, or verification widgets (retry the widget). " +
+      "Then click refresh and start from what you see. Do not browser_navigate elsewhere. " +
+      "At most ONCE per site; if still blocked, stop and report what you saw.",
     parameters: Type.Object({}),
     execute: async () => {
       if (!apiConfig()) {
@@ -444,11 +443,12 @@ export default function (pi: ExtensionAPI) {
     name: "browser_snapshot",
     label: "Browser DOM snapshot",
     description:
-      "Read interactive controls WITHOUT scrolling or clicking. Each in-view " +
-      "control has screen=x,y = desk pixels for vm_click (real mouse — never " +
-      "browser_click_selector). Skip [COVERED] controls until the overlay is " +
-      "gone. Off-screen: vm_scroll first. Optional query filters text/name/href. " +
-      "vm_ground only if the control is absent here.",
+      "Read interactive controls (no scroll/click) — find buttons/fields; first step on a " +
+      "page before any click (no query that first time). In-view controls have screen=x,y " +
+      "for vm_click (real mouse, never browser_click_selector). BLOCKING OVERLAY → click " +
+      "its screen= first; skip [COVERED] until gone. Off-screen → vm_scroll then snapshot. " +
+      "Missing control → browser_frames_snapshot (iframe) or vm_ground (drawn). Gestures " +
+      "already return the next page — re-snapshot only if empty. Optional query filter.",
     parameters: Type.Object({
       max_elements: Type.Optional(
         Type.Number({ description: "Max controls to return (default 60, max 120)" }),
@@ -537,10 +537,13 @@ export default function (pi: ExtensionAPI) {
     name: "browser_frames_snapshot",
     label: "Browser frames snapshot",
     description:
-      "Like browser_snapshot, and also walks cross-origin iframes. screen= points " +
-      "are for vm_click / vm_drag (real mouse), not a CDP click. A « SLIDER WIDGET » " +
-      "line is one vm_drag at those coordinates. Prefer calling it WITHOUT query. " +
-      "A drawn widget with no controls: vm_ground inside the box, do not click its center.",
+      "Like browser_snapshot, and also walks cross-origin iframes (embedded forms, reCAPTCHA / " +
+      "Turnstile / challenge frames). This is the path for a verification widget — not curl, " +
+      "and not telling the user it cannot be done. screen= points are for vm_click / vm_drag " +
+      "(real mouse), not a CDP click. A « SLIDER WIDGET » line is ONE vm_drag at those " +
+      "coordinates. Checkbox / button challenge: vm_click the listed control. A drawn widget " +
+      "with no controls: vm_ground inside the box, do not click its center. At most 2 attempts " +
+      "per widget, then step back and report. Prefer WITHOUT query.",
     parameters: Type.Object({
       max_elements: Type.Optional(
         Type.Number({ description: "Max controls per frame (default 60)" }),

@@ -64,6 +64,9 @@ function payloadModel(payload: unknown): string | undefined {
 
 type LeaseState = { leaseId: string | null };
 
+/** Host wait is ~20s; client aborts slightly above so we fail open. */
+const ACQUIRE_TIMEOUT_MS = 25_000;
+
 async function acquireLease(
   tokens: number,
   model: string | undefined,
@@ -71,6 +74,10 @@ async function acquireLease(
 ): Promise<void> {
   const cfg = apiConfig();
   if (!cfg) return;
+  // Drop a previous lease before taking another (missed after_provider_response).
+  if (state.leaseId) {
+    await releaseLease(state);
+  }
   try {
     const body: Record<string, unknown> = { tokens };
     if (model) body.model = model;
@@ -84,6 +91,7 @@ async function acquireLease(
           Accept: "application/json",
         },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(ACQUIRE_TIMEOUT_MS),
       },
     );
     if (!res.ok) {
@@ -93,7 +101,7 @@ async function acquireLease(
     const data = (await res.json()) as { lease_id?: string | null; heavy?: boolean };
     if (data?.lease_id) state.leaseId = String(data.lease_id);
   } catch {
-    // Network blip: fail open.
+    // Network blip / timeout: fail open.
   }
 }
 
@@ -114,6 +122,7 @@ async function releaseLease(state: LeaseState): Promise<void> {
           Accept: "application/json",
         },
         body: JSON.stringify({ lease_id: lid }),
+        signal: AbortSignal.timeout(5_000),
       },
     );
   } catch {

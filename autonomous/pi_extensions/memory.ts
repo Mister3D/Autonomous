@@ -171,8 +171,11 @@ export default function (pi: ExtensionAPI) {
       "core = always-important: name/identity, standing rules for how to act " +
       "(e.g. always ask before a command). " +
       "browse = default for situational details: likes, food, address, hobbies. " +
+      "If unsure: browse. A newly approved core fact applies from the next conversation. " +
       "Examples: preferred_name=Alex (core); ask_before_commands=true (core); " +
-      "favourite_food=raclette (browse); address=… (browse).",
+      "favourite_food=raclette (browse); address=… (browse). " +
+      "Household facts only: this bot's own lasting rules, unfinished work, and setup " +
+      "notes go to notebook_remember.",
     parameters: Type.Object({
       action: Type.String({ description: "set | delete" }),
       key: Type.String({

@@ -55,7 +55,7 @@ def test_silent_busy_retries_idle_timeout(home, monkeypatch):
     )
     called: list[str] = []
     monkeypatch.setattr(
-        chat_svc,
+        agent_svc,
         "retry_unprocessed",
         lambda bot, *, home=None: called.append(bot)
         or {"ok": True, "action": "resumed"},

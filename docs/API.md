@@ -139,6 +139,11 @@ POST   /bots/:name/files/upload?path=    # multipart field "file"
 POST   /bots/:name/files/mkdir           # JSON {path, name}
 POST   /bots/:name/files/move            # JSON {src, dest} — move into directory
 GET    /bots/:name/files/download?path=
+GET    /bots/:name/files/zip/check?path= # preflight size/entries vs zip caps
+POST   /bots/:name/files/zip             # JSON {path} → async ZIP job + progress
+GET    /bots/:name/files/zip/jobs/:id    # job progress
+GET    /bots/:name/files/zip/jobs/:id/download
+GET    /bots/:name/files/zip?path=       # directory → ZIP attachment (sync)
 GET    /bots/:name/files/content?path=   # UTF-8 text (agent)
 PUT    /bots/:name/files/content         # JSON {path, content}
 GET    /bots/:name/files/raw?path=       # inline bytes (chat images)

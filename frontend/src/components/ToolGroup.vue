@@ -69,10 +69,11 @@
       </div>
     </div>
 
-    <!-- Desk captures stay out of assistant bubbles: show the latest user-facing
-         shot on the folded group so it is not buried under Expand → tool row. -->
+    <!-- Desk captures: live folded preview only. Once the group is sealed the
+         assistant bubble (or Expand) is the product surface — a tiny full-desk
+         thumb under a done group is noise. -->
     <figure
-      v-if="foldedShotPreview && !listOpen"
+      v-if="foldedShotPreview && !listOpen && !sealed"
       class="shot-card tool-shot tool-group-shot-preview"
     >
       <img
@@ -266,12 +267,8 @@
                   :alt="firstLine(shot) || t('chat.screenshot')"
                   loading="lazy"
                 />
-                <span
-                  v-if="markStyle(shot)"
-                  class="shot-mark"
-                  :style="markStyle(shot)"
-                  aria-hidden="true"
-                />
+                <!-- PNG already has the hollow cross baked in. A CSS mark on
+                     letterboxed / stacked thumbs was offset from the real pixel. -->
               </div>
               <figcaption v-if="firstLine(shot)">{{ firstLine(shot) }}</figcaption>
             </figure>
@@ -944,26 +941,6 @@ function coordsOf(m) {
   const line = firstLine(m);
   const match = line.match(/\((\d+)\s*,\s*(\d+)\)/);
   return match ? `(${match[1]}, ${match[2]})` : "";
-}
-
-function markStyle(m) {
-  const meta = m?.meta || {};
-  let x = meta.x;
-  let y = meta.y;
-  const w = Number(meta.width) || 0;
-  const h = Number(meta.height) || 0;
-  if ((typeof x !== "number" || typeof y !== "number") && firstLine(m)) {
-    const match = firstLine(m).match(/\((\d+)\s*,\s*(\d+)\)/);
-    if (match) {
-      x = Number(match[1]);
-      y = Number(match[2]);
-    }
-  }
-  if (typeof x !== "number" || typeof y !== "number" || !w || !h) return null;
-  return {
-    left: `${(x / w) * 100}%`,
-    top: `${(y / h) * 100}%`,
-  };
 }
 
 function asNum(v) {

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote
 
 from autonomous.db import get_db
 from autonomous.services import bots as bots_svc
@@ -685,6 +687,40 @@ def update_message(
     return message
 
 
+_BOT_FILES_RAW_MD = re.compile(
+    r"!\[([^\]]*)\]\(/api/v1/bots/[^/\s\)]+/files/raw\?path=([^)]+)\)"
+)
+
+
+def rewrite_assistant_image_urls(bot: str, content: str) -> str:
+    """Point pasted ``files/raw`` markdown at *this* bot.
+
+    Models sometimes invent a wrong slug (``b123-b-paint``). Leaving that URL
+    as-is 404s; the chat rewriter must also not nest the whole ``/api/...``
+    string as ``path=`` under the current bot.
+    """
+    text = str(content or "")
+    if "/files/raw?path=" not in text:
+        return text
+
+    def _fix(match: re.Match[str]) -> str:
+        alt = match.group(1)
+        raw_path = unquote(str(match.group(2) or "").strip())
+        if (
+            not raw_path
+            or ".." in raw_path
+            or raw_path.startswith("/api/")
+            or raw_path.startswith("api/")
+        ):
+            return match.group(0)
+        return (
+            f"![{alt}](/api/v1/bots/{quote(bot, safe='')}/files/raw?"
+            f"path={quote(raw_path, safe='/')})"
+        )
+
+    return _BOT_FILES_RAW_MD.sub(_fix, text)
+
+
 def finalize_assistant(
     bot: str,
     msg_id: str,
@@ -695,7 +731,13 @@ def finalize_assistant(
 ) -> dict[str, Any]:
     meta = dict(meta or {})
     meta["streaming"] = False
-    return update_message(bot, msg_id, content, home=home, meta=meta)
+    return update_message(
+        bot,
+        msg_id,
+        rewrite_assistant_image_urls(bot, content),
+        home=home,
+        meta=meta,
+    )
 
 
 def discard_message(
@@ -899,35 +941,13 @@ def _mark_resume_cards(bot: str, *, state: str, home: Path | None = None) -> int
 
 
 def resume_run(bot: str, home: Path | None = None) -> dict[str, Any]:
-    """Restart the agent after an interrupted wait (no new user bubble)."""
-    from autonomous.services.agent import get_agent
-    from autonomous.services.errors import Conflict
+    """Restart the agent after an interrupted wait (no new user bubble).
 
-    row = bots_svc.get_bot(bot, home=home)
-    status = row.get("status") or "idle"
-    if status in ("busy", "waiting"):
-        raise Conflict("Agent déjà en cours ou en attente")
+    Ownership: ``autonomous.services.agent.recovery`` (thin chat wrapper).
+    """
+    from autonomous.services.agent.recovery import resume_run as _agent_resume
 
-    _mark_resume_cards(bot, state="resumed", home=home)
-
-    last_user = ""
-    last_user_id = ""
-    for msg in reversed(list_messages(bot, limit=80, home=home)):
-        if msg.get("role") == "user":
-            last_user = (msg.get("content") or "").strip()
-            last_user_id = msg.get("id") or ""
-            break
-    from autonomous.services import reactions as reactions_svc
-
-    reactions_svc.set_turn_message(bot, last_user_id or None)
-
-    prompt = _RESUME_PROMPT
-    if last_user:
-        prompt = f"{_RESUME_PROMPT}\n\nOriginal task:\n{last_user}"
-
-    backend = str(settings_svc.get("agent_backend", home=home, default="pi") or "pi")
-    get_agent(backend, home=home).start_run(bot, prompt, home=home)
-    return {"ok": True, "action": "resumed"}
+    return _agent_resume(bot, home=home)
 
 
 _ABORT_ASSISTANT_MARKERS = (
@@ -1105,75 +1125,11 @@ def pending_resume_card(bot: str, *, home: Path | None = None) -> dict[str, Any]
 def retry_unprocessed(bot: str, *, home: Path | None = None) -> dict[str, Any]:
     """Relaunch unfinished work without wiping chat or rotating the Pi session.
 
-    Use after an LLM outage / stuck busy / queued webhook: soft-clears a dead
-    worker, drains the oldest queued user message, otherwise resumes the last
-    unfinished turn. Refuses while a real human wait (vault / approval / …) is open.
+    Ownership: ``autonomous.services.agent.recovery.reconcile_bot`` (thin wrapper).
     """
-    from autonomous.services import agent as agent_svc
-    from autonomous.services.errors import Conflict
+    from autonomous.services.agent.recovery import retry_unprocessed as _agent_retry
 
-    row = bots_svc.get_bot(bot, home=home)
-    status = str(row.get("status") or "idle").strip()
-
-    if status == "waiting" and agent_svc.has_pending_human_wait(bot, home=home):
-        raise Conflict(
-            "L’agent attend encore votre réponse (coffre / approbation / bureau).",
-            code="waiting_for_user",
-        )
-
-    # A live Pi is stopped only from the UI (Working orb). Relancer must not
-    # abort it, however long the turn has already run. A slot with status
-    # idle is a leftover from a deleted bot or a dead worker — not a live turn.
-    if agent_svc.run_in_progress(bot):
-        if status != "idle":
-            return {"ok": True, "action": "live"}
-        agent_svc.clear_active_run(bot)
-
-    # Soft clear — keep pi_session_id so the conversation context stays intact.
-    agent_svc.clear_active_run(bot)
-    try:
-        MANAGER.abort(bot)
-    except Exception:
-        pass
-    try:
-        MANAGER.stop(bot)
-    except Exception:
-        pass
-    try:
-        close_running_tools(
-            bot,
-            error="Outil interrompu (relance).",
-            home=home,
-            hint_resume=False,
-        )
-    except Exception:
-        log.exception("retry: close_running_tools failed for %s", bot)
-    try:
-        agent_svc.abort_streaming_assistants(bot, home=home)
-    except Exception:
-        log.exception("retry: abort streaming failed for %s", bot)
-
-    if status in ("busy", "waiting"):
-        try:
-            bots_svc.patch_bot(bot, {"status": "idle"}, home=home)
-        except Exception:
-            log.exception("retry: idle patch failed for %s", bot)
-
-    queued = list_queued_user_messages(bot, home=home)
-    if queued:
-        started = drain_queued_user_messages(bot, home=home)
-        return {
-            "ok": True,
-            "action": "drained",
-            "queued": len(queued),
-            "started": bool(started),
-        }
-
-    if pending_resume_card(bot, home=home) or unfinished_user_turn(bot, home=home):
-        out = resume_run(bot, home=home)
-        return {**out, "action": "resumed"}
-
-    return {"ok": True, "action": "noop"}
+    return _agent_retry(bot, home=home)
 
 
 def clear_messages(bot: str, home: Path | None = None) -> int:

@@ -879,8 +879,29 @@ function onBotListScroll() {
 
 function previewOf(b) {
   const msgs = state.messages[b.name] || [];
-  const last = [...msgs].reverse().find((m) => !m?.meta?.hidden_prompt && !m?.meta?.hold);
-  const raw = last ? last.content : state.previews[b.name] || "";
+  // Prefer a real assistant/user line over tool cards or the « LLM turn »
+  // placeholder (finalize stores the hint in meta.response / content).
+  const last = [...msgs].reverse().find((m) => {
+    if (m?.meta?.hidden_prompt || m?.meta?.hold) return false;
+    const kind = m?.meta?.kind;
+    if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
+    if (kind === "llm_turn") {
+      const hint = String(m?.meta?.response || m?.content || "").trim();
+      return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
+    }
+    if (m?.role === "assistant" || m?.role === "user") {
+      return String(m?.content || "").trim().length > 0;
+    }
+    return false;
+  });
+  let raw = "";
+  if (last?.meta?.kind === "llm_turn") {
+    raw = last.meta.response || last.content || "";
+  } else if (last) {
+    raw = last.content || "";
+  } else {
+    raw = state.previews[b.name] || "";
+  }
   return String(raw || "").replace(/\s+/g, " ").trim();
 }
 

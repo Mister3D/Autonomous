@@ -1,12 +1,59 @@
-use crate::api::{self, PairStart};
+use crate::api::{self, PairStart, PendingItem};
 use crate::autostart;
 use crate::config::{self, Config, McpServer};
 use crate::update;
 use crate::tunnel::{self, Command, Status};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Notify prefs + inbox queue readable from the tunnel bridge (egui may be frozen while SW_HIDE).
+struct LiveNotify {
+    badge: AtomicBool,
+    toast: AtomicBool,
+    sound: AtomicBool,
+    persist: AtomicBool,
+    attention: AtomicBool,
+    instance_url: Mutex<String>,
+    /// Alerts already toasted by the bridge; merged into `local_inbox` on the next egui frame.
+    queued: Mutex<Vec<InboxItem>>,
+}
+
+impl LiveNotify {
+    fn new(config: &Config) -> Arc<Self> {
+        let live = Arc::new(Self {
+            badge: AtomicBool::new(config.notify_badge),
+            toast: AtomicBool::new(config.notify_toast),
+            sound: AtomicBool::new(config.notify_sound),
+            persist: AtomicBool::new(config.persistent_notifications),
+            attention: AtomicBool::new(false),
+            instance_url: Mutex::new(config.instance_url.clone()),
+            queued: Mutex::new(Vec::new()),
+        });
+        live
+    }
+
+    fn sync_from(&self, config: &Config) {
+        self.badge.store(config.notify_badge, Ordering::Relaxed);
+        self.toast.store(config.notify_toast, Ordering::Relaxed);
+        self.sound.store(config.notify_sound, Ordering::Relaxed);
+        self.persist
+            .store(config.persistent_notifications, Ordering::Relaxed);
+        if let Ok(mut url) = self.instance_url.lock() {
+            *url = config.instance_url.clone();
+        }
+    }
+
+    fn take_queued(&self) -> Vec<InboxItem> {
+        self.queued
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+}
 
 struct Texts {
     title: &'static str,
@@ -26,13 +73,12 @@ struct Texts {
     kicker: &'static str,
     url_lead: &'static str,
     name_required: &'static str,
-    options_lead: &'static str,
     mcp_name: &'static str,
     mcp_cmd: &'static str,
     mcp_args: &'static str,
     remove: &'static str,
     mcp_empty: &'static str,
-    steps: [&'static str; 4],
+    steps: [&'static str; 3],
     notify_title: &'static str,
     notify_badge: &'static str,
     notify_toast: &'static str,
@@ -47,6 +93,15 @@ struct Texts {
     launch_at_login_help: &'static str,
     toast_open: &'static str,
     toast_dismiss: &'static str,
+    pending_title: &'static str,
+    pending_empty: &'static str,
+    pending_open: &'static str,
+    kind_approval: &'static str,
+    kind_clarify: &'static str,
+    kind_vault: &'static str,
+    kind_desk: &'static str,
+    kind_delete: &'static str,
+    kind_notify: &'static str,
 }
 
 fn texts() -> Texts {
@@ -63,20 +118,19 @@ fn texts() -> Texts {
             add: "Ajouter un MCP",
             save: "Enregistrer",
             forget: "Oublier cet appareil",
-            open: "Ouvrir",
+            open: "Réglages",
             quit: "Quitter",
             connected: "Relié à l'instance",
             disconnected: "Hors ligne",
             kicker: "AUTONOMOUS",
             url_lead: "Indique l'adresse que ce PC peut joindre.",
             name_required: "Donne un nom à cet ordinateur.",
-            options_lead: "Tu pourras changer ça plus tard.",
             mcp_name: "Nom",
             mcp_cmd: "Commande",
             mcp_args: "Arguments",
             remove: "Retirer",
             mcp_empty: "Aucun serveur MCP.",
-            steps: ["Lien", "Code", "Options", "Actif"],
+            steps: ["Lien", "Code", "Actif"],
             notify_title: "Notifications",
             notify_badge: "Pastille sur l'icône près de l'horloge",
             notify_toast: "Message à l'écran",
@@ -91,6 +145,15 @@ fn texts() -> Texts {
             launch_at_login_help: "Démarre avec ta session Windows, Linux ou macOS. Le compagnon a besoin du bureau, donc pas avant la connexion.",
             toast_open: "Ouvrir",
             toast_dismiss: "Fermer",
+            pending_title: "Notifications",
+            pending_empty: "Aucune notification.",
+            pending_open: "Ouvrir la conversation",
+            kind_approval: "Confirmation",
+            kind_clarify: "Question",
+            kind_vault: "Mot de passe / secret",
+            kind_desk: "Bureau",
+            kind_delete: "Suppression",
+            kind_notify: "Notification",
         }
     } else {
         Texts {
@@ -104,20 +167,19 @@ fn texts() -> Texts {
             add: "Add an MCP",
             save: "Save",
             forget: "Forget this device",
-            open: "Open",
+            open: "Settings",
             quit: "Quit",
             connected: "Connected to the instance",
             disconnected: "Offline",
             kicker: "AUTONOMOUS",
             url_lead: "Use the address this PC can reach.",
             name_required: "Give this computer a name.",
-            options_lead: "You can change this later.",
             mcp_name: "Name",
             mcp_cmd: "Command",
             mcp_args: "Arguments",
             remove: "Remove",
             mcp_empty: "No MCP server.",
-            steps: ["Link", "Code", "Options", "Live"],
+            steps: ["Link", "Code", "Live"],
             notify_title: "Notifications",
             notify_badge: "Badge on the icon by the clock",
             notify_toast: "Message on screen",
@@ -132,8 +194,43 @@ fn texts() -> Texts {
             launch_at_login_help: "Starts with your Windows, Linux, or macOS session. The companion needs the desktop, so it does not run before you sign in.",
             toast_open: "Open",
             toast_dismiss: "Dismiss",
+            pending_title: "Notifications",
+            pending_empty: "No notifications.",
+            pending_open: "Open conversation",
+            kind_approval: "Approval",
+            kind_clarify: "Question",
+            kind_vault: "Password / secret",
+            kind_desk: "Desktop",
+            kind_delete: "Delete bots",
+            kind_notify: "Notification",
         }
     }
+}
+
+#[derive(Clone)]
+struct InboxItem {
+    id: String,
+    bot: String,
+    label: String,
+    kind: String,
+    title: String,
+    body: String,
+    url: String,
+    /// ISO timestamp from the server (or local clock) — newest first in the inbox.
+    created_at: String,
+    /// Local toast/notify (not a server wait card) — removed when opened.
+    local: bool,
+}
+
+fn inbox_card_body(item: &InboxItem) -> String {
+    crate::inbox_display::card_body(
+        &item.kind,
+        item.local,
+        &item.title,
+        &item.body,
+        &item.label,
+        &item.bot,
+    )
 }
 
 fn sys_locale() -> String {
@@ -149,10 +246,10 @@ fn sys_locale() -> String {
         .to_lowercase()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Url,
     Code,
-    Options,
     Run,
 }
 
@@ -162,6 +259,27 @@ enum PairEvent {
     Failed(String),
     Status(String),
 }
+
+enum TrayCmd {
+    /// Left-click tray: compact pending list above the clock.
+    Flyout,
+    /// Context menu: full companion settings window.
+    Settings,
+    Quit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowMode {
+    /// Full settings UI (pairing, MCP, prefs).
+    Settings,
+    /// Compact notification inbox near the system tray.
+    Flyout,
+}
+
+const FLYOUT_W: f32 = 360.0;
+const FLYOUT_H: f32 = 480.0;
+const SETTINGS_W: f32 = 480.0;
+const SETTINGS_H: f32 = 680.0;
 
 pub struct CompanionApp {
     texts: Texts,
@@ -174,9 +292,10 @@ pub struct CompanionApp {
     pair_rx: Option<Receiver<PairEvent>>,
     cmd_tx: Option<Sender<Command>>,
     status_rx: Option<Receiver<Status>>,
-    tray: Option<tray_icon::TrayIcon>,
-    open_id: Option<tray_icon::menu::MenuId>,
-    quit_id: Option<tray_icon::menu::MenuId>,
+    /// Must stay alive — dropping muda items disables the tray menu on Windows.
+    _tray_open_item: Option<tray_icon::menu::MenuItem>,
+    _tray_quit_item: Option<tray_icon::menu::MenuItem>,
+    tray_rx: Option<Receiver<TrayCmd>>,
     quit: bool,
     update_started: bool,
     update_tx: Option<Sender<()>>,
@@ -184,13 +303,29 @@ pub struct CompanionApp {
     alert_url: String,
     click_tx: Sender<String>,
     click_rx: Receiver<String>,
+    /// Server-side human waits (vault / approval / …).
+    pending_waits: Vec<PendingItem>,
+    pending_rx: Option<Receiver<Vec<PendingItem>>>,
+    /// Local notify_user / test alerts until the user opens them.
+    local_inbox: Vec<InboxItem>,
+    /// Shared with the tunnel bridge + tray pump (works while the window is SW_HIDE).
+    live: Arc<LiveNotify>,
+    /// Cloned into the tunnel bridge to wake egui after an alert (may still be frozen under SW_HIDE).
+    egui_ctx: egui::Context,
+    tray: Option<tray_icon::TrayIcon>,
+    blink_on: bool,
+    last_blink: Instant,
+    window_mode: WindowMode,
+    /// Set when a flyout inbox click should tuck the window away after open_url.
+    hide_to_tray: bool,
 }
 
 impl CompanionApp {
-    fn new() -> Self {
+    fn new(ctx: egui::Context) -> Self {
         let config = config::load();
         let paired = !config.device_token.is_empty();
         let (click_tx, click_rx) = mpsc::channel();
+        let live = LiveNotify::new(&config);
         let mut app = Self {
             texts: texts(),
             name: config::default_device_name(),
@@ -202,9 +337,9 @@ impl CompanionApp {
             pair_rx: None,
             cmd_tx: None,
             status_rx: None,
-            tray: None,
-            open_id: None,
-            quit_id: None,
+            _tray_open_item: None,
+            _tray_quit_item: None,
+            tray_rx: None,
             quit: false,
             update_started: false,
             update_tx: None,
@@ -212,8 +347,18 @@ impl CompanionApp {
             alert_url: String::new(),
             click_tx,
             click_rx,
+            pending_waits: Vec::new(),
+            pending_rx: None,
+            local_inbox: Vec::new(),
+            live,
+            egui_ctx: ctx.clone(),
+            tray: None,
+            blink_on: false,
+            last_blink: Instant::now(),
+            window_mode: WindowMode::Settings,
+            hide_to_tray: false,
         };
-        app.install_tray();
+        app.install_tray(ctx);
         if app.config.launch_at_login {
             app.apply_launch(true);
         }
@@ -248,16 +393,19 @@ impl CompanionApp {
         );
     }
 
-    fn install_tray(&mut self) {
+    fn install_tray(&mut self, ctx: egui::Context) {
         use tray_icon::menu::{Menu, MenuItem};
         use tray_icon::TrayIconBuilder;
         let open = MenuItem::new(self.texts.open, true, None);
         let quit = MenuItem::new(self.texts.quit, true, None);
-        self.open_id = Some(open.id().clone());
-        self.quit_id = Some(quit.id().clone());
+        let open_id = open.id().clone();
+        let quit_id = quit.id().clone();
         let menu = Menu::new();
         let _ = menu.append(&open);
         let _ = menu.append(&quit);
+        // Keep items alive for the whole process — muda disables them on drop.
+        self._tray_open_item = Some(open);
+        self._tray_quit_item = Some(quit);
         let rgba = mark_pixels(TRAY_ICON, false);
         let Ok(icon) = tray_icon::Icon::from_rgba(rgba, TRAY_ICON, TRAY_ICON) else {
             return;
@@ -269,6 +417,50 @@ impl CompanionApp {
             .with_icon(icon)
             .build()
             .ok();
+
+        let (tray_tx, tray_rx) = mpsc::channel();
+        self.tray_rx = Some(tray_rx);
+        // While the window is hidden, eframe may stop calling update() — pump tray
+        // events on a side thread and wake egui so Open/Quit still work.
+        // (TrayIcon is !Send — icon blink stays on the egui thread via tick_blink.)
+        thread::spawn(move || {
+            use tray_icon::menu::MenuEvent;
+            use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+            let mut last_wake = Instant::now();
+            loop {
+                while let Ok(event) = MenuEvent::receiver().try_recv() {
+                    if event.id == quit_id {
+                        // Don't wait for a hidden egui frame — exit immediately.
+                        let _ = tray_tx.send(TrayCmd::Quit);
+                        std::process::exit(0);
+                    }
+                    if event.id == open_id {
+                        #[cfg(windows)]
+                        win_show_main_window();
+                        let _ = tray_tx.send(TrayCmd::Settings);
+                        ctx.request_repaint();
+                    }
+                }
+                while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        #[cfg(windows)]
+                        win_show_main_window();
+                        let _ = tray_tx.send(TrayCmd::Flyout);
+                        ctx.request_repaint();
+                    }
+                }
+                if last_wake.elapsed() >= Duration::from_millis(250) {
+                    last_wake = Instant::now();
+                    ctx.request_repaint();
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        });
     }
 
     fn open_browser(&self) {
@@ -277,10 +469,6 @@ impl CompanionApp {
             return;
         }
         open_url(&self.config, url);
-    }
-
-    fn present_alert(&mut self, title: &str, body: &str, bot: &str) {
-        self.fire_alert(title, body, bot, false);
     }
 
     fn test_notification(&mut self) {
@@ -297,26 +485,39 @@ impl CompanionApp {
     }
 
     fn fire_alert(&mut self, title: &str, body: &str, bot: &str, report: bool) {
+        // Settings → Test notification (window is open). Tunnel alerts use deliver_alert_now.
+        self.live.sync_from(&self.config);
+        let open = config::discussion_url(&self.config.instance_url, bot);
+        if !open.is_empty() {
+            self.alert_url = open.clone();
+        }
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        self.local_inbox.push(InboxItem {
+            id: format!("notify:{bot}:{now_ms}"),
+            bot: bot.to_string(),
+            label: bot.to_string(),
+            kind: "notify".into(),
+            title: title.to_string(),
+            body: body.to_string(),
+            url: if open.is_empty() {
+                self.config.instance_url.trim().trim_end_matches('/').to_string()
+            } else {
+                open.clone()
+            },
+            created_at: format!("{now_ms:020}"),
+            local: true,
+        });
         self.note = if body.is_empty() {
             title.to_string()
         } else {
             format!("{title} — {body}")
         };
-        let open = config::discussion_url(&self.config.instance_url, bot);
-        if !open.is_empty() {
-            self.alert_url = open.clone();
-        }
         if self.config.notify_badge {
             self.alert = true;
-            self.apply_tray_icon();
-            if let Some(tray) = &self.tray {
-                let tip = if body.is_empty() {
-                    title.to_string()
-                } else {
-                    format!("{title}\n{body}")
-                };
-                let _ = tray.set_tooltip(Some(tip));
-            }
+            self.refresh_tray_attention();
         }
         if self.config.notify_toast {
             let title = title.to_string();
@@ -340,23 +541,304 @@ impl CompanionApp {
     }
 
     fn clear_alert(&mut self) {
-        if !self.alert {
+        if !self.alert && self.local_inbox.is_empty() {
             return;
         }
         self.alert = false;
         self.alert_url.clear();
+        self.refresh_tray_attention();
+    }
+
+    fn has_attention(&self) -> bool {
+        self.config.notify_badge
+            && (!self.pending_waits.is_empty() || !self.local_inbox.is_empty() || self.alert)
+    }
+
+    fn inbox_items(&self) -> Vec<InboxItem> {
+        let mut items: Vec<InboxItem> = self
+            .pending_waits
+            .iter()
+            .map(|p| {
+                let base = self.config.instance_url.trim().trim_end_matches('/');
+                let url = if p.path.starts_with('/') && !base.is_empty() {
+                    format!("{base}{}", p.path)
+                } else if !p.bot.is_empty() {
+                    config::discussion_url(&self.config.instance_url, &p.bot)
+                } else {
+                    base.to_string()
+                };
+                InboxItem {
+                    id: p.id.clone(),
+                    bot: p.bot.clone(),
+                    label: if p.label.is_empty() {
+                        p.bot.clone()
+                    } else {
+                        p.label.clone()
+                    },
+                    kind: p.kind.clone(),
+                    title: p.title.clone(),
+                    body: p.body.clone(),
+                    url,
+                    created_at: p.created_at.clone(),
+                    local: false,
+                }
+            })
+            .collect();
+        for local in &self.local_inbox {
+            if items.iter().any(|i| i.bot == local.bot && !i.local) {
+                // Prefer the concrete wait card over a generic notify for the same bot.
+                continue;
+            }
+            items.push(local.clone());
+        }
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        items
+    }
+
+    fn kind_label(&self, kind: &str) -> &str {
+        match kind {
+            "approval_request" => self.texts.kind_approval,
+            "clarify_request" => self.texts.kind_clarify,
+            "vault_request" => self.texts.kind_vault,
+            "desk_request" => self.texts.kind_desk,
+            "bot_delete" => self.texts.kind_delete,
+            _ => self.texts.kind_notify,
+        }
+    }
+
+    fn refresh_tray_attention(&mut self) {
+        let attention = self.has_attention();
+        self.live.attention.store(attention, Ordering::Relaxed);
+        if !attention {
+            self.blink_on = false;
+            self.alert = false;
+        }
         self.apply_tray_icon();
         if let Some(tray) = &self.tray {
-            let _ = tray.set_tooltip(Some(self.texts.title));
+            if attention {
+                let n = self.inbox_items().len().max(1);
+                let tip = format!("{} ({n})", self.texts.pending_title);
+                let _ = tray.set_tooltip(Some(tip));
+            } else {
+                let _ = tray.set_tooltip(Some(self.texts.title));
+            }
         }
+    }
+
+    fn tick_blink(&mut self) {
+        if !self.has_attention() {
+            if self.blink_on {
+                self.blink_on = false;
+                self.apply_tray_icon();
+            }
+            return;
+        }
+        if self.last_blink.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.last_blink = Instant::now();
+        self.blink_on = !self.blink_on;
+        self.apply_tray_icon();
     }
 
     fn apply_tray_icon(&self) {
         let Some(tray) = &self.tray else { return };
-        let Ok(icon) = tray_icon::Icon::from_rgba(mark_pixels(TRAY_ICON, self.alert), TRAY_ICON, TRAY_ICON) else {
+        let lit = self.has_attention() && self.blink_on;
+        let Ok(icon) = tray_icon::Icon::from_rgba(mark_pixels(TRAY_ICON, lit), TRAY_ICON, TRAY_ICON)
+        else {
             return;
         };
         let _ = tray.set_icon(Some(icon));
+    }
+
+    fn spawn_pending_poll(&mut self) {
+        // Drop the previous receiver so the old poller exits on send failure.
+        self.pending_rx = None;
+        if self.config.device_token.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending_rx = Some(rx);
+        let config = self.config.clone();
+        let live = Arc::clone(&self.live);
+        thread::spawn(move || loop {
+            let items = api::pending(&config).unwrap_or_default();
+            // Blink even while egui is frozen (SW_HIDE) — drain_pending may lag.
+            if live.badge.load(Ordering::Relaxed) && !items.is_empty() {
+                live.attention.store(true, Ordering::Relaxed);
+            }
+            if tx.send(items).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_secs(4));
+        });
+    }
+
+    fn drain_pending(&mut self) {
+        let Some(rx) = self.pending_rx.as_ref() else {
+            return;
+        };
+        let mut latest = None;
+        while let Ok(items) = rx.try_recv() {
+            latest = Some(items);
+        }
+        let Some(items) = latest else {
+            return;
+        };
+        let changed = items.len() != self.pending_waits.len()
+            || items.iter().map(|i| i.id.as_str()).ne(self.pending_waits.iter().map(|i| i.id.as_str()));
+        self.pending_waits = items;
+        if changed {
+            if !self.pending_waits.is_empty() {
+                self.alert = true;
+            }
+            self.refresh_tray_attention();
+        }
+    }
+
+    fn open_inbox_item(&mut self, item: &InboxItem) {
+        if !item.url.is_empty() {
+            open_url(&self.config, &item.url);
+        } else {
+            self.open_browser();
+        }
+        if item.local {
+            self.local_inbox.retain(|i| i.id != item.id);
+        }
+        if self.alert_url == item.url {
+            self.alert_url.clear();
+        }
+        if self.local_inbox.is_empty() && self.pending_waits.is_empty() {
+            self.alert = false;
+        }
+        self.refresh_tray_attention();
+        // Flyout would sit above the browser — tuck it away after the click.
+        if self.window_mode == WindowMode::Flyout {
+            self.hide_to_tray = true;
+        }
+    }
+
+    fn place_flyout(&self, ctx: &egui::Context) {
+        // Title bar + close (X), but not resizable / maximizable / movable.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+            FLYOUT_W, FLYOUT_H,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            FLYOUT_W, FLYOUT_H,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+
+        #[cfg(windows)]
+        if win_pin_flyout_bottom_right(FLYOUT_W, FLYOUT_H, 12) {
+            return;
+        }
+
+        let margin = 12.0_f32;
+        let ppp = ctx.pixels_per_point().max(0.5);
+        let (left, top, right, bottom) = if let Some([l, t, r, b]) = win_work_area() {
+            (l as f32 / ppp, t as f32 / ppp, r as f32 / ppp, b as f32 / ppp)
+        } else {
+            let screen = ctx
+                .input(|i| i.viewport().monitor_size)
+                .unwrap_or(egui::vec2(1920.0, 1080.0));
+            (0.0, 0.0, screen.x, screen.y)
+        };
+        // Approximate title-bar height so the outer frame stays in the work area.
+        let chrome = 32.0;
+        let x = (right - FLYOUT_W - margin).max(left + margin);
+        let y = (bottom - FLYOUT_H - chrome - margin).max(top + margin);
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+    }
+
+    fn place_settings(&self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+            420.0, 560.0,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            SETTINGS_W,
+            SETTINGS_H,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            egui::WindowLevel::Normal,
+        ));
+        #[cfg(windows)]
+        {
+            let hwnd = win_find_main_hwnd();
+            if !hwnd.is_null() {
+                win_apply_settings_chrome(hwnd);
+            }
+        }
+        let ppp = ctx.pixels_per_point().max(0.5);
+        if let Some([left, top, right, bottom]) = win_work_area() {
+            let left = left as f32 / ppp;
+            let top = top as f32 / ppp;
+            let right = right as f32 / ppp;
+            let bottom = bottom as f32 / ppp;
+            let x = left + ((right - left) - SETTINGS_W) * 0.5;
+            let y = top + ((bottom - top) - SETTINGS_H) * 0.5;
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                x.max(left),
+                y.max(top),
+            )));
+        }
+    }
+
+    fn show_flyout(&mut self, ctx: &egui::Context) {
+        if !self.config.device_token.is_empty() {
+            self.step = Step::Run;
+        }
+        self.window_mode = WindowMode::Flyout;
+        // Show first — SW_RESTORE can stomp size/pos — then measure & pin.
+        #[cfg(windows)]
+        win_show_main_window();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.place_flyout(ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    fn show_settings_window(&mut self, ctx: &egui::Context) {
+        if !self.config.device_token.is_empty() && matches!(self.step, Step::Url | Step::Code) {
+            self.step = Step::Run;
+        }
+        self.window_mode = WindowMode::Settings;
+        #[cfg(windows)]
+        win_show_main_window();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.place_settings(ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    fn drain_tray(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.tray_rx.as_ref() else {
+            return;
+        };
+        let mut flyout = false;
+        let mut settings = false;
+        let mut quit = false;
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                TrayCmd::Flyout => flyout = true,
+                TrayCmd::Settings => settings = true,
+                TrayCmd::Quit => quit = true,
+            }
+        }
+        if quit {
+            self.request_quit();
+        } else if settings {
+            self.show_settings_window(ctx);
+        } else if flyout {
+            self.show_flyout(ctx);
+        }
     }
 
     fn start_tunnel(&mut self) {
@@ -364,9 +846,42 @@ impl CompanionApp {
             return;
         }
         let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (raw_tx, raw_rx) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
         let config = self.config.clone();
-        thread::spawn(move || tunnel::serve(config, cmd_rx, status_tx));
+        thread::spawn(move || tunnel::serve(config, cmd_rx, raw_tx));
+        // Bridge: toast / sound / inbox queue immediately — egui `update()` may not
+        // run while the window is SW_HIDE, so drain_status alone is not enough.
+        let live = Arc::clone(&self.live);
+        let click_tx = self.click_tx.clone();
+        let toast_open = self.texts.toast_open;
+        let toast_dismiss = self.texts.toast_dismiss;
+        let egui_ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            while let Ok(event) = raw_rx.recv() {
+                if let Status::Alert {
+                    ref title,
+                    ref body,
+                    ref bot,
+                } = event
+                {
+                    deliver_alert_now(
+                        &live,
+                        title,
+                        body,
+                        bot,
+                        click_tx.clone(),
+                        (toast_open, toast_dismiss),
+                    );
+                    #[cfg(windows)]
+                    win_wake_hidden_window();
+                    egui_ctx.request_repaint();
+                }
+                if status_tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
         self.cmd_tx = Some(cmd_tx);
         self.status_rx = Some(status_rx);
         self.spawn_update();
@@ -443,10 +958,17 @@ impl CompanionApp {
     }
 
     fn drain_pair(&mut self) {
-        let Some(rx) = self.pair_rx.as_ref() else {
-            return;
+        let events = {
+            let Some(rx) = self.pair_rx.as_ref() else {
+                return;
+            };
+            let mut events = Vec::new();
+            while let Ok(event) = rx.try_recv() {
+                events.push(event);
+            }
+            events
         };
-        while let Ok(event) = rx.try_recv() {
+        for event in events {
             match event {
                 PairEvent::Started(started) => {
                     self.note = started.user_code;
@@ -454,9 +976,9 @@ impl CompanionApp {
                 PairEvent::Approved { device_id, device_token } => {
                     self.config.device_id = device_id;
                     self.config.device_token = device_token;
-                    let _ = config::save(&self.config);
-                    self.step = Step::Options;
                     self.error.clear();
+                    // Connect immediately — don't park on Options waiting for Save.
+                    self.save_options();
                 }
                 PairEvent::Failed(err) => {
                     self.error = err;
@@ -473,9 +995,15 @@ impl CompanionApp {
 
     fn drain_clicks(&mut self) {
         while let Ok(url) = self.click_rx.try_recv() {
-            open_url(&self.config, &url);
-            self.clear_alert();
-            self.alert_url.clear();
+            // Toast handler already shell_open'd (egui may be frozen); just clear the card.
+            self.local_inbox.retain(|i| i.url != url);
+            if self.alert_url == url {
+                self.alert_url.clear();
+            }
+            if self.local_inbox.is_empty() && self.pending_waits.is_empty() {
+                self.alert = false;
+            }
+            self.refresh_tray_attention();
         }
     }
 
@@ -498,15 +1026,43 @@ impl CompanionApp {
                     if let Some(tx) = &self.update_tx {
                         let _ = tx.send(());
                     }
+                    self.spawn_pending_poll();
                 }
                 Status::Disconnected(message) => {
                     self.online = false;
                     self.note = format!("{} — {message}", self.texts.disconnected);
+                    self.pending_rx = None;
                 }
                 Status::Note(message) => self.error = message,
-                Status::Alert { title, body, bot } => self.present_alert(&title, &body, &bot),
+                // Toast already fired by the tunnel bridge; only sync the inbox.
+                Status::Alert { .. } => {}
             }
         }
+        self.merge_bridged_alerts();
+    }
+
+    fn merge_bridged_alerts(&mut self) {
+        let queued = self.live.take_queued();
+        if queued.is_empty() {
+            return;
+        }
+        for item in queued {
+            if !item.url.is_empty() {
+                self.alert_url = item.url.clone();
+            }
+            self.note = if item.body.is_empty() {
+                item.title.clone()
+            } else if item.title.is_empty() {
+                item.body.clone()
+            } else {
+                format!("{} — {}", item.title, item.body)
+            };
+            self.local_inbox.push(item);
+        }
+        if self.config.notify_badge {
+            self.alert = true;
+        }
+        self.refresh_tray_attention();
     }
 
     fn save_options(&mut self) {
@@ -532,45 +1088,33 @@ impl CompanionApp {
             let _ = tx.send(Command::Shutdown);
         }
         self.status_rx = None;
+        self.pending_rx = None;
+        self.pending_waits.clear();
+        self.local_inbox.clear();
         self.config.device_token.clear();
         self.config.device_id.clear();
         self.config.egress = false;
         self.config.killswitch = false;
         let _ = config::save(&self.config);
         self.online = false;
+        self.clear_alert();
         self.step = Step::Url;
     }
 
-    fn poll_tray(&mut self, ctx: &egui::Context) {
-        use tray_icon::menu::MenuEvent;
-        use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                if self.alert_url.is_empty() {
-                    self.clear_alert();
-                    self.open_browser();
-                } else {
-                    let url = self.alert_url.clone();
-                    self.clear_alert();
-                    open_url(&self.config, &url);
-                }
-            }
+    fn request_quit(&mut self) {
+        // Tray apps often keep running after ViewportCommand::Close while the
+        // window was only hidden — tear down channels/tray then exit for real.
+        self.quit = true;
+        if let Some(tx) = self.cmd_tx.take() {
+            let _ = tx.send(Command::Shutdown);
         }
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if Some(&event.id) == self.quit_id.as_ref() {
-                self.quit = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            } else if Some(&event.id) == self.open_id.as_ref() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-        }
+        self.pending_rx = None;
+        self.status_rx = None;
+        self.update_tx = None;
+        self.tray = None;
+        std::process::exit(0);
     }
+
 }
 
 const INK: egui::Color32 = egui::Color32::from_rgb(28, 28, 30);
@@ -584,6 +1128,304 @@ const DANGER: egui::Color32 = egui::Color32::from_rgb(197, 52, 52);
 
 const WINDOW_ICON: u32 = 256;
 const TRAY_ICON: u32 = 64;
+/// Must match `eframe::run_native` title — used by Win32 FindWindow to restore from tray.
+const WINDOW_TITLE: &str = "Autonomous";
+
+#[cfg(windows)]
+fn win_find_main_hwnd() -> *mut std::ffi::c_void {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(lp_class: *const u16, lp_window: *const u16) -> *mut std::ffi::c_void;
+    }
+    let title: Vec<u16> = std::ffi::OsStr::new(WINDOW_TITLE)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) }
+}
+
+/// Hide without egui `Visible(false)` — that stops the event loop on Windows so tray Open never runs.
+#[cfg(windows)]
+fn win_hide_main_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+    }
+    const SW_HIDE: i32 = 0;
+    let hwnd = win_find_main_hwnd();
+    if !hwnd.is_null() {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// Nudge the hidden main window's message loop without showing it (so egui can drain alerts).
+#[cfg(windows)]
+fn win_wake_hidden_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn PostMessageW(hwnd: *mut std::ffi::c_void, msg: u32, w: usize, l: isize) -> i32;
+    }
+    const WM_NULL: u32 = 0;
+    let hwnd = win_find_main_hwnd();
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn win_show_main_window() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+        fn SetForegroundWindow(hwnd: *mut std::ffi::c_void) -> i32;
+    }
+    const SW_RESTORE: i32 = 9;
+    const SW_SHOW: i32 = 5;
+    let hwnd = win_find_main_hwnd();
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+}
+
+/// Desktop work area `[left, top, right, bottom]` in **physical** pixels (excludes the taskbar).
+#[cfg(windows)]
+fn win_work_area() -> Option<[i32; 4]> {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, ui_param: u32, pv: *mut Rect, win: u32) -> i32;
+    }
+    const SPI_GETWORKAREA: u32 = 0x0030;
+    let mut rect = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rect, 0) };
+    if ok != 0 {
+        Some([rect.left, rect.top, rect.right, rect.bottom])
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn win_apply_flyout_chrome(hwnd: *mut std::ffi::c_void) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, new: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000; // close (X)
+    const WS_THICKFRAME: u32 = 0x0004_0000; // resizable border
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let mut next = style | WS_CAPTION | WS_SYSMENU;
+        next &= !(WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX);
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next as isize);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn win_apply_settings_chrome(hwnd: *mut std::ffi::c_void) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, new: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const WS_CAPTION: u32 = 0x00C0_0000;
+    const WS_SYSMENU: u32 = 0x0008_0000;
+    const WS_THICKFRAME: u32 = 0x0004_0000;
+    const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
+    const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let next = style
+            | WS_CAPTION
+            | WS_SYSMENU
+            | WS_THICKFRAME
+            | WS_MAXIMIZEBOX
+            | WS_MINIMIZEBOX;
+        if next != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, next as isize);
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+}
+
+/// Pin flyout bottom-right of the work area.
+///
+/// Keeps a normal title bar + close button, but no resize/maximize. Outer size
+/// accounts for the non-client frame (``AdjustWindowRectExForDpi``). Re-pinning
+/// when already correct is a no-op so we can call this every frame to cancel
+/// title-bar drags without flicker.
+#[cfg(windows)]
+fn win_pin_flyout_bottom_right(logical_w: f32, logical_h: f32, margin_px: i32) -> bool {
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDpiForWindow(hwnd: *mut std::ffi::c_void) -> u32;
+        fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
+        fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut Rect) -> i32;
+        fn AdjustWindowRectExForDpi(
+            rect: *mut Rect,
+            style: u32,
+            menu: i32,
+            ex_style: u32,
+            dpi: u32,
+        ) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut std::ffi::c_void,
+            insert_after: *mut std::ffi::c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+    const GWL_STYLE: i32 = -16;
+    const GWL_EXSTYLE: i32 = -20;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SWP_NOZORDER: u32 = 0x0004;
+
+    let hwnd = win_find_main_hwnd();
+    if hwnd.is_null() {
+        return false;
+    }
+    win_apply_flyout_chrome(hwnd);
+    let Some([left, top, right, bottom]) = win_work_area() else {
+        return false;
+    };
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let scale = dpi as f32 / 96.0;
+    let client_w = (logical_w * scale).round().max(1.0) as i32;
+    let client_h = (logical_h * scale).round().max(1.0) as i32;
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let mut frame = Rect {
+        left: 0,
+        top: 0,
+        right: client_w,
+        bottom: client_h,
+    };
+    unsafe {
+        AdjustWindowRectExForDpi(&mut frame, style, 0, ex_style, dpi);
+    }
+    let mut w = frame.right - frame.left;
+    let mut h = frame.bottom - frame.top;
+    let work_w = (right - left).max(1);
+    let work_h = (bottom - top).max(1);
+    w = w.min(work_w.saturating_sub(margin_px * 2)).max(1);
+    h = h.min(work_h.saturating_sub(margin_px * 2)).max(1);
+    let x = (right - w - margin_px).max(left + margin_px);
+    let y = (bottom - h - margin_px).max(top + margin_px);
+
+    let mut cur = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut cur) } != 0
+        && cur.left == x
+        && cur.top == y
+        && cur.right - cur.left == w
+        && cur.bottom - cur.top == h
+    {
+        return true;
+    }
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            x,
+            y,
+            w,
+            h,
+            SWP_SHOWWINDOW | SWP_NOZORDER,
+        )
+    };
+    ok != 0
+}
+
+#[cfg(not(windows))]
+fn win_work_area() -> Option<[i32; 4]> {
+    None
+}
 
 fn mark_pixels(size: u32, alert: bool) -> Vec<u8> {
     let n = size as usize;
@@ -671,6 +1513,61 @@ fn shade(disc: f32, letter: f32, alert: bool, nx: f32, ny: f32, size: f32) -> (f
     (red, green, blue, alpha)
 }
 
+/// Deliver a companion notify without waiting for egui (window may be SW_HIDE).
+fn deliver_alert_now(
+    live: &LiveNotify,
+    title: &str,
+    body: &str,
+    bot: &str,
+    clicks: Sender<String>,
+    labels: (&'static str, &'static str),
+) {
+    let instance = live
+        .instance_url
+        .lock()
+        .map(|u| u.clone())
+        .unwrap_or_default();
+    let open = config::discussion_url(&instance, bot);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let url = if open.is_empty() {
+        instance.trim().trim_end_matches('/').to_string()
+    } else {
+        open.clone()
+    };
+    let item = InboxItem {
+        id: format!("notify:{bot}:{now_ms}"),
+        bot: bot.to_string(),
+        label: bot.to_string(),
+        kind: "notify".into(),
+        title: title.to_string(),
+        body: body.to_string(),
+        url,
+        created_at: format!("{now_ms:020}"),
+        local: true,
+    };
+    if let Ok(mut q) = live.queued.lock() {
+        q.push(item);
+    }
+    if live.badge.load(Ordering::Relaxed) {
+        live.attention.store(true, Ordering::Relaxed);
+    }
+    let toast = live.toast.load(Ordering::Relaxed);
+    let sound = live.sound.load(Ordering::Relaxed);
+    let persist = live.persist.load(Ordering::Relaxed);
+    if toast {
+        let title = title.to_string();
+        let body = body.to_string();
+        thread::spawn(move || {
+            let _ = show_toast(&title, &body, sound, persist, labels, open, clicks);
+        });
+    } else if sound {
+        ding();
+    }
+}
+
 fn show_toast(
     title: &str,
     body: &str,
@@ -720,6 +1617,8 @@ fn show_toast(
                 _ => false,
             };
             if response.is_default_action() || open_clicked {
+                // Don't wait for egui (may be SW_HIDE): open now, and enqueue for inbox cleanup.
+                shell_open(&open);
                 let _ = clicks.send(open.clone());
             }
         });
@@ -751,17 +1650,21 @@ fn ding() {
 }
 
 fn open_url(config: &crate::config::Config, url: &str) {
+    let mut focused = false;
     if let Some(bot) = config::discussion_bot(&config.instance_url, url) {
         if !config.device_token.is_empty() && api::focus_open(config, &bot).unwrap_or(false) {
-            focus_existing_page();
-            return;
+            focused = focus_existing_page();
         }
     }
-    shell_open(url);
+    // Always fall back to the browser — focus_open can report a tab while the
+    // OS window search still fails (title mismatch), which looked like a dead button.
+    if !focused {
+        shell_open(url);
+    }
 }
 
 #[cfg(windows)]
-fn focus_existing_page() {
+fn focus_existing_page() -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(
@@ -799,7 +1702,7 @@ fn focus_existing_page() {
         let mut found: *mut std::ffi::c_void = std::ptr::null_mut();
         EnumWindows(each, &mut found as *mut _ as isize);
         if found.is_null() {
-            return;
+            return false;
         }
         ShowWindow(found, 9);
         let target = GetWindowThreadProcessId(found, std::ptr::null_mut());
@@ -808,16 +1711,53 @@ fn focus_existing_page() {
         BringWindowToTop(found);
         SetForegroundWindow(found);
         AttachThreadInput(mine, target, 0);
+        true
     }
 }
 
 #[cfg(not(windows))]
-fn focus_existing_page() {}
+fn focus_existing_page() -> bool {
+    false
+}
 
 fn shell_open(url: &str) {
     #[cfg(windows)]
     {
+        use std::os::windows::ffi::OsStrExt;
         use std::os::windows::process::CommandExt;
+        // ShellExecuteW is more reliable than `cmd /C start` for GUI-subsystem apps.
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                op: *const u16,
+                file: *const u16,
+                params: *const u16,
+                dir: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        let wide = |s: &str| -> Vec<u16> {
+            std::ffi::OsStr::new(s)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        };
+        let op = wide("open");
+        let file = wide(url);
+        let rc = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                op.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            )
+        };
+        if rc as usize > 32 {
+            return;
+        }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let _ = std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
@@ -953,38 +1893,78 @@ fn web_button(ui: &mut egui::Ui, label: &str, kind: Btn, width: Option<f32>) -> 
 impl eframe::App for CompanionApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(200));
+        self.live.sync_from(&self.config);
         self.drain_pair();
         self.drain_status();
+        self.merge_bridged_alerts();
+        self.drain_pending();
         self.drain_clicks();
-        self.poll_tray(ctx);
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quit {
-            if !self.config.device_token.is_empty() {
+        self.tick_blink();
+        self.drain_tray(ctx);
+        if self.hide_to_tray {
+            self.hide_to_tray = false;
+            #[cfg(windows)]
+            win_hide_main_window();
+            #[cfg(not(windows))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.quit {
+                self.request_quit();
+            } else if !self.config.device_token.is_empty() {
+                // Paired: X hides to tray. Avoid egui Visible(false) on Windows —
+                // it freezes the event loop so tray Open never comes back.
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                #[cfg(windows)]
+                {
+                    win_hide_main_window();
+                }
+                #[cfg(not(windows))]
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
             }
         }
+        // Flyout: snap back if the user drags the title bar (no-op when already pinned).
+        #[cfg(windows)]
+        if self.window_mode == WindowMode::Flyout {
+            let _ = win_pin_flyout_bottom_right(FLYOUT_W, FLYOUT_H, 12);
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
-            let width = ui.available_width().min(440.0);
-            let spare = (ui.available_width() - width).max(0.0) / 2.0;
-            ui.horizontal(|ui| {
-                ui.add_space(spare);
-                ui.vertical(|ui| {
-                    ui.set_width(width);
-                    ui.add_space(8.0);
-                    self.header(ui);
-                    ui.add_space(16.0);
-                    if !self.error.is_empty() {
-                        self.error_banner(ui);
-                        ui.add_space(12.0);
-                    }
-                    match self.step {
-                        Step::Url => self.ui_url(ui),
-                        Step::Code => self.ui_code(ui),
-                        Step::Options => self.ui_options(ui),
-                        Step::Run => self.ui_run(ui),
-                    }
+            if self.window_mode == WindowMode::Flyout {
+                ui.add_space(8.0);
+                self.ui_flyout(ui);
+                return;
+            }
+            // Settings content (MCP list, save/forget, …) routinely exceeds the
+            // fixed window height — without a ScrollArea the lower buttons are
+            // unreachable.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .id_salt("companion_settings_scroll")
+                .show(ui, |ui| {
+                    let width = ui.available_width().min(440.0);
+                    let spare = (ui.available_width() - width).max(0.0) / 2.0;
+                    ui.horizontal(|ui| {
+                        ui.add_space(spare);
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            ui.add_space(8.0);
+                            self.header(ui);
+                            ui.add_space(16.0);
+                            if !self.error.is_empty() {
+                                self.error_banner(ui);
+                                ui.add_space(12.0);
+                            }
+                            match self.step {
+                                Step::Url => self.ui_url(ui),
+                                Step::Code => self.ui_code(ui),
+                                Step::Run => self.ui_run(ui),
+                            }
+                            ui.add_space(16.0);
+                        });
+                    });
                 });
-            });
         });
     }
 }
@@ -1015,10 +1995,9 @@ impl CompanionApp {
         let current = match self.step {
             Step::Url => 0,
             Step::Code => 1,
-            Step::Options => 2,
-            Step::Run => 3,
+            Step::Run => 2,
         };
-        ui.columns(4, |cols| {
+        ui.columns(3, |cols| {
             for (index, col) in cols.iter_mut().enumerate() {
                 let on = index <= current;
                 let (rect, _) =
@@ -1097,33 +2076,112 @@ impl CompanionApp {
         });
     }
 
-    fn ui_options(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(self.texts.options_lead).color(MUTED));
-        ui.add_space(8.0);
-        show_card(ui, |ui| {
-            ui.label(egui::RichText::new(self.texts.notify_title).strong().color(INK));
-            ui.checkbox(&mut self.config.notify_badge, self.texts.notify_badge);
-            ui.checkbox(&mut self.config.notify_toast, self.texts.notify_toast);
-            ui.checkbox(&mut self.config.notify_sound, self.texts.notify_sound);
-            ui.checkbox(&mut self.config.persistent_notifications, self.texts.notify_persist);
-            ui.label(egui::RichText::new(self.texts.notify_persist_help).color(MUTED).size(13.0));
-            ui.add_space(8.0);
-            if web_button(ui, self.texts.notify_test, Btn::Normal, Some(ui.available_width()))
-                .clicked()
-            {
-                self.test_notification();
+    fn ui_pending_inbox(&mut self, ui: &mut egui::Ui) {
+        let items = self.inbox_items();
+        // No section title — just the notification cards, or a centered empty line.
+        if items.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new(self.texts.pending_empty)
+                        .color(MUTED)
+                        .size(13.0),
+                );
+            });
+            return;
+        }
+        let mut open_id: Option<String> = None;
+        for item in &items {
+            // Line 1 = bot name only; line 2 = the payload (notify message, or wait prompt).
+            let head = if !item.label.is_empty() {
+                item.label.clone()
+            } else if !item.bot.is_empty() {
+                item.bot.clone()
+            } else {
+                self.kind_label(&item.kind).to_string()
+            };
+            let body = inbox_card_body(item);
+            // Whole card opens the conversation (reuse hub tab via focus_open).
+            let id = ui.id().with(("inbox", item.id.as_str()));
+            let hovered = ui.ctx().read_response(id).is_some_and(|r| r.hovered());
+            let frame = egui::Frame::default()
+                .fill(if hovered {
+                    egui::Color32::from_rgb(255, 244, 230)
+                } else {
+                    PAPER
+                })
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    if hovered { ACCENT } else { LINE },
+                ))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 10));
+            let inner = frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new(head).strong().color(INK).size(14.0));
+                if !body.is_empty() {
+                    ui.label(egui::RichText::new(body).color(MUTED).size(13.0));
+                }
+            });
+            let response = ui
+                .interact(inner.response.rect, id, egui::Sense::click())
+                .on_hover_text(self.texts.pending_open);
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        });
-        self.launch_row(ui);
-        ui.add_space(12.0);
-        self.mcp_editor(ui);
-        ui.add_space(16.0);
-        if self.primary(ui, self.texts.save).clicked() {
-            self.save_options();
+            if response.clicked() {
+                open_id = Some(item.id.clone());
+            }
+            ui.add_space(8.0);
+        }
+        if let Some(id) = open_id {
+            if let Some(item) = items.into_iter().find(|i| i.id == id) {
+                self.open_inbox_item(&item);
+            }
         }
     }
 
+    fn ui_flyout(&mut self, ui: &mut egui::Ui) {
+        // Title bar already shows the A icon — no in-panel brand row.
+        let bottom_h = 42.0_f32;
+        let top_h = (ui.available_height() - bottom_h).max(80.0);
+        let empty = self.inbox_items().is_empty();
+        if empty {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), top_h), egui::Sense::hover());
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                self.texts.pending_empty,
+                egui::FontId::proportional(13.0),
+                MUTED,
+            );
+        } else {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), top_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.ui_pending_inbox(ui);
+                        });
+                },
+            );
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.set_width(ui.available_width());
+            if web_button(ui, self.texts.open, Btn::Normal, Some(ui.available_width())).clicked() {
+                self.window_mode = WindowMode::Settings;
+                self.place_settings(ui.ctx());
+            }
+        });
+    }
+
     fn ui_run(&mut self, ui: &mut egui::Ui) {
+        show_card(ui, |ui| {
+            self.ui_pending_inbox(ui);
+        });
+        ui.add_space(12.0);
         show_card(ui, |ui| {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
@@ -1243,11 +2301,11 @@ pub fn run() {
         ..Default::default()
     };
     let _ = eframe::run_native(
-        "Autonomous",
+        WINDOW_TITLE,
         native,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
-            Ok(Box::new(CompanionApp::new()))
+            Ok(Box::new(CompanionApp::new(cc.egui_ctx.clone())))
         }),
     );
 }

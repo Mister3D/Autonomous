@@ -83,6 +83,27 @@ def test_llm_models_errors(auth_client, calls):
     assert r.status_code == 400 and r.get_json()["code"] == "invalid_url"
 
 
+def test_models_error_cloudflare_blocked():
+    status, code, msg = cfg._models_error(
+        {"ok": False, "status": 403, "error": "cloudflare_blocked", "models": []}
+    )
+    assert status == 502 and code == "cloudflare_blocked"
+    assert "Cloudflare" in msg and "1010" in msg
+
+
+def test_save_llm_injects_user_agent(fake_home):
+    out = cfg.save_llm({
+        "provider": "mine",
+        "base_url": "http://llm.test/v1",
+        "api_key": STORED,
+        "models": [{"id": "m1", "name": "M1"}],
+    })
+    raw = json.loads((fake_home / ".pi" / "agent" / "models.json").read_text())
+    headers = raw["providers"]["mine"]["headers"]
+    assert headers.get("User-Agent") == cfg.OUTBOUND_UA
+    assert out["providers"]
+
+
 def test_grounding_models_stored_token(auth_client, calls):
     auth_client.put("/api/v1/setup/grounding", json={
         "enabled": True, "grounder_url": "http://tars.test/v1", "grounder_model": "ui-tars",

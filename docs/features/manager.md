@@ -10,7 +10,7 @@
 - `autonomous/services/pi_rpc.py` — `_MANAGER_SYSTEM_HINT`
 - UI: `CreateBotModal`, `DetailsPane`, `HubView` (Managers rail)
 
-**Last updated**: 2026-11-09 (one mail path: bot_tell + attachments + expect_reply)
+**Last updated**: 2026-11-29 (batch independent bot_tell in one model turn)
 
 ## User behaviour
 
@@ -30,7 +30,7 @@
 
 - Column `is_manager` (bool). Patch → restarts the Pi session (manager prompt).
 - `ensure_manager_slot` before INSERT / UPDATE that sets `is_manager=1`.
-- Manager system prompt: don't wait / don't poll; `bot_tell` + `expect_reply` + optional `attachments`.
+- Manager system prompt: don't wait / don't poll; `bot_tell` + `expect_reply` + optional `attachments`. When several peers get **independent** messages with known text (e.g. resend the same notify to N bots), emit **all** `bot_tell` in **one** assistant response (parallel) — not one LLM turn per Tell.
 - `POST /mail/tell` accepts `attachments` and Manager-only `expect_reply`. `POST /mail/delegate` stays text-only sugar.
 - Non-manager: `bot_tell` / `bot_ask` unchanged (`expect_reply` → 403); `bot_list` / `bot_delegate` / household tools → 403 `manager_required`.
 - Household create/delete + default model: [household.md](./household.md).

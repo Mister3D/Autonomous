@@ -1,0 +1,853 @@
+"""Live Pi turn: assistant bubbles + tool cards + guard + compaction."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from typing import Any
+
+from autonomous.services import bots as bots_svc
+from autonomous.services import chat as chat_svc
+from autonomous.services.agent.compaction import (
+    compaction_card_reuse_id,
+    compaction_notice,
+)
+from autonomous.services.agent.context import RunContext
+from autonomous.services.agent.events.dispatcher import dispatch
+from autonomous.services.agent.guard.gate import (
+    _GUARD_GATE_RETRY_STEER,
+    _block_tools_for_guard_gate,
+    _open_deferred_review,
+    _release_guard_gate,
+    _remember_done_shell,
+    _review_milestone_already_posted,
+    _wants_guard_continue,
+    _wants_guard_stop,
+    _wants_guard_token,
+)
+from autonomous.services.agent.guard.phase import RunPhase
+from autonomous.services.agent.slot import touch_run_progress
+from autonomous.services.agent.steers import (
+    _approach_steer_for,
+    _maybe_reformulate_secret_leak,
+    spin_should_abort,
+)
+from autonomous.services.agent.tools_ui import (
+    _HIDDEN_TOOL_CARDS,
+    _POINTER_TOOLS,
+    _extract_share_image_markdown,
+    _find_running_tool_msg,
+    _format_tool_card,
+    _mcp_image_markdowns,
+    _message_text,
+    _pointer_fields,
+    _screenshot_fields,
+    _tool_result_details,
+    _tool_result_text,
+    _tool_timed_out,
+)
+from autonomous.services.events import BUS
+from autonomous.services.pi_rpc import MANAGER
+
+log = logging.getLogger("autonomous.agent.events")
+
+# After the last tool of a wave finishes, if Pi emits no further events we
+# abort so the host can settle (Pi can hang after writing the final turn to
+# the session file without sending agent_settled on the RPC pipe).
+_POST_TOOLS_STALL_SEC = 90.0
+
+# When the run already captured a screenshot but never wrote an assistant
+# reply, a high tool count means the model is thrashing (look/shell/click)
+# instead of answering. Abort so the bot can idle with the evidence already
+# in chat. Shell-only marathons (no screenshot) are unaffected.
+_SHOT_NO_REPLY_ABORT_AT = 100
+
+
+def _async_steer(bot: str, message: str) -> None:
+    """Steer off the Pi stdout thread — ``request()`` must not block on_event."""
+
+    def _run() -> None:
+        try:
+            MANAGER.steer(bot, message)
+        except Exception:
+            log.exception("async steer failed for %s", bot)
+
+    threading.Thread(
+        target=_run, name=f"pi-steer-{bot}", daemon=True
+    ).start()
+
+
+def _async_abort_settle(bot: str, state: dict[str, Any], *, reason: str) -> None:
+    """Abort Pi off the stdout thread and force settled if needed."""
+
+    def _run() -> None:
+        try:
+            MANAGER.abort(bot)
+        except Exception:
+            log.exception("%s abort failed for %s", reason, bot)
+        settled = state.get("settled")
+        if settled is not None and not settled.is_set():
+            settled.set()
+
+    threading.Thread(
+        target=_run, name=f"pi-abort-{reason}-{bot}", daemon=True
+    ).start()
+
+
+def _message_has_tool_calls(message_obj: dict[str, Any]) -> bool:
+    content = message_obj.get("content")
+    if not isinstance(content, list):
+        return False
+    for part in content:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") in ("toolCall", "tool_use", "tool_call"):
+            return True
+    return False
+
+
+def _schedule_post_tools_stall_watch(bot: str, settled: threading.Event) -> None:
+    """If Pi goes silent after tools, abort so the worker can idle."""
+
+    def _watch() -> None:
+        if settled.wait(timeout=_POST_TOOLS_STALL_SEC):
+            return
+        try:
+            from autonomous.services.agent.slot import (
+                _LAST_PROGRESS,
+                _PROGRESS_LOCK,
+                run_in_progress,
+            )
+
+            if not run_in_progress(bot) or settled.is_set():
+                return
+            with _PROGRESS_LOCK:
+                last = float(_LAST_PROGRESS.get(bot) or 0.0)
+            import time as _time
+
+            if last and (_time.monotonic() - last) < (_POST_TOOLS_STALL_SEC - 5.0):
+                # Fresh events arrived after this watch was armed — leave it.
+                return
+            log.warning(
+                "Pi silent for %.0fs after tools for bot=%s — aborting stalled run",
+                _POST_TOOLS_STALL_SEC,
+                bot,
+            )
+            try:
+                MANAGER.abort(bot)
+            except Exception:
+                log.exception("stall abort failed for %s", bot)
+            if not settled.is_set():
+                settled.set()
+        except Exception:
+            log.exception("post-tools stall watch failed for %s", bot)
+
+    threading.Thread(
+        target=_watch, name=f"pi-stall-{bot}", daemon=True
+    ).start()
+
+
+class RunSession:
+    """One ``start_run`` turn: Pi ``on_event`` handlers + assistant helpers."""
+
+    def __init__(self, ctx: RunContext) -> None:
+        self.ctx = ctx
+        self.bot = ctx.bot
+        self.home = ctx.home
+        self.model = ctx.model
+        self.session_id = ctx.session_id
+
+    def handlers(self) -> dict[str, Any]:
+        """Event-type → handler map for ``dispatch``."""
+        return {
+            "compaction_start": self.note_compaction,
+            "compaction_end": self.note_compaction,
+            "message_update": self.on_message_update,
+            "tool_execution_start": self.on_tool_execution_start,
+            "tool_execution_end": self.on_tool_execution_end,
+            "agent_settled": self.on_agent_settled,
+            "message_end": self.on_message_end,
+            "auto_retry_end": self.on_auto_retry_end,
+        }
+
+    def flush_pending_images(self, *, persist: bool = False) -> None:
+        """Ensure shared-image markdown stays in the assistant text.
+
+        The list is kept until the bubble closes. ``message_end`` replaces
+        the draft with the model's text, and this puts the image back when
+        the model did not paste it.
+        """
+        pending = list(self.ctx.get("pending_images_md") or [])
+        if not pending:
+            return
+        content = self.ctx.get("content") or ""
+        extras = [md for md in pending if md and md not in content]
+        if not extras:
+            return
+        merged = (content.rstrip() + "\n\n" + "\n\n".join(extras)).strip()
+        self.ctx["content"] = merged
+        msg_id = self.ctx.get("msg_id")
+        if persist and msg_id:
+            try:
+                chat_svc.update_message(
+                    self.bot,
+                    msg_id,
+                    merged,
+                    home=self.home,
+                    meta={
+                        **self.ctx["meta_base"],
+                        "streaming": True,
+                    },
+                )
+            except Exception:
+                pass
+
+    def ensure_assistant(self) -> str:
+        if self.ctx["msg_id"]:
+            return self.ctx["msg_id"]
+        # Reuse bubble opened by files_attach (download card) for the reply text.
+        orphan = chat_svc.find_streaming_assistant(self.bot, home=self.home)
+        if orphan:
+            self.ctx["msg_id"] = orphan["id"]
+            # Do not clobber a draft already staged on message_end (text kept
+            # while tool calls were still pending, then flushed on settle).
+            if not (self.ctx.get("content") or "").strip():
+                self.ctx["content"] = orphan.get("content") or ""
+            self.flush_pending_images(persist=True)
+            return orphan["id"]
+        assistant = chat_svc.create_assistant_placeholder(self.bot, home=self.home)
+        self.ctx["msg_id"] = assistant["id"]
+        if not (self.ctx.get("content") or "").strip():
+            self.ctx["content"] = ""
+        self.flush_pending_images(persist=True)
+        return assistant["id"]
+
+    def close_assistant(self, *, error: str | None = None) -> None:
+        msg_id = self.ctx["msg_id"]
+        if not msg_id:
+            # Still drop pending images into a new bubble if we only shared files.
+            if self.ctx.get("pending_images_md"):
+                self.ensure_assistant()
+                msg_id = self.ctx["msg_id"]
+            else:
+                return
+        self.flush_pending_images(persist=False)
+        content = self.ctx["content"]
+        if error and not content:
+            content = f"⚠️ {error}"
+        # Whitespace-only turns (common before tool batches) leave timestamp-only
+        # bubbles in the thread — drop the placeholder instead of finalising.
+        if not error and not (content or "").strip() and not self.ctx.get(
+            "pending_images_md"
+        ):
+            try:
+                chat_svc.discard_message(self.bot, msg_id, home=self.home)
+            except Exception:
+                log.exception("discard empty assistant failed for %s", self.bot)
+            self.ctx["msg_id"] = None
+            self.ctx["content"] = ""
+            self.ctx["pending_images_md"] = []
+            return
+        meta = {
+            **self.ctx["meta_base"],
+            "aborted": self.ctx["aborted"],
+            "error": error or self.ctx["error"],
+        }
+        # Vault secret in the reply → hide the leaky bubble and steer a reformulation.
+        if content and _maybe_reformulate_secret_leak(
+            self.bot,
+            msg_id,
+            content,
+            state=self.ctx,
+            home=self.home,
+            meta=meta,
+        ):
+            self.ctx["pending_images_md"] = []
+            return
+        chat_svc.finalize_assistant(self.bot, msg_id, content, home=self.home, meta=meta)
+        self.ctx["msg_id"] = None
+        self.ctx["content"] = ""
+        self.ctx["pending_images_md"] = []
+
+    def note_compaction(self, record: dict[str, Any]) -> None:
+        notice = compaction_notice(record)
+        if notice is None:
+            return
+        text, meta = notice
+        status = meta.get("status")
+        if status == "running":
+            self.close_assistant()
+        msg_id = self.ctx.get("compaction_msg_id")
+        try:
+            if not msg_id:
+                # One card for the whole threshold → overflow storm.
+                try:
+                    recent = chat_svc.list_messages(self.bot, limit=40, home=self.home)
+                    msg_id = compaction_card_reuse_id(recent)
+                except Exception:
+                    log.exception(
+                        "compaction card reuse lookup failed for %s", self.bot
+                    )
+                    msg_id = None
+            # Second failure in the same storm ≈ chunked recovery failed too.
+            fail_count = int(self.ctx.get("compaction_fail_count") or 0)
+            if status == "error":
+                fail_count += 1
+                self.ctx["compaction_fail_count"] = fail_count
+                if fail_count >= 2:
+                    meta["hint"] = "lower_thinking"
+            elif status == "done":
+                self.ctx["compaction_fail_count"] = 0
+            if msg_id:
+                chat_svc.update_message(self.bot, msg_id, text, home=self.home, meta=meta)
+            else:
+                msg = chat_svc.create_message(
+                    self.bot, text, role="system", meta=meta, home=self.home
+                )
+                msg_id = msg["id"]
+            self.ctx["compaction_msg_id"] = msg_id if status == "running" else None
+        except Exception:
+            log.exception("compaction notice failed for %s", self.bot)
+
+    def ensure_llm_turn_open(self) -> None:
+        """Fallback clock when llm_trace has not opened a card yet."""
+        if self.ctx.get("llm_turn_ensured"):
+            return
+        try:
+            from autonomous.services import llm_turns as llm_turns_svc
+
+            if llm_turns_svc.find_open_turn(self.bot, home=self.home):
+                self.ctx["llm_turn_ensured"] = True
+                return
+            # No request text here — the lone user prompt is not the payload.
+            # llm_trace fills request_kind=context when the extension is loaded.
+            llm_turns_svc.open_turn(
+                self.bot,
+                request="",
+                model=self.model,
+                home=self.home,
+            )
+            self.ctx["llm_turn_ensured"] = True
+        except Exception:
+            log.exception("llm_turn open fallback failed for %s", self.bot)
+
+    def on_event(self, record: dict[str, Any]) -> None:
+        """Pi RPC callback — routes by ``record['type']`` via ``dispatch``."""
+        touch_run_progress(self.bot)
+        dispatch(record, self.handlers())
+
+    def on_message_update(self, record: dict[str, Any]) -> None:
+        ctx.set_phase(RunPhase.STREAMING)
+        ev = record.get("assistantMessageEvent") or {}
+        etype = ev.get("type")
+        if etype == "text_delta":
+            delta = ev.get("delta") or ""
+            if delta:
+                self.ensure_llm_turn_open()
+                msg_id = self.ensure_assistant()
+                self.ctx["content"] += delta
+                # Open the gate as soon as CONTINUE streams — tools in the
+                # same turn must not race message_end and get aborted.
+                if _wants_guard_continue(self.ctx["content"]):
+                    _release_guard_gate(
+                        self.bot, state=self.ctx, from_continue=True, home=self.home
+                    )
+                # Never stream raw vault secrets to the UI.
+                try:
+                    from autonomous.services import vault as vault_svc
+
+                    safe, hit = vault_svc.scrub_secrets(
+                        self.ctx["content"], home=self.home, placeholder=""
+                    )
+                except Exception:
+                    safe, hit = self.ctx["content"], False
+                if hit:
+                    try:
+                        chat_svc.update_message(
+                            self.bot,
+                            msg_id,
+                            safe,
+                            home=self.home,
+                            meta={
+                                **self.ctx["meta_base"],
+                                "streaming": True,
+                            },
+                        )
+                    except Exception:
+                        pass
+                else:
+                    BUS.publish(
+                        "message.delta",
+                        {"self.bot": self.bot, "id": msg_id, "delta": delta},
+                        bot=self.bot,
+                    )
+        elif etype == "toolcall_start":
+            # New model response (tool-only or mixed) — allow another APPROACH.
+            self.ctx["approach_steered_turn"] = False
+            # Close open text bubble so the tool card sits between turns.
+            # Do not open a new llm_turn here: message_end often already
+            # finalised the reflection; opening again duplicated the row.
+            self.close_assistant()
+
+    def on_tool_execution_start(self, record: dict[str, Any]) -> None:
+        ctx.set_phase(RunPhase.TOOLS)
+        self.close_assistant()
+        # Seal only if a turn is still running (message_end not yet).
+        # Never ensure/open here — that created a second « Réflexion »
+        # with only « [tool name] » right before the tool card.
+        try:
+            from autonomous.services import llm_turns as llm_turns_svc
+
+            llm_turns_svc.seal_turn_for_tools(
+                self.bot,
+                tool_name=str(record.get("toolName") or ""),
+                home=self.home,
+            )
+        except Exception:
+            log.exception("llm_turn tool seal failed for %s", self.bot)
+        # CONTINUE may already be in the closed bubble content.
+        if _wants_guard_continue(self.ctx.get("content") or ""):
+            _release_guard_gate(
+                self.bot, state=self.ctx, from_continue=True, home=self.home
+            )
+        # Same-turn tools after CONTINUE — no separate resume run needed.
+        if self.ctx.get("guard_resume_task") and self.ctx.get("guard_gate") is None:
+            self.ctx["guard_resume_task"] = False
+        self.ctx["action_count"] = int(self.ctx.get("action_count") or 0) + 1
+        limit = int(self.ctx.get("action_limit") or 1000)
+        review_every = int(self.ctx.get("review_every") or 0)
+        count = self.ctx["action_count"]
+        if count > limit:
+            self.ctx["aborted"] = True
+            self.ctx["error"] = (
+                f"Limite d’actions atteinte ({limit} depuis le dernier "
+                "message utilisateur / webhook / cron). "
+                "Arrêt automatique de l’agent."
+            )
+            chat_svc.create_message(
+                self.bot,
+                f"⚠️ {self.ctx['error']}",
+                role="system",
+                meta={
+                    "kind": "guard",
+                    "max_actions": limit,
+                    "action_count": count,
+                },
+                home=self.home,
+            )
+            try:
+                MANAGER.abort(self.bot)
+            except Exception:
+                pass
+            self.ctx["settled"].set()
+            return
+        # Blocking review: no tools after the milestone until GUARD:CONTINUE|STOP.
+        if (
+            self.ctx.get("guard_gate") == "awaiting"
+            and int(self.ctx.get("guard_gate_count") or 0) > 0
+            and count > int(self.ctx["guard_gate_count"])
+        ):
+            _block_tools_for_guard_gate(self.bot, state=self.ctx, home=self.home)
+            return
+        if self.ctx.get("guard_tools_blocked"):
+            _block_tools_for_guard_gate(self.bot, state=self.ctx, home=self.home)
+            return
+        # New tool wave after a pack that crossed review_every: open the
+        # deferred review now (lot already finished) and block this tool
+        # until GUARD:CONTINUE — never open mid-lot when in_flight dips
+        # to 0 while parallel siblings are still starting.
+        if (
+            self.ctx.get("review_due_count") is not None
+            and int(self.ctx.get("tools_in_flight") or 0) == 0
+            and self.ctx.get("guard_gate") != "awaiting"
+        ):
+            _open_deferred_review(self.bot, state=self.ctx, home=self.home)
+            _block_tools_for_guard_gate(self.bot, state=self.ctx, home=self.home)
+            return
+        call_id = str(record.get("toolCallId") or "")
+        tool_name = str(record.get("toolName") or "tool")
+        args = record.get("args") if isinstance(record.get("args"), dict) else {}
+        # Periodic self-check: if the milestone falls mid-pack, mark it
+        # due and let the current parallel/sequential lot finish — the
+        # review card + gate open when in-flight tools hit zero.
+        self.ctx["tools_in_flight"] = int(self.ctx.get("tools_in_flight") or 0) + 1
+        if (
+            review_every > 0
+            and count % review_every == 0
+            and count < limit
+        ):
+            steered = self.ctx.setdefault("reviews_steered", set())
+            # After a mid-batch gate abort, start_run rebuilds self.ctx with an
+            # empty reviews_steered — without this chat check the same
+            # milestone (e.g. 70) re-opens forever and the task stalls.
+            already = count in steered or _review_milestone_already_posted(
+                self.bot, count=count, home=self.home
+            )
+            if already:
+                steered.add(count)
+            else:
+                steered.add(count)
+                self.ctx["review_due_count"] = count
+        from autonomous.services import desk as desk_svc
+
+        desk_svc.prepare_vm_tool(self.bot, tool_name, home=self.home)
+        if call_id and args:
+            self.ctx["tool_args"][call_id] = args
+        if tool_name in _HIDDEN_TOOL_CARDS:
+            # Still counts toward action limit; no tool card in the thread.
+            if call_id:
+                self.ctx["tool_msgs"][call_id] = ""
+        else:
+            content = _format_tool_card(tool_name, args=args, status="running")
+            meta = {
+                "kind": "tool",
+                "status": "running",
+                "tool_name": tool_name,
+                "tool_call_id": call_id,
+                "args": args,
+                "action_index": count,
+                "action_limit": limit,
+                "review_every": review_every,
+            }
+            meta.update(_pointer_fields(tool_name, args, "", None))
+            if tool_name in _POINTER_TOOLS and self.ctx.get("last_shot_id"):
+                meta["base_screenshot_id"] = self.ctx["last_shot_id"]
+                if call_id:
+                    self.ctx["tool_base_shot"][call_id] = self.ctx["last_shot_id"]
+            msg = chat_svc.create_message(
+                self.bot,
+                content,
+                role="event",
+                meta=meta,
+                home=self.home,
+            )
+            if call_id:
+                self.ctx["tool_msgs"][call_id] = msg["id"]
+
+    def on_tool_execution_end(self, record: dict[str, Any]) -> None:
+        call_id = str(record.get("toolCallId") or "")
+        tool_name = str(record.get("toolName") or "tool")
+        end_args = (
+            record.get("args") if isinstance(record.get("args"), dict) else {}
+        )
+        try:
+            self.ctx["tools_in_flight"] = max(
+                0, int(self.ctx.get("tools_in_flight") or 1) - 1
+            )
+        except Exception:
+            self.ctx["tools_in_flight"] = 0
+        # Pi often sends empty args on end — keep those from start.
+        args = end_args or dict(self.ctx["tool_args"].get(call_id) or {})
+        is_error = bool(record.get("isError"))
+        if not is_error:
+            pending = self.ctx.setdefault("pending_images_md", [])
+            found: list[str] = []
+            # Desk captures (vm_screenshot): the model pastes share
+            # markdown into its reply — do not host-auto-embed them.
+            # Only files_share_image / MCP images are auto-embedded.
+            if tool_name == "files_share_image":
+                md = _extract_share_image_markdown(record.get("result"))
+                if md:
+                    found.append(md)
+            found.extend(_mcp_image_markdowns(record.get("result")))
+            for md in found:
+                if md not in pending:
+                    pending.append(md)
+            if found:
+                # Open/reuse assistant bubble so the image can appear even
+                # before the model writes surrounding text.
+                self.ensure_assistant()
+                self.flush_pending_images(persist=True)
+        if (
+            tool_name in ("bot_tell", "bot_ask", "bot_delegate")
+            and not is_error
+        ):
+            to = str(args.get("to") or "").strip().lstrip("@")
+            if to:
+                self.ctx.setdefault("mail_sent", []).append(
+                    {"tool": tool_name, "to": to}
+                )
+        if tool_name == "vm_terminal_exec" and not is_error:
+            cmd = str((args or {}).get("command") or "").strip()
+            _remember_done_shell(self.bot, cmd)
+        # Same method failing again → tell the model to change method.
+        # Not while the guard gate is aborting tools: those did not run.
+        if not (
+            self.ctx.get("aborted")
+            or self.ctx.get("guard_tools_blocked")
+            or self.ctx.get("guard_gate") == "awaiting"
+        ):
+            approach_details = _tool_result_details(record.get("result"))
+            approach_steer = _approach_steer_for(
+                self.ctx,
+                tool_name,
+                args,
+                is_error=is_error,
+                details=approach_details,
+                timed_out=_tool_timed_out(
+                    _tool_result_text(record.get("result")),
+                    details=approach_details,
+                    is_error=is_error,
+                ),
+            )
+            if approach_steer:
+                # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
+                _async_steer(self.bot, approach_steer)
+            if spin_should_abort(self.ctx) and not self.ctx.get("spin_aborted"):
+                # Look/ground ceiling — stop the run so the bot can idle
+                # instead of vision-looping until the wall clock expires.
+                self.ctx["spin_aborted"] = True
+                log.warning(
+                    "spin look ceiling hit for bot=%s total=%s — aborting",
+                    self.bot,
+                    self.ctx.get("spin_look_total"),
+                )
+                _async_abort_settle(self.bot, self.ctx, reason="spin")
+            elif (
+                self.ctx.get("last_shot_id")
+                and not self.ctx.get("assistant_replied")
+                and int(self.ctx.get("action_count") or 0)
+                >= _SHOT_NO_REPLY_ABORT_AT
+                and not self.ctx.get("shot_noreply_aborted")
+            ):
+                self.ctx["shot_noreply_aborted"] = True
+                log.warning(
+                    "screenshot without assistant reply after %s tools "
+                    "for bot=%s — aborting",
+                    self.ctx.get("action_count"),
+                    self.bot,
+                )
+                _async_abort_settle(self.bot, self.ctx, reason="shot-noreply")
+        if int(self.ctx.get("tools_in_flight") or 0) == 0 and not self.ctx[
+            "settled"
+        ].is_set():
+            _schedule_post_tools_stall_watch(self.bot, self.ctx["settled"])
+        if tool_name not in _HIDDEN_TOOL_CARDS:
+            result_text = _tool_result_text(record.get("result"))
+            details = _tool_result_details(record.get("result"))
+            status = "error" if is_error else "done"
+            content = _format_tool_card(
+                tool_name, args=args, status=status, result=result_text
+            )
+            timed_out = _tool_timed_out(
+                result_text, details=details, is_error=is_error
+            )
+            meta = {
+                "kind": "tool",
+                "status": status,
+                "tool_name": tool_name,
+                "tool_call_id": call_id,
+                "args": args,
+                "is_error": is_error,
+                "duration_ms": record.get("durationMs"),
+                "timed_out": timed_out,
+            }
+            meta.update(
+                _pointer_fields(tool_name, args, result_text, details)
+            )
+            shot_meta = _screenshot_fields(tool_name, result_text, details)
+            meta.update(shot_meta)
+            base_shot = self.ctx["tool_base_shot"].pop(call_id, None) if call_id else None
+            if tool_name in _POINTER_TOOLS and base_shot:
+                meta["base_screenshot_id"] = base_shot
+            if shot_meta.get("screenshot_id") and not is_error:
+                self.ctx["last_shot_id"] = shot_meta["screenshot_id"]
+            msg_id = self.ctx["tool_msgs"].get(call_id)
+            if not msg_id and call_id:
+                # Recover card if on_event was briefly stolen by a double start.
+                msg_id = _find_running_tool_msg(
+                    self.bot, call_id, home=self.home
+                ) or ""
+                if msg_id:
+                    self.ctx["tool_msgs"][call_id] = msg_id
+            if msg_id:
+                chat_svc.update_message(
+                    self.bot, msg_id, content, home=self.home, meta=meta
+                )
+            else:
+                chat_svc.create_message(
+                    self.bot, content, role="event", meta=meta, home=self.home
+                )
+
+    def on_agent_settled(self, record: dict[str, Any]) -> None:
+        ctx.set_phase(RunPhase.SETTLING)
+        self.ctx["aborted"] = bool(record.get("aborted"))
+        # Pack ended the turn with a review still due (no next tool wave).
+        if self.ctx.get("review_due_count") and self.ctx.get("guard_gate") != "awaiting":
+            _open_deferred_review(self.bot, state=self.ctx, home=self.home)
+        self.ctx["settled"].set()
+
+    def on_message_end(self, record: dict[str, Any]) -> None:
+        message_obj = record.get("message") or {}
+        if message_obj.get("role") == "assistant":
+            # New self.model turn: the approach steer may fire again.
+            self.ctx["approach_steered_turn"] = False
+            text = _message_text(message_obj)
+            # Prefer the open bubble. If toolcall_start / tool_execution_start
+            # already closed it — or files_attach opened a streaming orphan via
+            # HTTP — reuse/create one so the final reply is not dropped.
+            #
+            # Critical: when this same assistant message still has tool calls,
+            # do NOT create/persist the user-facing bubble yet. Tools would get
+            # a later created_at and appear *under* the answer (orphan tool
+            # group + premature "done" claim while the desktop is still wrong).
+            # Keep the draft in ctx; close_assistant / a later text-only
+            # message_end writes the bubble after the tools.
+            if (text or "").strip():
+                if _message_has_tool_calls(message_obj):
+                    # Draft only — bubble would sit above later tool cards.
+                    self.ctx["assistant_replied"] = False
+                    self.ctx["content"] = text
+                else:
+                    self.ctx["assistant_replied"] = True
+                    if not self.ctx["msg_id"]:
+                        self.ensure_assistant()
+                    # Set content *after* ensure_assistant (it must not wipe the
+                    # draft when opening a fresh placeholder).
+                    self.ctx["content"] = text
+                    self.flush_pending_images(persist=True)
+            if self.ctx.get("guard_gate") == "awaiting" and text:
+                if _wants_guard_continue(text):
+                    _release_guard_gate(
+                        self.bot,
+                        state=self.ctx,
+                        from_continue=True,
+                        home=self.home,
+                    )
+                elif _wants_guard_stop(text):
+                    _release_guard_gate(
+                        self.bot, state=self.ctx, home=self.home
+                    )
+                elif (text or "").strip() and not _wants_guard_token(text):
+                    # Spoke without the mandatory token — re-steer, keep gate.
+                    _async_steer(self.bot, _GUARD_GATE_RETRY_STEER)
+            if text and _wants_guard_stop(text):
+                self.ctx["aborted"] = True
+                self.ctx["error"] = (
+                    "L’agent a choisi de s’arrêter (GUARD:STOP) "
+                    "après la revue de progression."
+                )
+                try:
+                    chat_svc.create_message(
+                        self.bot,
+                        f"⏹ {self.ctx['error']}",
+                        role="system",
+                        meta={
+                            "kind": "guard",
+                            "guard_stop": True,
+                            "action_count": self.ctx.get("action_count"),
+                        },
+                        home=self.home,
+                    )
+                except Exception:
+                    pass
+                try:
+                    MANAGER.abort(self.bot)
+                except Exception:
+                    pass
+                self.ctx["settled"].set()
+            err = message_obj.get("errorMessage")
+            if err and message_obj.get("stopReason") == "error":
+                self.ctx["error"] = str(err)
+                from autonomous.services import chat_attachments as attach_svc
+
+                limit = attach_svc.parse_provider_image_limit(str(err))
+                if limit is not None:
+                    try:
+                        attach_svc.note_provider_image_limit(
+                            self.bot, self.model, limit, home=self.home
+                        )
+                    except Exception:
+                        log.exception(
+                            "remember vision limit failed for %s", self.bot
+                        )
+            usage = message_obj.get("usage")
+            tokens_in = 0
+            tokens_out = 0
+            if isinstance(usage, dict):
+                tokens_in = int(usage.get("input") or 0)
+                tokens_out = int(usage.get("output") or 0)
+                try:
+                    bots_svc.add_token_usage(
+                        self.bot,
+                        tokens_in,
+                        tokens_out,
+                        home=self.home,
+                    )
+                except Exception:
+                    log.exception("token usage update failed for %s", self.bot)
+            # Seal the llm_turn card opened by llm_trace (or create one).
+            try:
+                from autonomous.services import llm_turns as llm_turns_svc
+
+                llm_turns_svc.finalize_turn(
+                    self.bot,
+                    response=llm_turns_svc.summarize_assistant_message(
+                        message_obj
+                    ),
+                    response_json=message_obj,
+                    tokens_in=tokens_in,
+                    tokens_out=tokens_out,
+                    stop_reason=str(message_obj.get("stopReason") or "")
+                    or None,
+                    error=str(err) if err else None,
+                    model=str(
+                        message_obj.get("responseModel")
+                        or message_obj.get("self.model")
+                        or self.model
+                        or ""
+                    )
+                    or None,
+                    home=self.home,
+                )
+                # Next provider call may open a fresh card.
+                self.ctx["llm_turn_ensured"] = False
+            except Exception:
+                log.exception("llm_turn finalize failed for %s", self.bot)
+            # Terminal text-only reply: persist the bubble now, and if Pi never
+            # emits agent_settled (known hang after session write), abort soon.
+            stop = str(message_obj.get("stopReason") or "").lower()
+            terminal = stop in (
+                "stop",
+                "end_turn",
+                "end-turn",
+                "length",
+                "max_tokens",
+            )
+            if (
+                terminal
+                and (text or "").strip()
+                and not _message_has_tool_calls(message_obj)
+                and not self.ctx["settled"].is_set()
+            ):
+                try:
+                    self.close_assistant()
+                except Exception:
+                    log.exception(
+                        "finalize terminal assistant failed for %s", self.bot
+                    )
+
+                def _settle_nudge() -> None:
+                    if self.ctx["settled"].wait(timeout=20.0):
+                        return
+                    log.warning(
+                        "no agent_settled after terminal reply for bot=%s — aborting",
+                        self.bot,
+                    )
+                    try:
+                        MANAGER.abort(self.bot)
+                    except Exception:
+                        log.exception("terminal settle abort failed for %s", self.bot)
+                    if not self.ctx["settled"].is_set():
+                        self.ctx["settled"].set()
+
+                threading.Thread(
+                    target=_settle_nudge,
+                    name=f"pi-settle-{self.bot}",
+                    daemon=True,
+                ).start()
+
+    def on_auto_retry_end(self, record: dict[str, Any]) -> None:
+        if record.get("success") is False and not self.ctx["settled"].is_set():
+            self.ctx["error"] = self.ctx["error"] or "Pi provider failed after retries"
+            self.ctx["settled"].set()

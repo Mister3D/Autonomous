@@ -1,13 +1,15 @@
 """Path traversal + agent text read/write + share/attach under ~/files."""
 
 import io
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from autonomous.services import bots as bots_svc
 from autonomous.services import files as files_svc
-from autonomous.services.errors import AutonomousError, Forbidden, NotFound
+from autonomous.services.errors import AutonomousError, Forbidden, NotFound, ValidationError
 
 
 def test_path_traversal(home):
@@ -197,11 +199,11 @@ def test_files_and_legacy_shared_prefixes(home):
     ).resolve()
     files_svc.write_text("alias", "files.txt", "b\n", home=home)
     assert (root / "files.txt").read_text() == "b\n"
-    from autonomous.services.pi_rpc import _FILES_SYSTEM_HINT
+    from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT
 
-    assert "~/files" in _FILES_SYSTEM_HINT
-    assert "private to THIS bot" in _FILES_SYSTEM_HINT
-    assert "Never use the path ~/shared" in _FILES_SYSTEM_HINT
+    assert "~/files" in _CORE_SYSTEM_HINT
+    assert "private to this bot" in _CORE_SYSTEM_HINT
+    assert "Never use the old name ~/shared" in _CORE_SYSTEM_HINT
 
 
 def test_upload_cap_is_ten_gigabytes_and_rejects_the_overflow(home, monkeypatch):
@@ -229,3 +231,132 @@ def test_share_and_attach_have_no_size_cap(home):
     attached = files_svc.attach_file("fbig", "big.pdf", home=home)
     assert attached["ok"] is True
     assert attached["bytes"] > 25 * 1024 * 1024
+
+
+def test_zip_directory_and_api(home, auth_client):
+    bots_svc.create_bot("fzip", slug="fzip", home=home)
+    root = home / "bots" / "fzip" / "home"
+    folder = root / "test"
+    folder.mkdir()
+    (folder / "a.txt").write_text("hello", encoding="utf-8")
+    nested = folder / "sub"
+    nested.mkdir()
+    (nested / "b.txt").write_text("world", encoding="utf-8")
+    # Symlink must be skipped (and must not escape).
+    (folder / "link.txt").symlink_to("a.txt")
+
+    check = files_svc.zip_check("fzip", "test", home=home)
+    assert check["ok"] is True
+    assert check["entries"] == 2
+    assert check["bytes"] == len("hello") + len("world")
+    assert check["max_bytes"] == files_svc.MAX_ZIP_UNCOMPRESSED_BYTES
+    assert check["max_entries"] == files_svc.MAX_ZIP_ENTRIES
+
+    buf, name = files_svc.zip_directory("fzip", "test", home=home)
+    try:
+        assert name == "test.zip"
+        with zipfile.ZipFile(buf) as zf:
+            names = set(zf.namelist())
+            assert "test/a.txt" in names
+            assert "test/sub/b.txt" in names
+            assert "test/link.txt" not in names
+            assert zf.read("test/a.txt") == b"hello"
+    finally:
+        buf.close()
+
+    with pytest.raises(ValidationError) as exc:
+        files_svc.zip_directory("fzip", "test/a.txt", home=home)
+    assert exc.value.code == "not_a_directory"
+
+    r = auth_client.get("/api/v1/bots/fzip/files/zip?path=test")
+    assert r.status_code == 200
+    assert r.content_type.startswith("application/zip")
+    assert "test.zip" in (r.headers.get("Content-Disposition") or "")
+    with zipfile.ZipFile(io.BytesIO(r.data)) as zf:
+        assert zf.read("test/a.txt") == b"hello"
+
+    root_zip = auth_client.get("/api/v1/bots/fzip/files/zip?path=.")
+    assert root_zip.status_code == 200
+    assert "files.zip" in (root_zip.headers.get("Content-Disposition") or "")
+
+    api_check = auth_client.get("/api/v1/bots/fzip/files/zip/check?path=test")
+    assert api_check.status_code == 200
+    assert api_check.get_json()["ok"] is True
+
+    started = auth_client.post(
+        "/api/v1/bots/fzip/files/zip",
+        json={"path": "test"},
+    )
+    assert started.status_code == 200
+    job = started.get_json()
+    job_id = job["id"]
+    for _ in range(40):
+        snap = auth_client.get(f"/api/v1/bots/fzip/files/zip/jobs/{job_id}")
+        assert snap.status_code == 200
+        body = snap.get_json()
+        if body["status"] in ("ready", "error"):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("zip job did not finish")
+    assert body["status"] == "ready"
+    assert body["progress"] == 100
+    dl = auth_client.get(f"/api/v1/bots/fzip/files/zip/jobs/{job_id}/download")
+    assert dl.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(dl.data)) as zf:
+        assert zf.read("test/a.txt") == b"hello"
+
+
+def test_zip_check_refuses_oversize(home, auth_client):
+    from autonomous.services import settings as settings_svc
+
+    bots_svc.create_bot("fbigzip", slug="fbigzip", home=home)
+    root = home / "bots" / "fbigzip" / "home"
+    (root / "fat.bin").write_bytes(b"x" * 1000)
+    settings_svc.set_value("files.zip_max_bytes", 1024 * 1024, home=home)  # 1 MB floor
+    # Still too big for a tiny custom cap via direct set below floor for the check path:
+    # zip_limits falls back if < 1 MB, so exercise the setting at exactly 1 MB with a larger file.
+    (root / "fat.bin").write_bytes(b"x" * (1024 * 1024 + 10))
+    check = files_svc.zip_check("fbigzip", ".", home=home)
+    assert check["ok"] is False
+    assert check["code"] == "zip_too_large"
+    assert check["max_bytes"] == 1024 * 1024
+
+    with pytest.raises(ValidationError) as exc:
+        files_svc.zip_preflight("fbigzip", ".", home=home)
+    assert exc.value.code == "zip_too_large"
+
+    api = auth_client.get("/api/v1/bots/fbigzip/files/zip/check?path=.")
+    assert api.status_code == 200
+    body = api.get_json()
+    assert body["ok"] is False
+    assert body["code"] == "zip_too_large"
+
+    refused = auth_client.post(
+        "/api/v1/bots/fbigzip/files/zip",
+        json={"path": "."},
+    )
+    assert refused.status_code == 400
+
+
+def test_zip_limits_from_settings(home, auth_client):
+    from autonomous.services import settings as settings_svc
+
+    bots_svc.create_bot("flimitz", slug="flimitz", home=home)
+    root = home / "bots" / "flimitz" / "home"
+    (root / "a.txt").write_text("hi", encoding="utf-8")
+    settings_svc.set_many(
+        {"files.zip_max_bytes": 5 * 1024 * 1024, "files.zip_max_entries": 12},
+        home=home,
+    )
+    check = files_svc.zip_check("flimitz", ".", home=home)
+    assert check["ok"] is True
+    assert check["max_bytes"] == 5 * 1024 * 1024
+    assert check["max_entries"] == 12
+
+    bad = auth_client.put(
+        "/api/v1/settings",
+        json={"files.zip_max_bytes": 100},
+    )
+    assert bad.status_code == 400
+

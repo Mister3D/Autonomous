@@ -491,12 +491,19 @@ def test_plain_deny_still_denied(home):
 
 
 def test_prompt_exception_for_temporary_codes():
-    from autonomous.services.pi_rpc import _VAULT_SYSTEM_HINT, _VM_SYSTEM_HINT
+    from pathlib import Path
 
-    hint = _VAULT_SYSTEM_HINT
+    from autonomous.services import pi_rpc
+
+    # The secret rule is global: it stays in the frozen system prompt.
+    hint = pi_rpc._CORE_SYSTEM_HINT
     assert "NEVER reveal vault secrets" in hint
     assert "temporary authentication codes" in hint
     assert "report_user_secret" in hint
     assert "long-lived token" in hint
-    assert "see VAULT" in _VM_SYSTEM_HINT
-    assert "do not ask for them again" in _VM_SYSTEM_HINT
+    # The login / OTP procedure is on the vault tools.
+    vault_ts = (
+        Path(pi_rpc.__file__).resolve().parent.parent / "pi_extensions" / "vault.ts"
+    ).read_text(encoding="utf-8")
+    assert "do not ask for them again" in vault_ts
+    assert "is NOT this case" in vault_ts

@@ -183,6 +183,21 @@ export const api = {
     request(`/bots/${name}/files?path=${encodeURIComponent(path)}`, { method: "DELETE" }),
   downloadUrl: (name, path) =>
     `${BASE}/bots/${name}/files/download?path=${encodeURIComponent(path)}`,
+  zipUrl: (name, path = ".") =>
+    `${BASE}/bots/${name}/files/zip?path=${encodeURIComponent(path || ".")}`,
+  zipCheck: (name, path = ".") =>
+    request(`/bots/${encodeURIComponent(name)}/files/zip/check?path=${encodeURIComponent(path || ".")}`),
+  zipStart: (name, path = ".") =>
+    request(`/bots/${encodeURIComponent(name)}/files/zip`, {
+      method: "POST",
+      body: { path: path || "." },
+    }),
+  zipJob: (name, jobId) =>
+    request(
+      `/bots/${encodeURIComponent(name)}/files/zip/jobs/${encodeURIComponent(jobId)}`
+    ),
+  zipJobDownloadUrl: (name, jobId) =>
+    `${BASE}/bots/${encodeURIComponent(name)}/files/zip/jobs/${encodeURIComponent(jobId)}/download`,
   mkdir: (name, path, dirname) =>
     request(`/bots/${name}/files/mkdir`, {
       method: "POST",
