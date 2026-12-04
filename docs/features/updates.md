@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/updates.py`, `autonomous/api/setup_routes.py` (`/setup/update*`), `frontend/src/components/SetupPanel.vue`, Settings → General  
-**Last updated**: 2026-11-29 (npm ci/build keep warnings visible on install + update)
+**Last updated**: 2026-12-04 (fetch refspec for single-branch clones; recreate missing .venv on apply)
 
 ## User behaviour
 
@@ -34,6 +34,8 @@
 - Pip step: `project.license` must be an SPDX string (`AGPL-3.0-only`) with `license-files`, not a TOML table / License classifier. The remaining editable-install `BuildBackendWarning` is emitted inside pip’s isolated build env (so `PYTHONWARNINGS` cannot silence it) — `_SetuptoolsLogFilter` strips that multi-line block from the job log.
 - Branch names are validated (`[A-Za-z0-9._/-]`, no `..`); remote URLs must be `https://` / `ssh://` / `git@…` (`http://` and `git://` rejected).
 - Do not point `update.remote_url` at a repo you do not control.
+- Fetch always uses an explicit refspec (`+refs/heads/<branch>:refs/remotes/<remote>/<branch>`). A plain `git fetch origin dev` does **not** create `origin/dev` on single-branch / shallow clones — that used to surface as « Branch dev is not on the repository » after `git clone --depth 1` / `--single-branch`. `install.sh` clones with `--no-single-branch` and widens `remote.origin.fetch` on re-run.
+- Apply recreates a missing `.venv` (`python3 -m venv`) instead of failing with « re-run install.sh ».
 
 ## Quick check
 

@@ -8,7 +8,7 @@
 - `autonomous/api/bots.py` (`/files`, `/files/upload`, `/files/mkdir`, `/files/move`, `/files/download`, `/files/zip`)
 - `autonomous/services/desk.py` (mounts files + workspace; legacy `shared` alias)
 
-**Last updated**: 2026-11-28 (ZIP limits in Settings → Générale)
+**Last updated**: 2026-12-04 (ZIP job status uses the job's home for zip_limits)
 
 ## User behaviour
 
@@ -49,6 +49,7 @@
 - Action buttons = icons only (`aria-label` mandatory). Hover tips are the custom teleported bubble — **never** browser `title` / native tooltips on ZIP, mkdir, upload, or delete.
 - File names: `_safe_filename` sanitisation (no `/`, no `..`).
 - Internal DnD must not treat the drag as an OS file upload (check `application/x-autonomous-file` first).
+- `zip_job_status` must call `zip_limits(home=job.home)` — never the process default home. Tests (and any non-default `AUTONOMOUS_HOME`) otherwise hit `sqlite3.OperationalError: no such table: settings`.
 
 ## Quick check
 

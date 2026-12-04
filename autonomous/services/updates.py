@@ -176,6 +176,57 @@ def _ensure_updates_remote(url: str) -> None:
         raise ValidationError(err or "Could not configure updates remote", code="remote_config_failed")
 
 
+def _fetch_branch_refspec(remote_name: str, branch: str) -> str:
+    """Explicit refspec so single-branch / shallow clones still get ``remote/branch``.
+
+    ``git fetch origin dev`` is a no-op for updating ``refs/remotes/origin/dev``
+    when ``remote.origin.fetch`` is pinned to one branch (``clone --depth`` /
+    ``--single-branch``). Mapping the tip into the remote-tracking ref fixes that.
+    """
+    remote_name = str(remote_name or "origin").strip() or "origin"
+    branch = normalize_branch(branch)
+    return f"+refs/heads/{branch}:refs/remotes/{remote_name}/{branch}"
+
+
+def _fetch_branch(
+    remote_name: str,
+    branch: str,
+    *,
+    timeout: float = 90.0,
+) -> subprocess.CompletedProcess[str]:
+    """Fetch one branch tip into ``refs/remotes/<remote>/<branch>``."""
+    return _git(
+        "fetch",
+        "--quiet",
+        remote_name,
+        _fetch_branch_refspec(remote_name, branch),
+        timeout=timeout,
+    )
+
+
+def _ensure_venv(root: Path, log) -> Path:
+    """Return ``.venv/bin/python``, creating the venv when missing (fresh clones)."""
+    venv_python = root / ".venv" / "bin" / "python"
+    venv_pip = root / ".venv" / "bin" / "pip"
+    if venv_python.is_file() and venv_pip.is_file():
+        return venv_python
+    py = shutil.which("python3") or sys.executable
+    if not py:
+        raise RuntimeError("python3 not found — cannot create .venv")
+    log("Creating missing .venv…")
+    proc = subprocess.run(
+        [py, "-m", "venv", str(root / ".venv")],
+        capture_output=True,
+        text=True,
+        timeout=120.0,
+        check=False,
+    )
+    if proc.returncode != 0 or not venv_python.is_file():
+        err = ((proc.stderr or proc.stdout or "venv failed")[:300]).strip()
+        raise RuntimeError(f"Could not create .venv: {err}")
+    return venv_python
+
+
 def _fetch_remote_name(home: Path | None) -> str:
     """Remote name used for fetch/merge: ``updates`` when a URL is set, else ``origin``."""
     url = _remote_url_configured(home)
@@ -272,9 +323,11 @@ def can_switch_to(target: str, *, home: Path | None = None) -> dict[str, Any]:
 
     remote = _fetch_remote_name(home)
     # Soft fetch so remote/<target> exists when possible (best-effort).
+    # Use an explicit refspec — plain ``fetch remote branch`` does not create
+    # ``refs/remotes/...`` on single-branch / shallow clones.
     try:
-        _git("fetch", "--quiet", remote, target, timeout=45.0)
-    except (OSError, subprocess.TimeoutExpired):
+        _fetch_branch(remote, target, timeout=45.0)
+    except (OSError, subprocess.TimeoutExpired, ValidationError):
         pass
 
     ref = f"{remote}/{target}"
@@ -445,7 +498,7 @@ def check(*, home: Path | None = None, force: bool = False) -> dict[str, Any]:
     base["fetch_remote"] = remote_name
 
     try:
-        fetch = _git("fetch", "--quiet", remote_name, ch, timeout=90.0)
+        fetch = _fetch_branch(remote_name, ch, timeout=90.0)
     except (OSError, subprocess.TimeoutExpired) as exc:
         base.update(
             ok=False,
@@ -454,10 +507,26 @@ def check(*, home: Path | None = None, force: bool = False) -> dict[str, Any]:
         )
         _write_cache(home, base)
         return base
+    except ValidationError as exc:
+        base.update(
+            ok=False,
+            code=exc.code or "invalid_channel",
+            message=exc.message,
+        )
+        _write_cache(home, base)
+        return base
 
     if fetch.returncode != 0:
         err = ((fetch.stderr or fetch.stdout or "git fetch failed")[:300]).strip()
-        base.update(ok=False, code="fetch_failed", message=err)
+        # Single-branch remotes / forks without this tip: clearer than raw git stderr.
+        if not _rev_parse(f"{remote_name}/{ch}") and not _rev_parse(ch):
+            base.update(
+                ok=False,
+                code="unknown_branch",
+                message=f"Branch {ch} is not available on {remote_name} yet.",
+            )
+        else:
+            base.update(ok=False, code="fetch_failed", message=err)
         _write_cache(home, base)
         return base
 
@@ -641,7 +710,17 @@ def sync_steps(
     root = str(_repo_root())
     tip = f"{remote_name}/{branch}"
     steps: list[tuple[str, list[str]]] = [
-        ("fetch", ["git", "-C", root, "fetch", remote_name, branch]),
+        (
+            "fetch",
+            [
+                "git",
+                "-C",
+                root,
+                "fetch",
+                remote_name,
+                _fetch_branch_refspec(remote_name, branch),
+            ],
+        ),
     ]
     if force or match_remote:
         if force:
@@ -727,12 +806,10 @@ def start_apply(*, home: Path | None = None, force: bool = False) -> dict[str, A
                         continue
                 index += 1
 
-            venv_python = root / ".venv" / "bin" / "python"
             npm = shutil.which("npm")
             if not npm:
                 raise RuntimeError("npm not found")
-            if not (root / ".venv" / "bin" / "pip").is_file() and not venv_python.is_file():
-                raise RuntimeError(".venv missing — re-run install.sh")
+            venv_python = _ensure_venv(root, log)
 
             jobs_svc.update_job(job["id"], progress=40, home=home)
             frontend = root / "frontend"

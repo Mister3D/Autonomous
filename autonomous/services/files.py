@@ -360,6 +360,9 @@ class ZipJob:
     error: str | None = None
     code: str | None = None
     file_path: Path | None = None
+    # AUTONOMOUS_HOME for this job — zip_job_status must not fall back to the
+    # process default (tests / multi-home would hit a missing ``settings`` table).
+    home: Path | None = None
     created_at: float = field(default_factory=time.time)
 
 
@@ -400,6 +403,7 @@ def start_zip_job(
         bytes_total=int(stats["bytes"]),
         entries_total=int(stats["entries"]),
         download_name=str(stats["download_name"]),
+        home=home,
     )
     with _ZIP_JOBS_LOCK:
         _ZIP_JOBS[job_id] = job
@@ -484,8 +488,7 @@ def zip_job_status(
             return None
         if bot is not None and job.bot != bot:
             return None
-        max_bytes, max_entries = zip_limits()
-        return {
+        snap = {
             "id": job.id,
             "status": job.status,
             "progress": round(float(job.progress) * 100),
@@ -496,10 +499,13 @@ def zip_job_status(
             "download_name": job.download_name,
             "error": job.error,
             "code": job.code,
-            "max_bytes": max_bytes,
-            "max_entries": max_entries,
             "ready": job.status == "ready",
         }
+        job_home = job.home
+    max_bytes, max_entries = zip_limits(home=job_home)
+    snap["max_bytes"] = max_bytes
+    snap["max_entries"] = max_entries
+    return snap
 
 
 def zip_job_file(job_id: str, *, bot: str | None = None) -> tuple[Path, str]:
