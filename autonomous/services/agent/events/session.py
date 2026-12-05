@@ -30,6 +30,7 @@ from autonomous.services.agent.slot import touch_run_progress
 from autonomous.services.agent.steers import (
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
+    onboarding_memory_should_abort,
     spin_should_abort,
 )
 from autonomous.services.agent.tools_ui import (
@@ -603,6 +604,20 @@ class RunSession:
                     self.ctx.get("spin_look_total"),
                 )
                 _async_abort_settle(self.bot, self.ctx, reason="spin")
+            elif (
+                onboarding_memory_should_abort(self.ctx)
+                and not self.ctx.get("spin_aborted")
+            ):
+                # Setup invent-loop: memory_propose without ask_clarify.
+                self.ctx["spin_aborted"] = True
+                log.warning(
+                    "onboarding memory loop for bot=%s streak=%s — aborting",
+                    self.bot,
+                    self.ctx.get("onboarding_mem_streak"),
+                )
+                _async_abort_settle(
+                    self.bot, self.ctx, reason="onboarding_memory_loop"
+                )
             elif (
                 self.ctx.get("last_shot_id")
                 and not self.ctx.get("assistant_replied")

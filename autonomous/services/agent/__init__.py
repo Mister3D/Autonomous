@@ -97,6 +97,7 @@ from autonomous.services.agent.steers import (
     _maybe_reformulate_secret_leak,
     _pending_secret_reformulate,
     _secret_reformulate_counts,
+    onboarding_memory_should_abort,
     steer_mid_run,
 )
 from autonomous.services.agent.tools_ui import (

@@ -10,6 +10,27 @@ Mono-user **bot hub**: Vue 3 UI + Flask API + SQLite + Docker desktop VMs. The c
 
 English UI by default; French translations included.
 
+## Platform
+
+**Linux only** for the hub (`autonomous serve`, bots, desk VMs, self-update).
+
+- Native **Linux** (Debian/Ubuntu recommended), or **Windows via WSL2** with a real distro (**Ubuntu** — not the `docker-desktop` helper distro).
+- **Do not** run the hub under native Windows / PowerShell / cmd. There is no supported Windows server install.
+- On Windows, install **Ubuntu from WSL** (`wsl --install -d Ubuntu`), then run `install.sh` **inside** that Ubuntu shell. You may place the checkout on a Windows drive (e.g. `--prefix /mnt/d/Autonomous`) if you want the files visible as `D:\Autonomous`; the process itself must still be Linux/WSL.
+- The optional **companion** `.exe` is a separate Windows tray app; it is not the hub.
+
+## For AI agents (GitHub checkout)
+
+If you are an AI coding agent opening this repository:
+
+1. Read [`docs/README.md`](docs/README.md) first, then [`docs/AGENT.md`](docs/AGENT.md), and skim [`docs/features/vue-components.md`](docs/features/vue-components.md).
+2. Assume a **Linux or WSL2 Ubuntu** environment. Refuse or redirect native-Windows hub install/debug; point humans to WSL + `install.sh`.
+3. Do not invent Windows-native `serve` / `.venv\Scripts` flows for the hub. Companion (`.exe`) work is separate under `companion/`.
+4. Prefer `curl …/install.sh` or an existing clone; after behaviour changes, update `docs/features/` and test with `serve` / pytest as in `docs/AGENT.md`.
+5. Talk to the user in **French** when they do; keep source, tests, and `docs/features/` in **English**.
+
+Human shorthand for the same onboarding: *« lis le readme dans docs »* → start at [`docs/README.md`](docs/README.md). See also [`AGENTS.md`](AGENTS.md).
+
 ## Features
 
 - Create / manage bots (CLI = API = UI)
@@ -50,22 +71,32 @@ Example bots (**Atlas**, **Nova**, **Pixel**, **Harbor**) in the English UI ([Fr
 
 ## Requirements
 
+- **OS:** Linux, or Windows **WSL2 + Ubuntu** (hub). Not supported: native Windows for `serve`.
 - Python ≥ 3.11
 - Node.js ≥ 22.19 (frontend build and the Pi agent)
 - [Pi](https://pi.dev) coding agent (`@earendil-works/pi-coding-agent`)
-- Docker Engine (for desk VMs)
-- Optional: Docker builds the companion app for Windows and Linux in a throwaway container (no host packages); without Docker, a host Rust (`rustup`) builds the host target only (+ Windows if `mingw-w64` is installed)
+- Docker Engine (for desk VMs; in WSL, use Docker Desktop with the Ubuntu WSL integration, or Engine inside WSL)
+- Optional: Docker builds the companion app for Windows and Linux in a throwaway container (no host packages); without Docker, a host Rust (`rustup`) builds the host target only (+ Windows cross-compile if `mingw-w64` is installed)
 
 ## Install
 
-One command (Debian/Ubuntu; Fedora best effort):
+One command (**Linux shell** — Debian/Ubuntu or WSL Ubuntu; Fedora best effort). Do **not** pipe this into PowerShell.
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
 curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/main/install.sh | sh
 ```
 
-The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, the [Pi](https://pi.dev) agent, optionally Rust) and offers to install what is missing. It then clones the repo into `~/autonomous`, creates a virtualenv, builds the web UI, runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
+WSL example (files on `D:\`, process in Ubuntu):
+
+```bash
+# From Windows: wsl -d Ubuntu
+# Confirm you are NOT in the docker-desktop distro (wsl -l -v).
+curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/dev/install.sh \
+  | sh -s -- --yes --prefix /mnt/d/Autonomous --version dev
+```
+
+The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, the [Pi](https://pi.dev) agent, optionally Rust) and offers to install what is missing. It then clones the repo into `~/autonomous` (or `--prefix`), creates a virtualenv, builds the web UI, runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
 
 ### First launch: the setup page
 

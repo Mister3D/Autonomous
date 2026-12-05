@@ -87,6 +87,86 @@ _APPROACH_EXEMPT_TOOLS = frozenset(
     }
 )
 
+# First-chat setup: weak models invent prefs and re-call memory_propose forever
+# because the auto-save reply said "continue". Count consecutive proposes with
+# no ask_clarify between them; steer, then abort the run.
+_ONBOARDING_MEM_STEER_AT = 2
+_ONBOARDING_MEM_LAST_AT = 4
+_ONBOARDING_MEM_ABORT_AT = 8
+
+_ONBOARDING_MEM_STEER = (
+    "ONBOARDING — memory_propose ran {n} times without ask_clarify.\n"
+    "Do NOT invent preference values. Do NOT call memory_propose again until "
+    "the user has answered an ask_clarify card.\n"
+    "Next: if the TOUR is not in the chat yet, write the full translated TOUR "
+    "as assistant text (no tools). Otherwise call ask_clarify once for the "
+    "next unanswered question (name → autonomy → notifications → done)."
+)
+
+_ONBOARDING_MEM_LAST_STEER = (
+    "ONBOARDING — stop the memory_propose loop now ({n} calls).\n"
+    "Forbidden: another memory_propose this turn. Required: ask_clarify for "
+    "the next unanswered preference question, or write the TOUR as text if missing."
+)
+
+
+def _first_chat_onboarding_active() -> bool:
+    try:
+        return bool(
+            settings_svc.get("first_chat_onboarding", default=False)
+        )
+    except Exception:
+        return False
+
+
+def _onboarding_memory_steer(
+    state: dict[str, Any],
+    tool_name: str,
+    args: dict[str, Any] | None,
+    *,
+    is_error: bool,
+) -> str | None:
+    """Break invent-and-resave loops during first-chat onboarding."""
+    if tool_name == "ask_clarify":
+        state["onboarding_mem_streak"] = 0
+        state.pop("onboarding_mem_keys", None)
+        sent = state.setdefault("approach_sent", {})
+        sent.pop("onboarding:mem", None)
+        return None
+    if tool_name != "memory_propose" or is_error:
+        return None
+    if not _first_chat_onboarding_active():
+        return None
+    key = str((args or {}).get("key") or "").strip().lower()
+    keys: list[str] = state.setdefault("onboarding_mem_keys", [])
+    if key:
+        keys.append(key)
+        if len(keys) > 24:
+            del keys[:-24]
+    streak = int(state.get("onboarding_mem_streak") or 0) + 1
+    state["onboarding_mem_streak"] = streak
+    if state.get("approach_steered_turn"):
+        return None
+    sent = state.setdefault("approach_sent", {})
+    last_sent = int(sent.get("onboarding:mem", 0) or 0)
+    if streak >= _ONBOARDING_MEM_LAST_AT and last_sent < 2:
+        sent["onboarding:mem"] = 2
+        state["approach_steered_turn"] = True
+        return _ONBOARDING_MEM_LAST_STEER.format(n=streak)
+    if streak >= _ONBOARDING_MEM_STEER_AT and last_sent < 1:
+        sent["onboarding:mem"] = 1
+        state["approach_steered_turn"] = True
+        return _ONBOARDING_MEM_STEER.format(n=streak)
+    return None
+
+
+def onboarding_memory_should_abort(state: dict[str, Any]) -> bool:
+    """True when setup memory_propose invent-loop exceeds the hard ceiling."""
+    return (
+        int(state.get("onboarding_mem_streak") or 0) >= _ONBOARDING_MEM_ABORT_AT
+    )
+
+
 def _approach_steer_for(
     state: dict[str, Any],
     tool_name: str,
@@ -108,6 +188,11 @@ def _approach_steer_for(
     an answer (``command -v``, ``grep``), so only the *same command* failing
     again counts as repeating a method.
     """
+    onboard = _onboarding_memory_steer(
+        state, tool_name, args, is_error=is_error
+    )
+    if onboard is not None:
+        return onboard
     if tool_name in _APPROACH_EXEMPT_TOOLS:
         return None
     details = details or {}

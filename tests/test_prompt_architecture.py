@@ -245,3 +245,65 @@ def test_human_decisions_are_not_a_method_to_switch():
         assert _fail(state, tool="vm_request_desk") is None
         assert _fail(state, tool="request_vault_access") is None
         assert _fail(state, tool="ask_approval") is None
+
+
+def test_onboarding_memory_propose_loop_steers_and_aborts(monkeypatch):
+    monkeypatch.setattr(
+        "autonomous.services.agent.steers._first_chat_onboarding_active",
+        lambda: True,
+    )
+
+    def mem(state, key="preferred_name"):
+        return agent_svc._approach_steer_for(
+            state,
+            "memory_propose",
+            {"action": "set", "key": key, "value": "x", "tier": "core"},
+            is_error=False,
+            details={},
+        )
+
+    state: dict = {}
+    assert mem(state, "preferred_language") is None
+    steer = mem(state, "preferred_name")
+    assert steer and "without ask_clarify" in steer
+    assert state["onboarding_mem_streak"] == 2
+    _new_turn(state)
+    assert mem(state, "work_style") is None
+    last = mem(state, "notify_preference")
+    assert last and "stop the memory_propose loop" in last
+    _new_turn(state)
+    for key in (
+        "preferred_language",
+        "preferred_name",
+        "work_style",
+        "notify_preference",
+    ):
+        mem(state, key)
+    assert agent_svc.onboarding_memory_should_abort(state)
+
+    # ask_clarify resets the invent streak
+    agent_svc._approach_steer_for(
+        state, "ask_clarify", {"prompt": "Name?"}, is_error=False, details={}
+    )
+    assert state["onboarding_mem_streak"] == 0
+    assert not agent_svc.onboarding_memory_should_abort(state)
+
+
+def test_onboarding_memory_loop_inactive_outside_setup(monkeypatch):
+    monkeypatch.setattr(
+        "autonomous.services.agent.steers._first_chat_onboarding_active",
+        lambda: False,
+    )
+    state: dict = {}
+    for _ in range(10):
+        assert (
+            agent_svc._approach_steer_for(
+                state,
+                "memory_propose",
+                {"action": "set", "key": "preferred_name", "value": "x"},
+                is_error=False,
+                details={},
+            )
+            is None
+        )
+    assert not agent_svc.onboarding_memory_should_abort(state)
