@@ -6770,8 +6770,8 @@ a.bot-mention:hover,
 .bubble .bubble-atts img {
   display: block;
   width: auto;
-  height: 150px;
-  max-height: 150px;
+  height: 100px;
+  max-height: 100px;
   max-width: min(280px, 72vw);
   object-fit: cover;
   border: 0;
