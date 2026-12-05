@@ -99,7 +99,17 @@
           </article>
           <article v-else-if="waitingHuman" class="msg assistant thinking" aria-live="polite">
             <div class="thinking-stack">
-              <div class="thinking-row waiting">
+              <button
+                v-if="pendingHumanCardId"
+                type="button"
+                class="thinking-row waiting waiting-jump-btn"
+                :title="t('chat.waitingHumanJumpHint')"
+                :aria-label="t('chat.waitingHumanJumpHint')"
+                @click="jumpToPendingHumanCard"
+              >
+                <span class="thinking-label">{{ waitingHumanLabel }}</span>
+              </button>
+              <div v-else class="thinking-row waiting">
                 <span class="thinking-label">{{ waitingHumanLabel }}</span>
               </div>
             </div>
@@ -227,22 +237,47 @@
             >{{ item.time }}</time>
           </div>
         </article>
-        <article v-else-if="item.kind === 'vault'" class="msg vault" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'vault'"
+          class="msg vault"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <VaultRequestCard :message="item.message" />
         </article>
         <article v-else-if="item.kind === 'memory'" class="msg memory" :data-msg-id="item.message.id">
           <MemoryProposalCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'approval'" class="msg approval" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'approval'"
+          class="msg approval"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <ApprovalCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'bot_delete'" class="msg bot-delete" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'bot_delete'"
+          class="msg bot-delete"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <BotDeleteCard :message="item.message" :bot-name="bot.name" />
         </article>
-        <article v-else-if="item.kind === 'clarify'" class="msg clarify" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'clarify'"
+          class="msg clarify"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <ClarifyCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'desk'" class="msg desk-req" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'desk'"
+          class="msg desk-req"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <DeskRequestCard :message="item.message" />
         </article>
         <article v-else-if="item.kind === 'resume'" class="msg agent-resume" :data-msg-id="item.message.id">
@@ -568,7 +603,17 @@
         </article>
         <article v-else-if="waitingHuman" class="msg assistant thinking" aria-live="polite">
           <div class="thinking-stack">
-            <div class="thinking-row waiting">
+            <button
+              v-if="pendingHumanCardId"
+              type="button"
+              class="thinking-row waiting waiting-jump-btn"
+              :title="t('chat.waitingHumanJumpHint')"
+              :aria-label="t('chat.waitingHumanJumpHint')"
+              @click="jumpToPendingHumanCard"
+            >
+              <span class="thinking-label">{{ waitingHumanLabel }}</span>
+            </button>
+            <div v-else class="thinking-row waiting">
               <span class="thinking-label">{{ waitingHumanLabel }}</span>
             </div>
           </div>
@@ -890,9 +935,8 @@ const tokenStats = computed(() => {
 const busy = computed(() => props.bot.status === "busy");
 /** VM boot in progress — not an agent run yet. */
 const deskCreating = computed(() => props.bot.desk?.state === "creating");
-/** Agent mid-run but blocked on vault/desk user approval. */
-/** Pending vault / desk / approval / clarify / delete card in the thread. */
-const hasPendingHumanCard = computed(() => {
+/** Newest pending vault / desk / approval / clarify / delete card id. */
+const pendingHumanCardId = computed(() => {
   const msgs = state.messages[props.bot.name] || [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
@@ -904,19 +948,28 @@ const hasPendingHumanCard = computed(() => {
         kind === "approval_request" ||
         kind === "clarify_request" ||
         kind === "bot_delete_request") &&
-      st === "pending"
+      st === "pending" &&
+      m?.id
     ) {
-      return true;
+      return String(m.id);
     }
   }
-  return false;
+  return "";
 });
+const hasPendingHumanCard = computed(() => !!pendingHumanCardId.value);
 
 const waitingHuman = computed(
   () =>
     !deskCreating.value &&
     (props.bot.status === "waiting" || hasPendingHumanCard.value)
 );
+
+function jumpToPendingHumanCard() {
+  const id = pendingHumanCardId.value;
+  if (!id) return;
+  stickToBottom.value = false;
+  scrollToMessage(id);
+}
 const runLocked = computed(
   () => busy.value || waitingHuman.value || deskCreating.value
 );

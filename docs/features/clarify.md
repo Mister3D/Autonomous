@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/clarifies.py`, `autonomous/api/clarify_routes.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/clarify.ts`, `frontend/src/components/{ClarifyCard,ChatPane}.vue`  
-**Last updated**: 2026-11-16 (Stop cancels pending clarify cards; cards still wait indefinitely otherwise)
+**Last updated**: 2026-12-05 (waiting line jumps to pending card)
 
 ## User behaviour
 
@@ -11,6 +11,7 @@
 - **Text**: if there are no choices (default) or `allow_text=true`, short field (500 chars) + Send.
 - The setup language card (Français / English) always shows that field, even when the agent omits `allow_text`. A typed answer is accepted.
 - **Blocking**: the bot goes into `waiting`; the tool polls until the answer (like `ask_approval`). There is no elapsed-time expiry: an unanswered card remains pending until the user answers, writes a redirecting chat message, stops the bot, or the process is interrupted.
+- While waiting, the thread footer shows **« En attente de votre réponse… »**. If a pending human card is in the thread (clarify / approval / vault / desk / bot delete), that line is clickable and scrolls to the newest pending card (same flash as deep-link `?msg=`).
 - While the card is pending, the agent stays blocked on it with no elapsed-time expiry. Composer messages and attachments still go to the FIFO queue; they do not cancel the card and do not resume the agent until the card is answered, declined, or the bot is stopped.
 - The tool call is **hidden** from the thread — only the card remains.
 - Choice buttons are full-width white chips (visible border + background). They use `btn clarify-choice`, not `btn ghost` (ghost made them look like plain text on the card).
