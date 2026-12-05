@@ -2736,8 +2736,9 @@ const thread = computed(() => {
   }
   flushActivity();
   // message_end often seals the final llm_turn *after* the assistant bubble is
-  // written → a lone « 1 réflexion » bar under the reply (same content). Pull
-  // those llm-only groups back into the preceding tools group (above the bubble).
+  // written → a lone llm-only group under the reply (same content as the bubble).
+  // Drop reply-only bars; fold any remaining llm-only group into the tools above.
+  // ToolGroup also hides reply turns from the open list (bubble is enough).
   for (let i = 0; i < items.length; ) {
     const it = items[i];
     if (
@@ -2746,6 +2747,17 @@ const thread = computed(() => {
       !it.entries.every((e) => isLlmTurn(e))
     ) {
       i += 1;
+      continue;
+    }
+    const onlyReply = it.entries.every((e) => {
+      const resp = String(e?.meta?.response || "").trim();
+      if (!resp || /^\[tool\s+/i.test(resp) || /^LLM turn$/i.test(resp)) {
+        return false;
+      }
+      return true;
+    });
+    if (onlyReply) {
+      items.splice(i, 1);
       continue;
     }
     let prevTools = -1;
