@@ -3769,11 +3769,14 @@ label.muted,
   flex-direction: column;
 }
 
+/* Shell hugs the bubble; the clock is a flex sibling (not absolute on a
+   90%-wide gutter — that left the time floating in empty space once the
+   bubble stopped stretching). */
 .msg.user,
 .msg.assistant {
   position: relative;
-  width: 90%;
-  max-width: 90%;
+  width: fit-content;
+  max-width: min(680px, 90%);
 }
 
 .msg.assistant {
@@ -3784,53 +3787,60 @@ label.muted,
   align-self: flex-end;
 }
 
-/* The clock sits outside the bubble so it does not eat into the 90%. */
 .msg.user .msg-row,
 .msg.assistant .msg-row {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
 }
 
 .msg.user .msg-stack,
 .msg.assistant .msg-stack {
-  flex: 1;
-  width: 100%;
-  max-width: none;
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .msg.user .bubble,
 .msg.assistant .bubble {
-  width: 100%;
-  max-width: none;
+  width: max-content;
+  max-width: 100%;
 }
 
-.msg.assistant .msg-time {
-  position: absolute;
-  left: calc(100% + 0.45rem);
-  top: 0.85rem;
-  transform: none;
-}
-
+.msg.assistant .msg-time,
 .msg.user .msg-time {
-  position: absolute;
-  right: calc(100% + 0.45rem);
-  top: 0.85rem;
+  position: static;
   transform: none;
 }
 
 .msg-row {
   display: flex;
-  align-items: flex-start;
-  gap: 0.45rem;
   max-width: 100%;
+  gap: 0.2rem;
 }
 
+/* Clock under the bubble — never beside a short bubble in empty gutter. */
 .msg-row.assistant {
-  flex-direction: row;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
 .msg-row.user {
-  flex-direction: row;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.msg-row.user .msg-stack {
+  order: 1;
+}
+
+.msg-row.user .msg-time {
+  order: 2;
+  align-self: flex-end;
+}
+
+.msg-row.assistant .msg-time {
+  align-self: flex-start;
 }
 
 .msg-row .msg-stack,
@@ -6696,11 +6706,31 @@ a.bot-mention:hover,
 }
 
 .bubble.atts-only {
-  padding: 0.45rem;
+  padding: 0.35rem;
 }
 
 .bubble.atts-only .bubble-atts {
   margin: 0;
+}
+
+/* Image + caption: tighter pad, thumb nearly edge-to-edge. */
+.bubble:has(> .bubble-atts.images) {
+  padding: 0.4rem;
+}
+
+.bubble:has(> .bubble-atts.images) .bubble-atts.images {
+  width: 100%;
+  max-width: min(260px, 72vw);
+}
+
+.bubble:has(> .bubble-atts.images) .bubble-atts.images:not(.many) {
+  width: min(240px, 72vw);
+}
+
+.bubble:has(> .bubble-atts.images) > span,
+.bubble:has(> .bubble-atts.images) > .botmail-body {
+  display: block;
+  padding: 0.35rem 0.45rem 0.25rem;
 }
 
 .bubble-atts.files {
@@ -6724,13 +6754,13 @@ a.bot-mention:hover,
 .bubble-atts.images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-  gap: 0.4rem;
-  width: min(300px, 100%);
+  gap: 0.35rem;
+  width: min(280px, 72vw);
 }
 
 .bubble-atts.images:not(.many) {
   grid-template-columns: 1fr;
-  width: min(200px, 100%);
+  width: min(260px, 72vw);
 }
 
 .bubble-thumb {
@@ -6742,6 +6772,12 @@ a.bot-mention:hover,
   background: rgba(255, 255, 255, 0.55);
   text-decoration: none;
   cursor: zoom-in;
+}
+
+/* Single photo: keep natural aspect (no square crop). */
+.bubble-atts.images:not(.many) .bubble-thumb {
+  aspect-ratio: auto;
+  max-height: 320px;
 }
 
 .bubble.user .bubble-thumb {
@@ -6759,6 +6795,13 @@ a.bot-mention:hover,
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.bubble-atts.images:not(.many) .bubble-thumb img {
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+  background: transparent;
 }
 
 .bubble-file {
