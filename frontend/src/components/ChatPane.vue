@@ -382,17 +382,15 @@
                   v-if="thumbAtts(item.message).length"
                   class="bubble-atts images"
                   :class="{ many: thumbAtts(item.message).length > 1 }"
-                  @click.stop
                 >
                   <a
                     v-for="(att, i) in thumbAtts(item.message)"
                     :key="`${item.id}-thumb-${i}`"
                     class="bubble-thumb"
                     :href="thumbHref(att)"
-                    :download="isFileAtt(att) ? fileAttName(att) : undefined"
-                    target="_blank"
-                    rel="noopener"
-                    @click.stop
+                    role="button"
+                    :aria-label="t('chat.imageLightbox')"
+                    @click.prevent.stop="openThumbLightbox(att)"
                   >
                     <img
                       :src="thumbSrc(att)"
@@ -1300,6 +1298,14 @@ function thumbSrc(att) {
 
 function thumbHref(att) {
   return isFileAtt(att) ? fileAttUrl(att) : imageAttUrl(att);
+}
+
+/** Thumbs are always images — open lightbox, never trigger a file download. */
+function openThumbLightbox(att) {
+  const src = thumbSrc(att);
+  if (!src) return;
+  const alt = isFileAtt(att) ? fileAttName(att) : t("chat.pastedImage");
+  openLightbox(src, alt);
 }
 
 function fileExt(att) {
