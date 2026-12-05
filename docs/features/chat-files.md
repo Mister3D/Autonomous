@@ -8,14 +8,14 @@
 - `autonomous/services/chat_attachments.py` (normalize + agent prompt)
 - `autonomous/api/bots.py` (`POST /bots/:name/chat/files`)
 
-**Last updated**: 2026-11-14 (10 GB per dropped file)
+**Last updated**: 2026-12-05 (attachments inside the bubble)
 
 ## User behaviour
 
 - Composer **+** button → system file picker (multiple).
 - **Drag and drop** onto the conversation area → same attachments.
 - Storage: `~/files/upload/<uuid>/<user_file_name>` (name collision = different UUID).
-- In the thread: images (pasted **or** uploaded `.png`/`.jpg`/…) in a **thumbnail grid**; other files as side-by-side **cards** (wrap), not stacked.
+- In the thread: images (pasted **or** uploaded `.png`/`.jpg`/…) and other file cards sit **inside** the message bubble (same chrome as the text), not as a naked strip beside a floating timestamp. Image-only messages still get a bubble shell.
 - Pasting an **image** (Ctrl+V) remains the vision flow (`chat-attachments/`), distinct from uploaded files.
 - The agent receives **absolute paths** (host + VM) — never `~/files` (Pi runs as the host user, so `~` points to that user's home → ENOENT). The VM path is `/home/autonomous/workspace/…` (same private folder).
 

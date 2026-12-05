@@ -107,9 +107,11 @@
                 :aria-label="t('chat.waitingHumanJumpHint')"
                 @click="jumpToPendingHumanCard"
               >
+                <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
                 <span class="thinking-label">{{ waitingHumanLabel }}</span>
               </button>
-              <div v-else class="thinking-row waiting">
+              <div v-else class="thinking-row waiting waiting-banner">
+                <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
                 <span class="thinking-label">{{ waitingHumanLabel }}</span>
               </div>
             </div>
@@ -342,50 +344,6 @@
             </time>
             <div class="msg-stack" :class="[item.message.role, { event: isEventTrigger(item.message) }]">
               <div
-                v-if="thumbAtts(item.message).length"
-                class="bubble-atts images"
-                :class="{ many: thumbAtts(item.message).length > 1 }"
-              >
-                <a
-                  v-for="(att, i) in thumbAtts(item.message)"
-                  :key="`${item.id}-thumb-${i}`"
-                  class="bubble-thumb"
-                  :href="thumbHref(att)"
-                  :download="isFileAtt(att) ? fileAttName(att) : undefined"
-                  target="_blank"
-                  rel="noopener"
-                  @click.stop
-                >
-                  <img
-                    :src="thumbSrc(att)"
-                    :alt="isFileAtt(att) ? fileAttName(att) : t('chat.pastedImage')"
-                    loading="lazy"
-                  />
-                </a>
-              </div>
-              <div
-                v-if="docAtts(item.message).length"
-                class="bubble-atts files"
-              >
-                <a
-                  v-for="(att, i) in docAtts(item.message)"
-                  :key="`${item.id}-file-${i}`"
-                  class="bubble-file"
-                  :class="fileKindClass(att)"
-                  :href="fileAttUrl(att)"
-                  :download="fileAttName(att)"
-                  target="_blank"
-                  rel="noopener"
-                  @click.stop
-                >
-                  <span class="bubble-file-ico" aria-hidden="true" v-html="fileKindIcon(att)" />
-                  <span class="bubble-file-meta">
-                    <span class="bubble-file-name">{{ fileAttName(att) }}</span>
-                    <span class="bubble-file-kind">{{ fileKindLabel(att) }}</span>
-                  </span>
-                </a>
-              </div>
-              <div
                 v-if="showBubbleShell(item.message)"
                 class="bubble"
                 :class="[
@@ -404,6 +362,12 @@
                     'botmail-collapsible':
                       !!botmailDirection(item.message) &&
                       botmailCollapsible(item.message),
+                    'atts-only':
+                      !showBubbleText(item.message) &&
+                      !botmailDirection(item.message) &&
+                      !isEventTrigger(item.message) &&
+                      (thumbAtts(item.message).length > 0 ||
+                        docAtts(item.message).length > 0),
                   },
                 ]"
                 :title="bubbleTitle(item.message)"
@@ -414,6 +378,52 @@
                 "
                 @click="onMessageBubbleClick(item.message, $event)"
               >
+                <div
+                  v-if="thumbAtts(item.message).length"
+                  class="bubble-atts images"
+                  :class="{ many: thumbAtts(item.message).length > 1 }"
+                  @click.stop
+                >
+                  <a
+                    v-for="(att, i) in thumbAtts(item.message)"
+                    :key="`${item.id}-thumb-${i}`"
+                    class="bubble-thumb"
+                    :href="thumbHref(att)"
+                    :download="isFileAtt(att) ? fileAttName(att) : undefined"
+                    target="_blank"
+                    rel="noopener"
+                    @click.stop
+                  >
+                    <img
+                      :src="thumbSrc(att)"
+                      :alt="isFileAtt(att) ? fileAttName(att) : t('chat.pastedImage')"
+                      loading="lazy"
+                    />
+                  </a>
+                </div>
+                <div
+                  v-if="docAtts(item.message).length"
+                  class="bubble-atts files"
+                  @click.stop
+                >
+                  <a
+                    v-for="(att, i) in docAtts(item.message)"
+                    :key="`${item.id}-file-${i}`"
+                    class="bubble-file"
+                    :class="fileKindClass(att)"
+                    :href="fileAttUrl(att)"
+                    :download="fileAttName(att)"
+                    target="_blank"
+                    rel="noopener"
+                    @click.stop
+                  >
+                    <span class="bubble-file-ico" aria-hidden="true" v-html="fileKindIcon(att)" />
+                    <span class="bubble-file-meta">
+                      <span class="bubble-file-name">{{ fileAttName(att) }}</span>
+                      <span class="bubble-file-kind">{{ fileKindLabel(att) }}</span>
+                    </span>
+                  </a>
+                </div>
                 <div
                   v-if="botmailDirection(item.message)"
                   class="botmail-dir"
@@ -611,9 +621,11 @@
               :aria-label="t('chat.waitingHumanJumpHint')"
               @click="jumpToPendingHumanCard"
             >
+              <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
               <span class="thinking-label">{{ waitingHumanLabel }}</span>
             </button>
-            <div v-else class="thinking-row waiting">
+            <div v-else class="thinking-row waiting waiting-banner">
+              <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
               <span class="thinking-label">{{ waitingHumanLabel }}</span>
             </div>
           </div>
@@ -1346,6 +1358,7 @@ function showBubbleShell(message) {
   if (message?.meta?.queued) return true;
   if (isEventTrigger(message)) return true;
   if (message?.meta?.streaming) return true;
+  if (thumbAtts(message).length || docAtts(message).length) return true;
   return showBubbleText(message);
 }
 

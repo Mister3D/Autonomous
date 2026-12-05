@@ -1659,29 +1659,40 @@ a:focus-visible {
 }
 
 .thinking-row.waiting .thinking-label {
-  color: var(--muted);
+  color: #9a3412;
   font-size: 0.9rem;
+  font-weight: 550;
+}
+
+.thinking-row.waiting-banner,
+button.thinking-row.waiting-jump-btn {
+  margin: 0;
+  border: 1px solid color-mix(in srgb, #e8792c 42%, var(--line, #e5e5ea));
+  background: color-mix(in srgb, #e8792c 14%, #fff);
+  font: inherit;
+  text-align: left;
+  border-radius: 999px;
+  padding: 0.4rem 0.75rem 0.4rem 0.45rem;
+  box-shadow: 0 1px 2px rgba(180, 90, 30, 0.08);
 }
 
 button.thinking-row.waiting-jump-btn {
-  margin: 0;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  text-align: left;
   cursor: pointer;
-  border-radius: 0.4rem;
+}
+
+button.thinking-row.waiting-jump-btn:hover {
+  background: color-mix(in srgb, #e8792c 22%, #fff);
+  border-color: color-mix(in srgb, #e8792c 55%, var(--line, #e5e5ea));
 }
 
 button.thinking-row.waiting-jump-btn:hover .thinking-label,
 button.thinking-row.waiting-jump-btn:focus-visible .thinking-label {
-  color: var(--text);
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
 
 button.thinking-row.waiting-jump-btn:focus-visible {
-  outline: 2px solid #2f80ed;
+  outline: 2px solid #e8792c;
   outline-offset: 2px;
 }
 
@@ -3795,20 +3806,20 @@ label.muted,
 .msg.assistant .msg-time {
   position: absolute;
   left: calc(100% + 0.45rem);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0.85rem;
+  transform: none;
 }
 
 .msg.user .msg-time {
   position: absolute;
   right: calc(100% + 0.45rem);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0.85rem;
+  transform: none;
 }
 
 .msg-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.45rem;
   max-width: 100%;
 }
@@ -6672,7 +6683,24 @@ a.bot-mention:hover,
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  max-width: min(360px, 100%);
+  max-width: 100%;
+}
+
+.bubble .bubble-atts + .bubble-atts,
+.bubble .bubble-atts + .botmail-dir,
+.bubble .bubble-atts + .botmail-files,
+.bubble .bubble-atts + .event-trigger,
+.bubble .bubble-atts + .botmail-body,
+.bubble .bubble-atts + span {
+  margin-top: 0.55rem;
+}
+
+.bubble.atts-only {
+  padding: 0.45rem;
+}
+
+.bubble.atts-only .bubble-atts {
+  margin: 0;
 }
 
 .bubble-atts.files {
@@ -6683,7 +6711,7 @@ a.bot-mention:hover,
   width: min(360px, 100%);
 }
 
-.msg-stack.assistant .bubble-atts.files {
+.bubble.assistant .bubble-atts.files {
   justify-content: flex-start;
 }
 
@@ -6702,22 +6730,27 @@ a.bot-mention:hover,
 
 .bubble-atts.images:not(.many) {
   grid-template-columns: 1fr;
-  width: min(160px, 100%);
+  width: min(200px, 100%);
 }
 
 .bubble-thumb {
   display: block;
   aspect-ratio: 1;
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
-  border: 1px solid #ebebef;
-  background: #f2f2f4;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.55);
   text-decoration: none;
   cursor: zoom-in;
 }
 
+.bubble.user .bubble-thumb {
+  border-color: color-mix(in srgb, var(--user-bubble-ink, #1a1a1e) 12%, transparent);
+  background: color-mix(in srgb, #fff 55%, transparent);
+}
+
 .bubble-thumb:hover {
-  border-color: #d4d4da;
+  border-color: rgba(0, 0, 0, 0.18);
 }
 
 .bubble-thumb img,
