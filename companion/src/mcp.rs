@@ -218,7 +218,10 @@ impl Running {
             json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "autonomous-companion", "version": "0.1.0"}
+                "clientInfo": {
+                    "name": "autonomous-companion",
+                    "version": crate::version::autonomous_version()
+                }
             }),
         )
         .await?;

@@ -108,7 +108,6 @@ pub struct UpdateOffer {
     #[serde(default)]
     pub size: u64,
     #[serde(default)]
-    #[allow(dead_code)]
     pub version: String,
 }
 

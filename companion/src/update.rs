@@ -3,6 +3,7 @@
 //! The running file is compared by sha256, not by the filename. A match means
 //! there is nothing to do. Dev builds under `target/` are left alone.
 
+use std::cmp::Ordering;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,21 +18,124 @@ const MAX_BYTES: u64 = 80 * 1024 * 1024;
 const BUILD_POLL_S: u64 = 2;
 const BUILD_WAIT_S: u64 = 90 * 60;
 
-/// One check each time the tunnel connects. While the server is compiling,
-/// poll until the binary is ready instead of installing the previous file.
-pub fn watch(config: Config, connects: Receiver<()>) {
+/// On each tunnel connect: optionally install a newer binary.
+///
+/// ``auto_install`` is for tray / sign-in starts (`--tray`). Interactive
+/// Settings launches pass ``false`` so the window is not killed mid-use —
+/// the user installs from the Update card instead.
+pub fn watch(config: Config, connects: Receiver<()>, auto_install: bool) {
     if let Ok(current) = std::env::current_exe() {
         let _ = std::fs::remove_file(backup_path(&current));
     }
     while connects.recv().is_ok() {
         while connects.try_recv().is_ok() {}
-        if !installable_exe() {
+        if !auto_install || !installable_exe() {
             continue;
         }
         if matches!(wait_and_apply(&config), Ok(true)) {
             std::process::exit(0);
         }
     }
+}
+
+/// Result of comparing this exe to ``GET /devices/me/update`` on the
+/// **paired instance** (sha256 of that server's companion artifact).
+#[derive(Debug, Clone)]
+pub enum CheckResult {
+    /// Same sha256 as the server binary.
+    UpToDate { version: String },
+    /// Server has a different sha and is not an older release label.
+    Available { version: String },
+    /// Different sha, but the instance reports an older ``version`` than us.
+    ServerOlder { version: String },
+    /// Instance is still compiling the companion.
+    Building { version: String },
+    /// Dev build under ``target/`` — never replaced.
+    NotInstallable,
+    /// No ready artifact (failed / missing platform).
+    Unavailable { detail: String },
+}
+
+/// Compare dotted numeric versions (``0.1.94``). Non-numeric tails are ignored.
+pub fn cmp_versions(left: &str, right: &str) -> Option<Ordering> {
+    let a = version_parts(left)?;
+    let b = version_parts(right)?;
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        match x.cmp(&y) {
+            Ordering::Equal => {}
+            other => return Some(other),
+        }
+    }
+    Some(Ordering::Equal)
+}
+
+fn version_parts(raw: &str) -> Option<Vec<u64>> {
+    let s = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    if s.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for piece in s.split('.') {
+        let digits: String = piece.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        parts.push(digits.parse().ok()?);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// True when the remote label is strictly older than the running build.
+pub fn remote_is_older(local_version: &str, remote_version: &str) -> bool {
+    matches!(
+        cmp_versions(remote_version, local_version),
+        Some(Ordering::Less)
+    )
+}
+
+/// One-shot status for the Settings UI (does not download).
+pub fn check(config: &Config) -> Result<CheckResult, String> {
+    if !installable_exe() {
+        return Ok(CheckResult::NotInstallable);
+    }
+    let offer = api::update_offer(config)?;
+    let version = offer.version.trim().to_string();
+    match offer_action(&offer.state) {
+        "wait" => Ok(CheckResult::Building { version }),
+        "ready" => {
+            let current = std::env::current_exe().map_err(|e| e.to_string())?;
+            let local = file_sha256(&current)?;
+            if !needs_update(&local, &offer.sha256) {
+                return Ok(CheckResult::UpToDate { version });
+            }
+            let local_ver = crate::version::autonomous_version();
+            if remote_is_older(local_ver, &version) {
+                Ok(CheckResult::ServerOlder { version })
+            } else {
+                // Newer label, same label (rebuild), or unparseable → offer install.
+                Ok(CheckResult::Available { version })
+            }
+        }
+        _ => Ok(CheckResult::Unavailable {
+            detail: if offer.state.is_empty() {
+                "no companion build".into()
+            } else {
+                offer.state
+            },
+        }),
+    }
+}
+
+/// Download + swap + relaunch when an update is ready (waits out ``building``).
+pub fn install(config: &Config) -> Result<bool, String> {
+    wait_and_apply(config)
 }
 
 fn wait_and_apply(config: &Config) -> Result<bool, String> {
@@ -66,6 +170,10 @@ fn apply_ready(config: &Config, offer: &api::UpdateOffer) -> Result<bool, String
     }
     let local = file_sha256(&current)?;
     if !needs_update(&local, &offer.sha256) {
+        return Ok(false);
+    }
+    // Tray auto-update must not downgrade to an older instance build.
+    if remote_is_older(crate::version::autonomous_version(), offer.version.trim()) {
         return Ok(false);
     }
     if offer.size == 0 || offer.size > MAX_BYTES {
@@ -289,10 +397,12 @@ pub fn swap_in_place(current: &Path, staged: &Path) -> Result<(), String> {
 }
 
 fn relaunch(current: &Path) -> Result<(), String> {
-    Command::new(current)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let mut cmd = Command::new(current);
+    // Keep sign-in `--tray` (and any other flags) across auto/manual update.
+    for arg in std::env::args().skip(1) {
+        cmd.arg(arg);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -331,6 +441,16 @@ mod tests {
     fn same_hash_does_not_update() {
         assert!(!needs_update("AbC", "abc"));
         assert!(needs_update("aaa", "bbb"));
+    }
+
+    #[test]
+    fn version_compare_and_older_remote() {
+        assert_eq!(cmp_versions("0.1.94", "0.1.90"), Some(Ordering::Greater));
+        assert_eq!(cmp_versions("v0.1.90", "0.1.94"), Some(Ordering::Less));
+        assert_eq!(cmp_versions("0.1.94", "0.1.94"), Some(Ordering::Equal));
+        assert!(remote_is_older("0.1.94", "0.1.90"));
+        assert!(!remote_is_older("0.1.90", "0.1.94"));
+        assert!(!remote_is_older("0.1.94", "0.1.94"));
     }
 
     #[test]
