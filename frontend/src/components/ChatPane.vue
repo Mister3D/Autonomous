@@ -2782,14 +2782,15 @@ const thread = computed(() => {
   }
   // Guard cards must not seal tool groups (that collapsed the live panel and
   // jumped the thread). Walking backwards: only the last tools group stays
-  // live; earlier ones seal. Stay unsealed between tools of the active group
-  // (do not toggle on !running — that flashed the live line every call).
+  // live while the bot is busy; earlier ones seal. When idle, seal everything
+  // (a dead run must not keep a forever-« live » strip with no reply).
   let laterContent = false;
+  const sealAllTools = !busy.value;
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === "day" || it.kind === "new" || it.kind === "guard" || it.kind === "notebook") continue;
     if (it.kind === "tools") {
-      it.sealed = laterContent;
+      it.sealed = laterContent || sealAllTools;
       laterContent = true;
     } else {
       laterContent = true;

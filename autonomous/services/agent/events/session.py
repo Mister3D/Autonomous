@@ -762,7 +762,8 @@ class RunSession:
                     pass
                 self.ctx["settled"].set()
             err = message_obj.get("errorMessage")
-            if err and message_obj.get("stopReason") == "error":
+            stop_raw = str(message_obj.get("stopReason") or "").lower()
+            if err and stop_raw == "error":
                 self.ctx["error"] = str(err)
                 from autonomous.services import chat_attachments as attach_svc
 
@@ -776,6 +777,19 @@ class RunSession:
                         log.exception(
                             "remember vision limit failed for %s", self.bot
                         )
+            # Empty aborted LLM turns (common after long tools) must not leave
+            # the chat without a closing bubble. Count them; settle posts + retries.
+            # Do not set state["error"] here — Pi often continues after one abort.
+            if stop_raw == "aborted" and not (text or "").strip():
+                self.ctx["llm_abort_count"] = int(
+                    self.ctx.get("llm_abort_count") or 0
+                ) + 1
+                self.ctx["last_llm_abort_error"] = str(
+                    err or "This operation was aborted"
+                )
+            elif (text or "").strip() or _message_has_tool_calls(message_obj):
+                self.ctx["llm_abort_count"] = 0
+                self.ctx.pop("last_llm_abort_error", None)
             usage = message_obj.get("usage")
             tokens_in = 0
             tokens_out = 0
