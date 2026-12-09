@@ -996,11 +996,8 @@ const waitingForReply = computed(() => {
 /** Left-side orb for the whole run, including tools and streaming text. */
 const showAgentOrb = computed(() => busy.value && !waitingHuman.value);
 
-/** Live phase key while the agent (or a wait) is active. */
-const runTimingPhaseKey = computed(() => {
-  if (deskCreating.value) return "desk";
-  if (waitingHuman.value) return "wait";
-  if (!busy.value) return "";
+/** Messages after the latest visible user turn (current run slice). */
+function runTimingSlice() {
   const msgs = state.messages[props.bot.name] || [];
   let lastUser = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -1009,7 +1006,20 @@ const runTimingPhaseKey = computed(() => {
     lastUser = i;
     break;
   }
-  const slice = lastUser >= 0 ? msgs.slice(lastUser + 1) : msgs;
+  return lastUser >= 0 ? msgs.slice(lastUser + 1) : msgs;
+}
+
+/**
+ * Live phase key while the agent (or a wait) is active.
+ * Only label Réflexion / tool / reply when that step is actually open —
+ * a busy gap without a running tool or llm_turn must not keep ticking as
+ * « Réflexion » (that looked like the whole run duration).
+ */
+const runTimingPhaseKey = computed(() => {
+  if (deskCreating.value) return "desk";
+  if (waitingHuman.value) return "wait";
+  if (!busy.value) return "";
+  const slice = runTimingSlice();
   for (let i = slice.length - 1; i >= 0; i--) {
     const m = slice[i];
     if (m?.meta?.kind === "tool" && m?.meta?.status === "running") {
@@ -1017,16 +1027,23 @@ const runTimingPhaseKey = computed(() => {
       return `tool:${name}`;
     }
   }
+  for (let i = slice.length - 1; i >= 0; i--) {
+    const m = slice[i];
+    if (m?.meta?.kind === "llm_turn" && m?.meta?.status === "running") {
+      return "reflect";
+    }
+  }
   if (slice.some((m) => m?.role === "assistant" && m?.meta?.streaming)) {
     return "reply";
   }
-  return "reflect";
+  return "working";
 });
 
 function runTimingPhaseLabel(key) {
   if (!key) return "";
   if (key === "reflect") return t("chat.timing.reflect");
   if (key === "reply") return t("chat.timing.reply");
+  if (key === "working") return t("chat.working");
   if (key === "wait") return t("chat.waitingHuman");
   if (key === "desk") return t("desk.creating");
   if (key.startsWith("tool:")) return key.slice(5) || t("chat.timing.tool");
@@ -1037,11 +1054,43 @@ const runTimingNowMs = ref(Date.now());
 const runTimingPhaseStartedAt = ref(Date.now());
 let runTimingTick = 0;
 
+/** Prefer the open tool / llm_turn clock; fall back to phase enter time. */
+function runTimingDurationMs(key) {
+  void runTimingNowMs.value;
+  if (!key || key === "working") return null;
+  const now = runTimingNowMs.value;
+  const slice = runTimingSlice();
+  if (key.startsWith("tool:")) {
+    const want = key.slice(5);
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const m = slice[i];
+      if (m?.meta?.kind !== "tool" || m?.meta?.status !== "running") continue;
+      const name = String(m.meta.tool_name || m.meta.name || "tool").trim() || "tool";
+      if (want && name !== want) continue;
+      const stored = Number(m.meta?.duration_ms);
+      if (Number.isFinite(stored) && stored >= 0) return stored;
+      const start = Date.parse(m.created_at || "");
+      if (Number.isFinite(start)) return Math.max(0, now - start);
+    }
+  }
+  if (key === "reflect") {
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const m = slice[i];
+      if (m?.meta?.kind !== "llm_turn" || m?.meta?.status !== "running") continue;
+      const stored = Number(m.meta?.duration_ms);
+      if (Number.isFinite(stored) && stored >= 0) return stored;
+      const started = Number(m.meta?.started_ms);
+      if (Number.isFinite(started)) return Math.max(0, now - started);
+    }
+  }
+  return Math.max(0, now - runTimingPhaseStartedAt.value);
+}
+
 const runTimingLiveLabel = computed(() => {
   const key = runTimingPhaseKey.value;
   if (!key) return "";
-  const ms = Math.max(0, runTimingNowMs.value - runTimingPhaseStartedAt.value);
-  const dur = formatDurationMs(ms);
+  const ms = runTimingDurationMs(key);
+  const dur = ms == null ? "" : formatDurationMs(ms);
   const label = runTimingPhaseLabel(key);
   return dur ? `${label} · ${dur}` : label;
 });
@@ -2542,9 +2591,8 @@ const thread = computed(() => {
     if (!activityBuf.length) return;
     const entries = sortByCreatedAt(pruneOrphanLlmSeals(activityBuf));
     activityBuf = [];
-    // Keep mid-run asides (run_text) inside the tool group, between tool rows —
-    // not a separate run_progress stack outside (that looked like a final bubble
-    // then shrank).
+    // Mid-run assistant prose is a real bubble (flush happens before the msg),
+    // so tool waves naturally split around user-facing text.
     if (entries.length) {
       items.push({
         kind: "tools",
@@ -2566,42 +2614,6 @@ const thread = computed(() => {
       !(m.content || "").trim() &&
       !m?.meta?.streaming &&
       !(m.attachments && m.attachments.length)
-    );
-  }
-
-  /**
-   * Next thread message after ``fromIdx``, skipping hidden/empty rows and
-   * trailing llm_turn cards. A seal reflection after the final assistant reply
-   * must not force that reply into run_text.
-   */
-  function nextAfterLlmTurns(fromIdx) {
-    for (let j = fromIdx; j < msgs.length; j++) {
-      const n = msgs[j];
-      if (isHiddenTool(n)) continue;
-      if (isEmptyAssistant(n)) continue;
-      if (awaitNotifyAck && isNotifyAck(n)) continue;
-      if (isLlmTurn(n)) continue;
-      return n;
-    }
-    return null;
-  }
-
-  /** Pasteable chat image markdown — must stay a real bubble (not plain run_progress). */
-  function hasChatImageMarkdown(m) {
-    return /!\[[^\]]*\]\([^)\s]+\)/.test(String(m?.content || ""));
-  }
-
-  /** Assistant text mid-run stays with the tool group so order stays chronological. */
-  function isRunContinue(n) {
-    if (!n) return false;
-    // llm_turns alone are not a "run continues" signal — see nextAfterLlmTurns.
-    if (isTool(n) || isGrounding(n) || isScreenshot(n)) return true;
-    return (
-      isVault(n) ||
-      isApproval(n) ||
-      isClarify(n) ||
-      isDeskReq(n) ||
-      isBotDelete(n)
     );
   }
 
@@ -2636,29 +2648,9 @@ const thread = computed(() => {
     if (isEmptyAssistant(m)) {
       continue;
     }
-    // Mid-run asides: stay in the tool group (chronological). GUARD cards stay
-    // centred. Image markdown used to force a full bubble even when tools kept
-    // running after — that left a premature answer then an orphan tool strip.
-    // When more tools follow, fold image asides as run_text too; the final
-    // settle bubble (no tools after) remains a real message.
-    // Look past llm_turns so a seal after the final reply does not mis-classify
-    // it. While the bot is still busy and no later item exists yet, fold too —
-    // otherwise the aside flashes as a full bubble then shrinks when the next
-    // tool arrives.
-    if (
-      m?.role === "assistant" &&
-      activityBuf.length &&
-      !guardReply(m)
-    ) {
-      const next = nextAfterLlmTurns(i + 1);
-      if (isRunContinue(next) || (!next && busy.value)) {
-        activityBuf.push({
-          ...m,
-          meta: { ...(m.meta || {}), kind: "run_text" },
-        });
-        continue;
-      }
-    }
+    // User-facing assistant prose mid-run stays a real streaming bubble.
+    // flushActivity() before the msg splits tool groups around it (wave →
+    // bubble → wave). Do not fold into run_text — that hid progress updates.
     if (isActivity(m)) {
       activityBuf.push(m);
       continue;

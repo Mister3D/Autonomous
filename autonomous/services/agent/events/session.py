@@ -226,8 +226,10 @@ class RunSession:
     def close_assistant(self, *, error: str | None = None) -> None:
         msg_id = self.ctx["msg_id"]
         if not msg_id:
-            # Still drop pending images into a new bubble if we only shared files.
-            if self.ctx.get("pending_images_md"):
+            # Mid-run prose (or file shares) with no open bubble yet — open one
+            # so user-facing text is not dropped when tools start.
+            has_text = bool((self.ctx.get("content") or "").strip())
+            if self.ctx.get("pending_images_md") or has_text:
                 self.ensure_assistant()
                 msg_id = self.ctx["msg_id"]
             else:
@@ -702,17 +704,21 @@ class RunSession:
             # already closed it — or files_attach opened a streaming orphan via
             # HTTP — reuse/create one so the final reply is not dropped.
             #
-            # Critical: when this same assistant message still has tool calls,
-            # do NOT create/persist the user-facing bubble yet. Tools would get
-            # a later created_at and appear *under* the answer (orphan tool
-            # group + premature "done" claim while the desktop is still wrong).
-            # Keep the draft in ctx; close_assistant / a later text-only
-            # message_end writes the bubble after the tools.
+            # Mid-run text + tool calls: persist the user-facing bubble *before*
+            # tools land so the thread reads wave → bubble → wave (streamed live).
+            # assistant_replied stays False — settle still needs a final reply.
             if (text or "").strip():
                 if _message_has_tool_calls(message_obj):
-                    # Draft only — bubble would sit above later tool cards.
                     self.ctx["assistant_replied"] = False
                     self.ctx["content"] = text
+                    if not self.ctx["msg_id"]:
+                        self.ensure_assistant()
+                    try:
+                        self.close_assistant()
+                    except Exception:
+                        log.exception(
+                            "finalize mid-run assistant failed for %s", self.bot
+                        )
                 else:
                     self.ctx["assistant_replied"] = True
                     if not self.ctx["msg_id"]:
