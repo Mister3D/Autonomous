@@ -65,16 +65,18 @@ _SPIN_ABORT_AT = 40
 
 _APPROACH_SPIN_STEER = (
     "APPROACH — screen reading ({what}) ran {n} times without finishing the task.\n"
-    "Stop another look/ground cycle. Prefer keyboard, menus, typing values, or a "
-    "different tool. In one sentence, tell the user what you change. "
-    "Do not ask permission."
+    "Stop another vm_look or vm_ground. "
+    "Use vm_key, vm_type, vm_drag, or vm_click, "
+    "then take ONE screenshot and answer the user. "
+    "In one sentence, tell the user what you change. Do not ask permission."
 )
 
 _APPROACH_SPIN_LAST_STEER = (
-    "APPROACH — screen reading ({what}) has now run {n} times with no typing progress.\n"
-    "Do NOT call vm_look or vm_ground again this turn. Prefer keyboard shortcuts or "
-    "menus to act, type what you need, then take ONE screenshot and answer the "
-    "user. In one sentence say what you change."
+    "APPROACH — screen reading ({what}) has now run {n} times.\n"
+    "Do NOT call vm_look or vm_ground again this turn. "
+    "Use vm_key, vm_type, vm_drag, or vm_click once, "
+    "then take ONE screenshot and answer the user. "
+    "In one sentence say what you change."
 )
 
 # Shell spin reuses the look thresholds. Only pointer-synthesis invocations
@@ -405,8 +407,41 @@ def _tokens_invoke_pointer(tokens: list[str], depth: int) -> bool:
             continue
         if base in _SHELLS:
             return _shell_args_invoke(tokens[index + 1 :], depth)
+        if base == "wmctrl":
+            # Focusing a window (`wmctrl -a`) is not pointer synthesis.
+            return not _wmctrl_activates_only(tokens[index + 1 :])
         return base in _POINTER_BINS
     return False
+
+
+# Short options that only change how `wmctrl -a` names the window.
+_WMCTRL_ACTIVATE_MODIFIERS = frozenset({"i", "x", "F", "v"})
+
+
+def _wmctrl_activates_only(args: list[str]) -> bool:
+    """True when this wmctrl argv only activates a window (`-a`)."""
+    saw_activate = False
+    index = 0
+    n = len(args)
+    while index < n:
+        token = args[index]
+        if token == "--":
+            return saw_activate
+        if token.startswith("--"):
+            return False
+        if token.startswith("-") and len(token) > 1:
+            flags = token[1:]
+            for flag in flags:
+                if flag == "a":
+                    saw_activate = True
+                elif flag not in _WMCTRL_ACTIVATE_MODIFIERS:
+                    return False
+            index += 1
+            if "a" in flags and index < n and not args[index].startswith("-"):
+                index += 1
+            continue
+        index += 1
+    return saw_activate
 
 
 def _segment_invokes_pointer(segment: str, depth: int) -> bool:
@@ -423,10 +458,11 @@ def _segment_invokes_pointer(segment: str, depth: int) -> bool:
 
 
 def _command_invokes_pointer_synth(command: str, depth: int = 0) -> bool:
-    """True when a shell string runs xdotool, wmctrl, or xte.
+    """True when a shell string runs xdotool, xte, or wmctrl as a pointer.
 
-    ``echo`` / ``printf`` / ``apt-get`` arguments and ``command -v`` checks do
-    not count. ``bash -c``, ``sudo``, ``env``, ``timeout``, and ``$(…)`` do.
+    ``wmctrl -a`` (focus a window) does not count. ``echo`` / ``apt-get``
+    arguments and ``command -v`` checks do not count. ``bash -c``, ``sudo``,
+    ``env``, ``timeout``, and ``$(…)`` do when the inner command does.
     """
     if depth > 4:
         return False

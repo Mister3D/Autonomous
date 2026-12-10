@@ -29,7 +29,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - Tool calls need a live API base (`set_serve_api_base` / `serve.pid`). Without it every tool answers « Autonomous API not configured for this Pi session ».
 - Do not put a clock in the frozen system prompt. Compaction is the prefix rewrite.
 - The TypeScript files still mention a local `ExtensionAPI` type. They are not loaded by Node.
-- Look/ground loops and pointer-synthesis shells (`xdotool` / `wmctrl` / `xte`) share one spin ceiling in `steers.py`. Ordinary `vm_terminal_exec` batches (echo sequences) are not part of it. See [pi-agent.md](./pi-agent.md).
+- Look/ground loops and pointer-synthesis shells (`xdotool` / `xte`, and `wmctrl` except `-a` focus) share one spin ceiling in `steers.py`. The look steer names `vm_key` / `vm_type` / `vm_drag` / `vm_click` and one screenshot. Ordinary `vm_terminal_exec` batches (echo sequences) are not part of it. See [pi-agent.md](./pi-agent.md).
 
 ## Quick check
 

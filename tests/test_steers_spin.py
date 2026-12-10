@@ -52,14 +52,15 @@ def _look(state, tool="vm_look"):
         "sudo -u autonomous xdotool click 1",
         "env DISPLAY=:1 xdotool click 1",
         "bash -lc 'xdotool click 1'",
-        'bash -c "wmctrl -a Calc"',
+        "wmctrl -a Calc && xdotool click 1",
+        "wmctrl -l",
+        "wmctrl -r :ACTIVE: -e 0,10,10,200,200",
         "true && xdotool click 1",
         "echo hi; xte 'mousemove 1 2'",
         "echo $(xdotool getmouselocation)",
         "timeout 5 xdotool click 1",
         "timeout -k 2 5 xdotool click 1",
         "eval 'xdotool click 1'",
-        "wmctrl -l",
         "xte 'key Return'",
         "xdotool click 1 2>&1",
     ],
@@ -82,6 +83,12 @@ def test_pointer_invocation_is_detected(command):
         "grep xdotool /tmp/log",
         "bash -lc 'echo xdotool'",
         "python3 -c 'import os; os.system(\"xdotool click 1\")'",
+        "wmctrl -a Calc",
+        "wmctrl -i -a 0x0123456",
+        "wmctrl -xa libreoffice-calc.LibreOffice",
+        'bash -c "wmctrl -a Calc"',
+        "DISPLAY=:1 wmctrl -a Drawing",
+        "sudo wmctrl -a Calculator",
     ],
 )
 def test_mentioning_a_pointer_tool_is_not_an_invocation(command):
@@ -200,10 +207,49 @@ def test_echo_between_xdotool_does_not_reset_the_shell_streak():
     assert state["spin_shell_count"] == 8
 
 
+def test_wmctrl_activate_does_not_spin():
+    state: dict = {}
+    for i in range(45):
+        assert _shell(state, f"wmctrl -a win{i}", code=0) is None
+        _turn(state)
+    assert not spin_should_abort(state)
+    assert int(state.get("spin_shell_total") or 0) == 0
+
+
+def test_look_spin_steer_names_pointer_tools_only():
+    state: dict = {}
+    switch = None
+    for _ in range(8):
+        switch = _look(state)
+        _turn(state)
+    assert switch
+    for name in ("vm_key", "vm_type", "vm_drag", "vm_click"):
+        assert name in switch
+    assert "ONE screenshot" in switch
+    assert "answer the user" in switch
+    lowered = switch.lower()
+    assert "different tool" not in lowered
+    assert "shell" not in lowered
+    assert "xdotool" not in lowered
+    assert "keyboard" not in lowered
+    last = None
+    for _ in range(8):
+        last = _look(state)
+        _turn(state)
+    assert last
+    assert "ONE screenshot" in last
+    assert "vm_key" in last and "vm_click" in last
+    assert "Do NOT call vm_look" in last
+    last_l = last.lower()
+    assert "different tool" not in last_l
+    assert "shell" not in last_l
+    assert "keyboard" not in last_l
+
+
 def test_looks_between_xdotool_do_not_reset_the_shell_streak():
     state: dict = {}
     for i in range(7):
-        assert _shell(state, f"wmctrl -a win{i}", code=0) is None
+        assert _shell(state, f"xdotool mousemove {i} 4", code=0) is None
         _turn(state)
     for _ in range(3):
         _look(state)
