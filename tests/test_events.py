@@ -408,9 +408,10 @@ def test_prompt_changes_method_after_failure():
 
     # System: the principle. The ladder is steered when a method fails again.
     assert "fails twice" in _CORE_SYSTEM_HINT
-    assert "stop repeating it" in _CORE_SYSTEM_HINT
-    assert "less conventional" in _APPROACH_SWITCH_STEER
+    assert "open app" in _CORE_SYSTEM_HINT or "same surface" in _CORE_SYSTEM_HINT
+    assert "less conventional" not in _APPROACH_SWITCH_STEER
     assert "Stop repeating it" in _APPROACH_SWITCH_STEER
+    assert "open app" in _APPROACH_SWITCH_STEER or "same surface" in _APPROACH_SWITCH_STEER
     assert "ONE inventive attempt" in _APPROACH_LAST_STEER
 
 

@@ -225,9 +225,10 @@ def test_latched_key_and_hop_are_refused(home):
         bot, "vm_terminal_exec", {"command": "echo hi"}
     ) == (None, False)
     # With desk GUI active, ordinary shells are refused; focus stays allowed.
+    # (Avoid /usr path greps — those are refused earlier as GUI-app discovery.)
     note_shell_gate(bot, True, desk_gui_active=True)
     text, stop = refuse_latched_shell(
-        bot, "vm_terminal_exec", {"command": "grep -n Color /usr/lib/app.py"}
+        bot, "vm_terminal_exec", {"command": "sed -n '1,20p' /tmp/notes.txt"}
     )
     assert text and "vm_terminal_exec is paused" in text and stop is False
     assert refuse_latched_shell(
@@ -251,6 +252,33 @@ def test_latched_key_and_hop_are_refused(home):
     note_key_gate(bot, True)
     key_text, _ = refuse_latched_tool(bot, "vm_key", {})
     assert key_text and "vm_key is paused" in key_text
+    clear_spin_latch(bot)
+
+
+def test_gui_app_discovery_refused_when_desk_gui_active(home):
+    bot = "spindiscover"
+    clear_spin_latch(bot)
+    # Desk active but shell soft-gate not yet tripped — discovery still refused.
+    note_shell_gate(bot, False, desk_gui_active=True)
+    text, stop = refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "which gimp || true"}
+    )
+    assert text and "discover GUI apps" in text and stop is False
+    text, stop = refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "apt search kolourpaint"}
+    )
+    assert text and "discover GUI apps" in text and stop is False
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "wmctrl -l"}
+    ) == (None, False)
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "wmctrl -a Drawing"}
+    ) == (None, False)
+    # Before desk GUI: discovery still allowed (launch path).
+    note_shell_gate(bot, False, desk_gui_active=False)
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "command -v drawing"}
+    ) == (None, False)
     clear_spin_latch(bot)
 
 

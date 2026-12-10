@@ -105,13 +105,19 @@ _VISION_FAIL_LAST = (
 def _rewrite_vision_failure_steer(tool_name: str, steer: str | None) -> str | None:
     """Keep a failed look/ground/key on GUI tools.
 
-    The generic switch steer says « less conventional method », which models
-    read as a shell pointer or an app hop. Spin steers (the success-path look
-    loop) are left unchanged. Failed ``vm_key`` stays on chords/menus.
+    The generic switch steer used to say « less conventional method », which
+    models read as a shell pointer or an app hop. It now says stay on the
+    open app; spin steers (success-path look loop) are left unchanged.
+    Failed ``vm_key`` stays on chords/menus when the generic ladder fires.
     """
     if not steer:
         return steer
-    if tool_name == "vm_key" and "less conventional" in steer:
+    generic_switch = (
+        "less conventional" in steer
+        or "same surface" in steer
+        or "do not hop to another packaged" in steer
+    )
+    if tool_name == "vm_key" and generic_switch:
         from autonomous.services.agent.steers import _APPROACH_KEY_SWITCH_STEER
 
         marker = "failed "
@@ -125,8 +131,7 @@ def _rewrite_vision_failure_steer(tool_name: str, steer: str | None) -> str | No
     if tool_name not in ("vm_look", "vm_ground"):
         return steer
     last = "ONE inventive attempt" in steer
-    switch = "less conventional" in steer
-    if not last and not switch:
+    if not last and not generic_switch:
         return steer
     marker = "failed "
     start = steer.find(marker)

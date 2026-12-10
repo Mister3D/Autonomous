@@ -20,9 +20,11 @@ log = logging.getLogger("autonomous.agent")
 # single line of principle (``pi_rpc._CORE_SYSTEM_HINT``).
 _APPROACH_SWITCH_STEER = (
     "APPROACH — {what} failed {n} times in a row. Stop repeating it.\n"
-    "Switch to a less conventional but still legitimate method: another tool, "
-    "another entry point, another order of steps. In one sentence, tell the "
-    "user what failed and what you try next. Do not ask permission to switch."
+    "Change the order of steps or the gesture on the same surface "
+    "(menus, keyboard chords, one pointer action). On the desktop: stay on "
+    "the open app and verify with one look — do not hop to another packaged "
+    "app of the same kind yet. In one sentence, tell the user what failed "
+    "and what you try next. Do not ask permission to switch."
 )
 
 _APPROACH_LAST_STEER = (
@@ -84,11 +86,11 @@ _APPROACH_SPIN_STEER = (
 _APPROACH_SPIN_LAST_STEER = (
     "APPROACH — screen reading ({what}) has now run {n} times.\n"
     "Do NOT call vm_look or vm_ground again this turn. "
-    "One menu/keyboard chord or pointer action on the current app. Only if a "
-    "vm_look already showed that UI cannot finish the task, kill it and switch "
-    "once to another packaged desktop app of the same kind — then take ONE "
-    "screenshot and continue (do not stop early; do not hop again). "
-    "In one sentence say what you change."
+    "Stay on the current app: one menu/keyboard chord or pointer action, then "
+    "verify with ONE look when a stroke lands. Hop once to another packaged "
+    "desktop app of the same kind only if a verifying look already showed this "
+    "window is truly unusable — then take ONE screenshot and continue (do not "
+    "stop early; do not hop again). In one sentence say what you change."
 )
 
 _APPROACH_KEY_SWITCH_STEER = (
@@ -130,10 +132,11 @@ _APPROACH_KEY_SPIN_LAST_STEER = (
 _APPROACH_SHELL_SPIN_STEER = (
     "APPROACH — shell use ({what}) ran {n} times without "
     "vm_type or a real vm_drag.\n"
-    "Stop diving the shell (source greps, xdotool, package dives). "
-    "Focus the window if needed (wmctrl -a), then vm_drag or vm_type on the "
-    "task surface. In one sentence, tell the user what you change. "
-    "Do not ask permission."
+    "Stop diving the shell (source greps, which/apt search, package dives, "
+    "xdotool). Do not discover GUI apps via the shell — use the desktop menu "
+    "or an already-open window. Focus if needed (wmctrl -a), then vm_drag or "
+    "vm_type on the task surface. In one sentence, tell the user what you "
+    "change. Do not ask permission."
 )
 
 _APPROACH_SHELL_SPIN_LAST_STEER = (
@@ -576,6 +579,48 @@ _WMCTRL_FOCUS_RE = re.compile(
     r"^\s*(?:DISPLAY=\S+\s+)?wmctrl\s+-a\b[^\n;&|]*\s*$",
     re.IGNORECASE,
 )
+# Window list (not focus) is fine; discovery hunts are not.
+_WMCTRL_LIST_RE = re.compile(
+    r"^\s*(?:DISPLAY=\S+\s+)?wmctrl\s+-[lpxG]+\b[^\n;&|]*\s*$",
+    re.IGNORECASE,
+)
+
+# Once the desk GUI is active, refuse shell hunts for another GUI binary
+# (which / apt search / find / greps of app paths). Launch already happened.
+_GUI_APP_DISCOVERY_RE = re.compile(
+    r"(?:"
+    r"\b(?:which|whereis)\b|"
+    r"\bcommand\s+-v\b|"
+    r"\btype\s+(?:-a\s+)?[A-Za-z0-9_./+-]+|"
+    r"\bapt(?:-cache|itude)?\s+search\b|"
+    r"\b(?:dpkg|rpm)\s+-(?:L|S|ql)\b|"
+    r"\bpacman\s+-Ql\b|"
+    r"\bfind\b[^\n;|&]{0,160}?(?:/usr|/opt|/bin|/sbin|\.desktop\b)|"
+    r"\b(?:grep|rg|ag|ack)\b[^\n;|&]{0,200}?"
+    r"(?:/usr/(?:bin|share/applications|lib|local)|"
+    r"\.desktop\b|bin/[A-Za-z0-9_.+-]+)"
+    r")",
+    re.IGNORECASE,
+)
+
+_GUI_APP_DISCOVERY_REFUSAL = (
+    "HOST — do not discover GUI apps via the shell during a pointer/desktop "
+    "session (which, command -v, apt search, find, binary/path greps). "
+    "Use the desktop application menu or an already-open window "
+    "(wmctrl -a / wmctrl -l). Finish with vm_ground → vm_click / vm_drag / "
+    "vm_type / vm_key on the open app."
+)
+
+# Too many tools before the first real canvas/document stroke on a desk task.
+_PRE_STROKE_STEER_AT = 12
+_APPROACH_PRE_STROKE_STEER = (
+    "APPROACH — {n} tools ran on this desktop task before a real stroke "
+    "or typed text.\n"
+    "Stop exploring. Stay on the open app: pick the needed control "
+    "(for drawing/editing prefer the shape tool — ellipse/oval/… — and colour), "
+    "ONE vm_drag on the canvas/document, then ONE vm_look to verify. "
+    "Do not hop apps or discover apps via the shell."
+)
 
 
 def command_has_setsid_launch(command: str) -> bool:
@@ -591,6 +636,39 @@ def command_is_window_focus_only(command: str) -> bool:
     # Single focus, or a short chain of focus-only calls.
     parts = re.split(r"\s*(?:&&|;)\s*", text)
     return bool(parts) and all(_WMCTRL_FOCUS_RE.match(p or "") for p in parts)
+
+
+def command_is_window_list_only(command: str) -> bool:
+    """True when the shell only lists windows (``wmctrl -l`` / ``-lp``…)."""
+    text = str(command or "").strip()
+    if not text:
+        return False
+    parts = re.split(r"\s*(?:&&|;)\s*", text)
+    return bool(parts) and all(
+        _WMCTRL_FOCUS_RE.match(p or "") or _WMCTRL_LIST_RE.match(p or "")
+        for p in parts
+    )
+
+
+def command_is_gui_app_discovery(command: str) -> bool:
+    """True when the shell hunts for GUI binaries/packages (not focus/list)."""
+    text = str(command or "").strip()
+    if not text:
+        return False
+    if command_is_window_focus_only(text) or command_is_window_list_only(text):
+        return False
+    return bool(_GUI_APP_DISCOVERY_RE.search(text))
+
+
+def gui_app_discovery_refusal(
+    command: str, *, desk_gui_active: bool
+) -> str | None:
+    """Refuse GUI-app discovery shells once a desktop pointer session is live."""
+    if not desk_gui_active:
+        return None
+    if not command_is_gui_app_discovery(command):
+        return None
+    return _GUI_APP_DISCOVERY_REFUSAL
 
 
 def _mark_desk_gui_active(state: dict[str, Any]) -> None:
@@ -775,6 +853,34 @@ def _clear_hop_budget(state: dict[str, Any], sent: dict[str, int]) -> None:
     sent.pop("spin:hop", None)
 
 
+def _note_pre_stroke_tool(
+    state: dict[str, Any], sent: dict[str, int], tool_name: str
+) -> str | None:
+    """Steer once when many tools run before the first real desk stroke."""
+    if not state.get("desk_gui_active"):
+        return None
+    if state.get("spin_had_stroke"):
+        return None
+    if tool_name in ("vm_desk_status", "vm_request_desk", "react"):
+        return None
+    n = int(state.get("spin_pre_stroke_tools") or 0) + 1
+    state["spin_pre_stroke_tools"] = n
+    if n < _PRE_STROKE_STEER_AT:
+        return None
+    if int(sent.get("spin:pre_stroke", 0) or 0) >= 1:
+        return None
+    if state.get("approach_steered_turn"):
+        return None
+    sent["spin:pre_stroke"] = 1
+    state["approach_steered_turn"] = True
+    return _APPROACH_PRE_STROKE_STEER.format(n=n)
+
+
+def _mark_had_stroke(state: dict[str, Any]) -> None:
+    state["spin_had_stroke"] = True
+    state["spin_pre_stroke_tools"] = 0
+
+
 def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
     """Count pointer-synth shells always; any shell once the desk GUI is active.
 
@@ -923,7 +1029,7 @@ def _approach_steer_for(
                 return _APPROACH_SPIN_STEER.format(
                     what="vm_look/vm_ground", n=spin_n
                 )
-            return None
+            return _note_pre_stroke_tool(state, sent, tool_name)
         progressed = _gui_pointer_progress(state, tool_name, args)
         if progressed:
             state["spin_look_count"] = 0
@@ -942,6 +1048,7 @@ def _approach_steer_for(
                 state["spin_vision_verify_pending"] = False
             # A real stroke/type means the current app is workable — reset hop.
             _clear_hop_budget(state, sent)
+            _mark_had_stroke(state)
             # Stroke / type clears keyboard and toolbar-click floods; looks do not.
             _clear_key_spin(state, sent)
             _clear_click_spin(state, sent)
@@ -953,9 +1060,15 @@ def _approach_steer_for(
         elif tool_name in _SHELL_SPIN_PROGRESS_CLICK_KEY and not desk_was_active:
             _clear_shell_spin_streak(state, sent)
         if tool_name == "vm_key":
-            return _note_key_spin(state, sent)
+            key_steer = _note_key_spin(state, sent)
+            if key_steer:
+                return key_steer
+            return _note_pre_stroke_tool(state, sent, tool_name)
         if tool_name == "vm_click":
-            return _note_click_spin(state, sent)
+            click_steer = _note_click_spin(state, sent)
+            if click_steer:
+                return click_steer
+            return _note_pre_stroke_tool(state, sent, tool_name)
         if tool_name == "vm_terminal_exec":
             if _note_pointer_shell(state, args):
                 shell_steer = _shell_spin_steer(state, sent)
@@ -969,6 +1082,9 @@ def _approach_steer_for(
                 sent["spin:hop"] = 1
                 state["approach_steered_turn"] = True
                 return _APPROACH_APP_HOP_STEER
+            return _note_pre_stroke_tool(state, sent, tool_name)
+        if tool_name in _SPIN_TOOLS or tool_name in _DESK_GUI_TOOLS:
+            return _note_pre_stroke_tool(state, sent, tool_name)
         return None
     # Failures of look/ground still advance the spin streak (failed reads
     # are the same loop). Other tool failures keep the look count.

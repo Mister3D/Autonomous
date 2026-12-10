@@ -368,6 +368,8 @@ export default function (pi: ExtensionAPI) {
       "hunt cells. Canvas or drawing strokes: vm_ground + vm_drag (or vm_click), never a " +
       "shell pointer and not a look loop instead of drawing — but after a stroke or before " +
       "a user-facing screenshot reply, one vm_look to verify colour/shape is required. " +
+      "Visual drawing/editing short path: prefer the app's shape tool (ellipse/oval/…), " +
+      "set colour, ONE canvas drag, then this look to verify — stay on the open app. " +
       "Optional `question` answered first. NEVER click " +
       "coordinates it states (guesses) — use snapshot screen= or vm_ground.",
     parameters: Type.Object({
@@ -422,11 +424,12 @@ export default function (pi: ExtensionAPI) {
       "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
       "click or invent coords. Then click→vm_click, drag→vm_drag. Spreadsheet cells: " +
       "Name Box or keyboard, then vm_type — not one ground per cell. Canvas or drawing: " +
-      "ground once, then vm_drag or vm_click; never a shell pointer. Toolbar/palette icons: " +
-      "after two failed or uncertain grounds, use that app's menus or keyboard shortcuts, " +
-      "use that app's menus or vm_key chords (Ctrl+N, Alt+F, …) — do not keep grounding the " +
-      "same icons. Switch packaged app only after one vm_look shows this UI cannot finish " +
-      "the task; kill the old process first; at most one switch.",
+      "prefer shape tool (ellipse/oval/…) + colour, ground once, ONE vm_drag on the canvas, " +
+      "then one vm_look — never a shell pointer. Toolbar/palette icons: after two failed or " +
+      "uncertain grounds, use that app's menus or vm_key chords (Ctrl+N, Alt+F, …) — do not " +
+      "keep grounding the same icons and do not hop apps yet. Stay on this window until one " +
+      "verifying vm_look shows it is truly unusable; then kill and switch packaged app at " +
+      "most once.",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -544,7 +547,8 @@ export default function (pi: ExtensionAPI) {
       "points. Do not re-snapshot / wait_load / browser_text unless that read is empty. " +
       "No change → snapshot once, then vm_look. Never repeat the same action more than twice. " +
       "Canvas clicks are this tool after vm_ground; strokes are vm_drag. Never a shell pointer. " +
-      "Toolbar/palette: after two misses, use menus or vm_key chords — do not hop apps yet.",
+      "Toolbar/palette: after two misses, use menus or vm_key chords — stay on the open app. " +
+      "Drawing/editing: prefer shape tool + colour + one canvas drag, not click thrash.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -726,10 +730,11 @@ export default function (pi: ExtensionAPI) {
       "Drag with the left mouse button from (x,y) to (x2,y2) via VNC. " +
       "You decide when a drag is the gesture. Coordinates from a snapshot / frames " +
       "read or vm_ground (action=drag). Do not invent coordinates. Canvas and drawing " +
-      "strokes are this drag after vm_ground (or a click). Never a shell pointer. " +
-      "If the page then says access is denied, stop and report (no curl, no " +
-      "address-bar thrashing). The result includes the new page. Do not snapshot " +
-      "again unless it is empty.",
+      "strokes are this drag after vm_ground (or a click). Prefer one drag with the " +
+      "shape tool (ellipse/oval/…) after colour is set, then one vm_look to verify — " +
+      "not freehand thrash. Never a shell pointer. If the page then says access is " +
+      "denied, stop and report (no curl, no address-bar thrashing). The result " +
+      "includes the new page. Do not snapshot again unless it is empty.",
     parameters: Type.Object({
       x: Type.Number({ description: "Start X" }),
       y: Type.Number({ description: "Start Y" }),
@@ -777,26 +782,31 @@ export default function (pi: ExtensionAPI) {
       "process checks, plain fetches (no browser session). No desk → asks the user and waits; " +
       "never invent output. passwordless sudo: missing package → `sudo apt-get update` then " +
       "`sudo apt-get install -y …` (bare apt-get lock ≠ policy block). Never invent a " +
-      "permission barrier or ask to authorize apt. GUI: `command -v` first — prefer an " +
-      "already-installed packaged app of the right kind before `apt-get install` — then " +
-      "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
-      "A terminal emulator (xterm, gnome-terminal, …) is not a substitute for that desktop " +
-      "app. Install+launch with known args: one response + batch_sequential. Shell installs/" +
+      "permission barrier or ask to authorize apt. GUI launch (before pointer work): " +
+      "`command -v` once for a known packaged app of the right kind — prefer already " +
+      "installed before `apt-get install` — then `DISPLAY=:1 setsid …` (first try: keep " +
+      "stderr) → confirm process → `wmctrl -a`. Once a desktop app is open / pointer " +
+      "session started: do NOT discover GUI apps via the shell (which, apt search, find, " +
+      "binary greps) — use the desktop menu or an already-open window. A terminal " +
+      "emulator (xterm, gnome-terminal, …) is not a substitute for that desktop app. " +
+      "Install+launch with known args: one response + batch_sequential. Shell installs/" +
       "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/vm_type/vm_key, " +
       "never xdotool or any shell pointer. The server refuses xdotool, ydotool, xte, and xvkbd, " +
       "including sudo, env, setsid, and bash -c wrappers, and refuses installing those " +
-      "packages (apt, apt-get, dnf, yum, pacman, pip). Process checks (command -v, pgrep, ps) still run. " +
-      "Canvas or drawing stays on those tools. " +
+      "packages (apt, apt-get, dnf, yum, pacman, pip). Process checks (pgrep, ps, wmctrl -l) " +
+      "still run; which/command -v during an active pointer session are refused. " +
+      "Canvas or drawing stays on those tools: prefer shape tool (ellipse/oval/…) + colour " +
+      "+ ONE canvas drag + one vm_look. " +
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
       "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
       "never a hand-built .ods, never gimp -b / Script-Fu / --headless export to fake the " +
       "desktop). When the task needs a desktop app (calculator, drawing, " +
       "spreadsheet, …), install/launch a real packaged application — never write a one-off " +
-      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. If that app's UI is " +
-      "unusable after menus/keyboard chords and one verifying vm_look, kill/close that " +
-      "process first, then install/launch another packaged app of the same kind once — " +
-      "do not thrash Escape/click on the broken UI, do not leave two overlapping apps of " +
-      "the same kind, hop apps repeatedly, or fall back to a DIY script. Prefer " +
+      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. Stay on the open app; " +
+      "if its UI is truly unusable after menus/keyboard chords and one verifying vm_look, " +
+      "kill/close that process first, then install/launch another packaged app of the same " +
+      "kind once — do not thrash Escape/click on the broken UI, do not leave two overlapping " +
+      "apps of the same kind, hop apps repeatedly, or fall back to a DIY script. Prefer " +
       "vm_screenshot (paste markdown) over saving " +
       "gnome-screenshot / scrot files for the user-facing capture. Do not analyse desktop " +
       "screenshots with PIL, ImageMagick, or python pixel loops to choose clicks — that is " +

@@ -243,7 +243,8 @@ def test_look_spin_steer_names_pointer_tools_only():
     assert "ONE screenshot" in last
     assert "vm_key" in last or "keyboard" in last.lower()
     assert "Do NOT call vm_look" in last
-    assert "switch once" in last.lower() or "packaged" in last.lower()
+    assert "stay on the current app" in last.lower() or "verifying look" in last.lower()
+    assert "hop once" in last.lower() or "unusable" in last.lower()
     last_l = last.lower()
     assert "different tool" not in last_l
     assert "shell" not in last_l
@@ -599,3 +600,50 @@ def test_failed_vm_key_counts_toward_key_spin():
     )
     assert text and "keyboard chords" in text
     assert state["spin_key_count"] == 4
+
+
+def test_gui_app_discovery_detected():
+    from autonomous.services.agent.steers import (
+        command_is_gui_app_discovery,
+        gui_app_discovery_refusal,
+    )
+
+    assert command_is_gui_app_discovery("which gimp")
+    assert command_is_gui_app_discovery("command -v drawing")
+    assert command_is_gui_app_discovery("apt search paint")
+    assert command_is_gui_app_discovery(
+        "find /usr/bin -name '*paint*' 2>/dev/null | head"
+    )
+    assert command_is_gui_app_discovery(
+        "grep -R Ellipse /usr/share/applications | head"
+    )
+    assert not command_is_gui_app_discovery("wmctrl -a Drawing")
+    assert not command_is_gui_app_discovery("wmctrl -l")
+    assert not command_is_gui_app_discovery("pgrep -a drawing")
+    assert not command_is_gui_app_discovery("echo hello")
+    assert gui_app_discovery_refusal("which gimp", desk_gui_active=False) is None
+    text = gui_app_discovery_refusal("which gimp", desk_gui_active=True)
+    assert text and "discover GUI apps" in text
+
+
+def test_pre_stroke_steer_after_many_tools_without_drag():
+    state: dict = {}
+    assert _shell(state, "DISPLAY=:1 setsid drawing &", code=0) is None
+    _turn(state)
+    text = None
+    # Mix clicks (not look-spin) so the pre-stroke counter can reach 12
+    # without the look soft-gate swallowing the path.
+    for i in range(14):
+        text = _call(
+            state, "vm_click", {"x": i, "y": i}, details={"ok": True}
+        )
+        _turn(state)
+        if text and "before a real stroke" in text:
+            break
+    assert text and "before a real stroke" in text
+    assert "shape tool" in text or "ellipse" in text
+    assert state.get("spin_pre_stroke_tools", 0) >= 12
+    # A real stroke clears the pre-stroke counter.
+    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
+    assert state.get("spin_had_stroke") is True
+    assert state.get("spin_pre_stroke_tools") == 0

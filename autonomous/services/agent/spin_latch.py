@@ -29,6 +29,8 @@ _SPIN_KEYS = (
     "gui_launch_count",
     "spin_hop_gated",
     "desk_gui_active",
+    "spin_pre_stroke_tools",
+    "spin_had_stroke",
 )
 
 _VISION_TOOLS = frozenset({"vm_look", "vm_ground"})
@@ -40,11 +42,11 @@ _BLOCK_ABORT_AT = 3
 # progress tool runs — otherwise Escape/look loops burn the tool budget.
 _GATE_REFUSAL = (
     "HOST — vm_look and vm_ground are paused: too many screen reads without "
-    "finishing the task. Use this app's menus or keyboard (vm_key / vm_type), "
-    "or one real vm_drag on the task surface (a tiny or repeated drag does "
-    "not count) — or switch packaged app of the same kind. "
-    "Do not call vm_look or vm_ground until after that action "
-    "(one verifying look is allowed right after a real stroke)."
+    "finishing the task. Stay on the open app: use its menus or keyboard "
+    "(vm_key / vm_type), or one real vm_drag on the task surface (a tiny or "
+    "repeated drag does not count). Do not hop apps yet. Do not call "
+    "vm_look or vm_ground until after that action (one verifying look is "
+    "allowed right after a real stroke)."
 )
 
 _KEY_GATE_REFUSAL = (
@@ -198,23 +200,32 @@ def refuse_latched_shell(
 
     Pointer-synthesis is always refused under the gate. Once the desk GUI is
     active, ordinary shells (greps, package dives) are refused too. Pure
-    ``wmctrl -a`` focus stays allowed.
+    ``wmctrl -a`` focus stays allowed. GUI-app discovery (which / apt search /
+    find / path greps) is refused as soon as the desk GUI is active — not
+    only after the soft-gate streak.
     """
     if tool_name != "vm_terminal_exec":
         return None, False
     from autonomous.services.agent.steers import (
         _command_invokes_pointer_synth,
         command_is_window_focus_only,
+        command_is_window_list_only,
+        gui_app_discovery_refusal,
     )
 
     command = str((args or {}).get("command") or "")
-    if command_is_window_focus_only(command):
+    if command_is_window_focus_only(command) or command_is_window_list_only(
+        command
+    ):
         return None, False
     with _lock:
-        slot = _latches.get(bot)
-        if not slot or not slot.get("spin_shell_gated"):
-            return None, False
+        slot = _latches.get(bot) or {}
         desk = bool(slot.get("desk_gui_active"))
+        discovery = gui_app_discovery_refusal(command, desk_gui_active=desk)
+        if discovery:
+            return discovery, False
+        if not slot.get("spin_shell_gated"):
+            return None, False
         if desk or _command_invokes_pointer_synth(command):
             return _SHELL_GATE_REFUSAL, False
     return None, False

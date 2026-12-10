@@ -73,6 +73,7 @@ def test_core_keeps_the_global_rules():
     assert "same response" in core
     assert "batch_sequential" in core
     assert "fails twice" in core
+    assert "same surface" in core or "open app" in core
     assert "user's language" in core
     assert "memory_*" in core and "notebook_*" in core
 
@@ -156,9 +157,11 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "Toolbar/palette" in text
     assert "menus or keyboard" in text or "menus/keyboard" in text or "vm_key chords" in text
     assert "Ctrl+N" in text and "Alt+F" in text
-    assert "already-installed packaged app" in text
+    assert "already-installed" in text or "already installed" in text
     assert "terminal emulator" in text
-    assert "hop apps repeatedly" in text or "at most one switch" in text
+    assert "hop apps repeatedly" in text or "at most once" in text or "at most one switch" in text
+    assert "shape tool" in text and ("ellipse" in text or "oval" in text)
+    assert "do NOT discover GUI apps via the shell" in text or "do not discover GUI apps" in text.lower()
     for banned in ("B6", "D5", "F9", "paint", "Paint"):
         assert banned not in text
     assert "paste that markdown into your assistant reply" in text
@@ -227,7 +230,8 @@ def test_approach_steer_fires_on_the_second_failure_then_once_more():
     assert _fail(state) is None
     steer = _fail(state)
     assert steer and "failed 2 times in a row" in steer
-    assert "less conventional" in steer
+    assert "same surface" in steer or "open app" in steer
+    assert "less conventional" not in steer
     assert "Do not ask permission" in steer
     _new_turn(state)
     assert _fail(state) is None
