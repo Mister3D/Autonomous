@@ -63,10 +63,10 @@ _CLICK_GATE_REFUSAL = (
 )
 
 _SHELL_GATE_REFUSAL = (
-    "HOST — vm_terminal_exec is paused on this desktop task: too many shells "
-    "without typed text or a real stroke. Focus with wmctrl -a if needed, "
-    "then vm_type or one real vm_drag. Do not grep sources, drive the GUI "
-    "from the shell, or dive packages until after that action."
+    "HOST — pointer-injection shells are paused (xdotool / xte / wmctrl "
+    "gestures): too many without typed text or a real stroke. Focus with "
+    "wmctrl -a if needed, then vm_type or one real vm_drag. Ordinary shells "
+    "(apt, which, command -v, grep, echo) stay allowed."
 )
 
 _HOP_GATE_REFUSAL = (
@@ -194,11 +194,11 @@ def refuse_latched_click(bot: str, tool_name: str) -> tuple[str | None, bool]:
 def refuse_latched_shell(
     bot: str, tool_name: str, args: dict[str, Any] | None = None
 ) -> tuple[str | None, bool]:
-    """Soft-gate shells after the last shell-spin steer.
+    """Soft-gate pointer-synthesis shells after the last shell-spin steer.
 
-    Pointer-synthesis is always refused under the gate. Once the desk GUI is
-    active, ordinary shells (greps, package dives) are refused too. Pure
-    ``wmctrl -a`` focus stays allowed.
+    Only xdotool / xte / non-focus wmctrl are refused under the gate.
+    Ordinary shells (apt, which, command -v, grep, echo) stay allowed even
+    when the desk GUI is active. Pure ``wmctrl -a`` focus stays allowed.
     """
     if tool_name != "vm_terminal_exec":
         return None, False
@@ -214,8 +214,7 @@ def refuse_latched_shell(
         slot = _latches.get(bot)
         if not slot or not slot.get("spin_shell_gated"):
             return None, False
-        desk = bool(slot.get("desk_gui_active"))
-        if desk or _command_invokes_pointer_synth(command):
+        if _command_invokes_pointer_synth(command):
             return _SHELL_GATE_REFUSAL, False
     return None, False
 

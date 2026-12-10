@@ -125,22 +125,23 @@ _APPROACH_KEY_SPIN_LAST_STEER = (
     "vm_look. Do not hop apps."
 )
 
-# Shell spin reuses the look thresholds. Pointer-synthesis always counts;
-# after the desk GUI is active, ordinary shells (grep/source dives) count too.
+# Shell spin reuses the look thresholds. Only pointer-synthesis shells count
+# (xdotool / xte / wmctrl except focus). Ordinary apt/which/grep stay free.
 _APPROACH_SHELL_SPIN_STEER = (
     "APPROACH — shell use ({what}) ran {n} times without "
     "vm_type or a real vm_drag.\n"
-    "Stop diving the shell (source greps, xdotool, package dives). "
+    "Stop driving the GUI from the shell (xdotool / xte / wmctrl gestures). "
     "Focus the window if needed (wmctrl -a), then vm_drag or vm_type on the "
-    "task surface. In one sentence, tell the user what you change. "
-    "Do not ask permission."
+    "task surface. Install/search (apt, which, command -v) stays allowed. "
+    "In one sentence, tell the user what you change. Do not ask permission."
 )
 
 _APPROACH_SHELL_SPIN_LAST_STEER = (
     "APPROACH — shell use ({what}) has now run {n} times.\n"
-    "Do NOT call vm_terminal_exec again this turn except wmctrl -a to focus. "
-    "Use vm_type or one real vm_drag on the task surface, then ONE vm_look. "
-    "In one sentence say what you change."
+    "Do NOT call pointer-injection shells this turn (xdotool / xte / wmctrl "
+    "gestures). wmctrl -a focus, apt/which/command -v, and other ordinary "
+    "shells stay allowed. Use vm_type or one real vm_drag on the task "
+    "surface, then ONE vm_look. In one sentence say what you change."
 )
 
 # Tools that mean the agent is driving the desktop GUI (not a pure shell task).
@@ -290,7 +291,6 @@ _FALLBACK_POINTER_RE = re.compile(
     re.IGNORECASE,
 )
 _SHELL_SPIN_WHAT_POINTER = "xdotool/wmctrl/xte"
-_SHELL_SPIN_WHAT_DESK = "vm_terminal_exec on the desktop task"
 
 
 def _bin_name(token: str) -> str:
@@ -776,31 +776,20 @@ def _clear_hop_budget(state: dict[str, Any], sent: dict[str, int]) -> None:
 
 
 def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
-    """Count pointer-synth shells always; any shell once the desk GUI is active.
+    """Count pointer-synthesis shells only (xdotool / xte / non-focus wmctrl).
 
-    Focus-only ``wmctrl -a`` never counts — it is the allowed way to refocus
-    under the soft-gate. Pure echo batches with no desk GUI stay uncounted
-    (tool-echo-250).
+    Focus-only ``wmctrl -a`` never counts. Ordinary shells (apt, which,
+    command -v, grep, echo) never count — even after the desk GUI is active —
+    so search/install stays usable during a pointer task.
     """
     command = str((args or {}).get("command") or "")
     if command_is_window_focus_only(command):
         return False
-    is_pointer = _command_invokes_pointer_synth(command)
-    desk = bool(state.get("desk_gui_active"))
-    if not is_pointer and not desk:
+    if not _command_invokes_pointer_synth(command):
         return False
-    # Soft-gate streak covers desk greps + pointer synth. Abort total stays
-    # pointer-synth only so look+echo interlacing cannot trip the ceiling.
     state["spin_shell_count"] = int(state.get("spin_shell_count") or 0) + 1
-    if is_pointer:
-        state["spin_shell_total"] = int(state.get("spin_shell_total") or 0) + 1
+    state["spin_shell_total"] = int(state.get("spin_shell_total") or 0) + 1
     return True
-
-
-def _shell_spin_what(state: dict[str, Any]) -> str:
-    if state.get("desk_gui_active"):
-        return _SHELL_SPIN_WHAT_DESK
-    return _SHELL_SPIN_WHAT_POINTER
 
 
 def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None:
@@ -808,7 +797,7 @@ def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None
         return None
     streak = int(state.get("spin_shell_count") or 0)
     last_sent = int(sent.get("spin:shell", 0) or 0)
-    what = _shell_spin_what(state)
+    what = _SHELL_SPIN_WHAT_POINTER
     text: str | None = None
     if streak >= _SPIN_LAST_AT and last_sent < 2:
         sent["spin:shell"] = 2

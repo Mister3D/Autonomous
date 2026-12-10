@@ -118,7 +118,7 @@ def test_varying_successful_xdotool_steers_then_aborts():
     assert "ran 4 times" in seen[0][1]
     assert "Do not ask permission" in seen[0][1]
     assert "has now run 6 times" in seen[1][1]
-    assert "Do NOT call vm_terminal_exec" in seen[1][1]
+    assert "Do NOT call pointer-injection shells" in seen[1][1]
     assert all("failed" not in text for _, text in seen)
     assert spin_should_abort(state)
     assert state["spin_shell_total"] == 40
@@ -540,33 +540,34 @@ def test_shell_pointer_last_steer_soft_gates_until_progress():
     assert state.get("spin_shell_count") == 0
 
 
-def test_desk_gui_shell_flood_soft_gates_ordinary_commands():
-    """After a desktop app is up, greps/source dives share the shell soft-gate."""
+def test_desk_gui_keeps_ordinary_shells_free():
+    """After a desktop app is up, apt/which/grep stay outside the shell soft-gate."""
     state: dict = {}
     assert _shell(state, "DISPLAY=:1 setsid mypaint &", code=0) is None
     assert state.get("desk_gui_active") is True
     _turn(state)
-    switch = None
-    for i in range(4):
-        switch = _shell(state, f"grep -n Color /usr/lib/app/gui{i}.py | head", code=0)
+    for cmd in (
+        "which gimp",
+        "command -v kolourpaint",
+        "apt search paint",
+        "sudo apt-get update",
+        "grep -n Color /usr/lib/app/gui.py | head",
+        "echo probe",
+    ):
+        assert _shell(state, cmd, code=0) is None
         _turn(state)
-    assert switch and "shell use" in switch
-    assert state["spin_shell_count"] == 4
+    assert state.get("spin_shell_count", 0) == 0
+    assert not state.get("spin_shell_gated")
+    # Pointer injectors still soft-gate even with the desk active.
     last = None
-    for i in range(2):
-        last = _shell(state, f"sed -n '{i},10p' /usr/lib/app/gui.py", code=0)
+    for i in range(6):
+        last = _shell(state, f"xdotool mousemove {i} {i}", code=0)
         _turn(state)
-    assert last and "Do NOT call vm_terminal_exec" in last
+    assert last and "has now run 6 times" in last
     assert state.get("spin_shell_gated") is True
-    # Toolbar click must not wash the desk-shell gate.
-    assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
-    assert state.get("spin_shell_gated") is True
-    # Focus-only stays uncounted / allowed at the latch layer.
+    # Focus-only and ordinary search stay free under the latch.
     assert _shell(state, "wmctrl -a MyPaint", code=0) is None
-    assert state.get("spin_shell_count") == 6
-    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
-    assert state.get("spin_shell_gated") is False
-    assert state.get("spin_shell_count") == 0
+    assert _shell(state, "which inkscape", code=0) is None
 
 
 def test_echo_batch_without_desk_gui_is_not_shell_spin():

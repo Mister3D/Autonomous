@@ -219,17 +219,25 @@ def test_latched_key_and_hop_are_refused(home):
     text, stop = refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "xdotool click 1"}
     )
-    assert text and "vm_terminal_exec is paused" in text and stop is False
-    # Without desk GUI, ordinary shells stay allowed under the pointer soft-gate.
+    assert text and "pointer-injection shells are paused" in text and stop is False
+    # Ordinary shells stay allowed under the pointer soft-gate (desk or not).
     assert refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "echo hi"}
     ) == (None, False)
-    # With desk GUI active, ordinary shells are refused; focus stays allowed.
     note_shell_gate(bot, True, desk_gui_active=True)
-    text, stop = refuse_latched_shell(
+    assert refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "grep -n Color /usr/lib/app.py"}
+    ) == (None, False)
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "which gimp"}
+    ) == (None, False)
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "apt search paint"}
+    ) == (None, False)
+    text, stop = refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "xdotool mousemove 1 1"}
     )
-    assert text and "vm_terminal_exec is paused" in text and stop is False
+    assert text and "pointer-injection" in text and stop is False
     assert refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "wmctrl -a MyPaint"}
     ) == (None, False)
