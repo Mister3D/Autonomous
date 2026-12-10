@@ -359,8 +359,11 @@ export default function (pi: ExtensionAPI) {
       "screen= points). " +
       "Use when that read is empty/inconclusive, after an unverified gesture, or before " +
       "reporting failure. No two calls with no gesture between. On a block page: one look " +
-      "to confirm, then stop or one reset — do not thrash. Optional `question` answered " +
-      "first. NEVER click coordinates it states (guesses) — use snapshot screen= or vm_ground.",
+      "to confirm, then stop or one reset — do not thrash. Spreadsheet: Name Box or " +
+      "keyboard jump before any look loop; the formula is vm_type after focus — do not " +
+      "hunt cells. Canvas or drawing: vm_ground + vm_drag (or vm_click), never a shell " +
+      "pointer and not another look. Optional `question` answered first. NEVER click " +
+      "coordinates it states (guesses) — use snapshot screen= or vm_ground.",
     parameters: Type.Object({
       question: Type.Optional(
         Type.String({
@@ -411,7 +414,9 @@ export default function (pi: ExtensionAPI) {
       "browser_snapshot / browser_frames_snapshot lack the control; else vm_click screen=. " +
       "Never xdotool or guessed coords. Do not ground digits one-by-one — focus once, " +
       "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
-      "click or invent coords. Then click→vm_click, drag→vm_drag.",
+      "click or invent coords. Then click→vm_click, drag→vm_drag. Spreadsheet cells: " +
+      "Name Box or keyboard, then vm_type — not one ground per cell. Canvas or drawing: " +
+      "ground once, then vm_drag or vm_click; never a shell pointer.",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -524,7 +529,8 @@ export default function (pi: ExtensionAPI) {
       "label; shortest path. Sliders → vm_drag. button: left|right|middle|double|move " +
       "(hover). Result IS the next page: answer if it has the fact, else use its screen= " +
       "points. Do not re-snapshot / wait_load / browser_text unless that read is empty. " +
-      "No change → snapshot once, then vm_look. Never repeat the same action more than twice.",
+      "No change → snapshot once, then vm_look. Never repeat the same action more than twice. " +
+      "Canvas clicks are this tool after vm_ground; strokes are vm_drag. Never a shell pointer.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -573,9 +579,9 @@ export default function (pi: ExtensionAPI) {
       "Type/paste into the focused window (VNC). Click the field first; secrets → vault_type. " +
       "Whole number/formula in ONE call, then vm_key Return. Odd [filled N chars] → vm_look " +
       "once, do not retype/BackSpace/reload. Address bar = web search only (query + Return), " +
-      "never a site URL. Spreadsheet: jump to a cell via the Name Box or keyboard shortcuts " +
-      "(vm_ground/click the Name Box → type the address → Return → type the value/formula → " +
-      "Return) rather than hunting cells by clicking the grid; never unhide columns. " +
+      "never a site URL. Spreadsheet: Name Box or keyboard jump BEFORE any look loop " +
+      "(vm_ground/click the Name Box → type the address → Return → vm_type the value or " +
+      "formula → Return). Do not hunt cells. Never unhide columns. " +
       "method=type|paste.",
     parameters: Type.Object({
       text: Type.String({ description: "Text to type into the focused control" }),
@@ -659,7 +665,8 @@ export default function (pi: ExtensionAPI) {
       "Press a named key via VNC: Return, Tab, Escape, BackSpace, Delete, " +
       "Left/Up/Right/Down, Page_Up, Page_Down, Home, End, space. Optional repeats. " +
       "Keys go to the focused window. Escape closes a tip, wizard, or dialog that is in the way. " +
-      "Return includes the new page. Do not snapshot again unless that read is empty.",
+      "Return includes the new page. Do not snapshot again unless that read is empty. " +
+      "Spreadsheet: these keys or the Name Box jump to a cell; do not vm_look the grid.",
     parameters: Type.Object({
       key: Type.String({ description: "Key name, e.g. Return or Page_Down" }),
       repeats: Type.Optional(
@@ -698,9 +705,11 @@ export default function (pi: ExtensionAPI) {
     description:
       "Drag with the left mouse button from (x,y) to (x2,y2) via VNC. " +
       "You decide when a drag is the gesture. Coordinates from a snapshot / frames " +
-      "read or vm_ground (action=drag). Do not invent coordinates. If the page then " +
-      "says access is denied, stop and report (no curl, no address-bar thrashing). " +
-      "The result includes the new page. Do not snapshot again unless it is empty.",
+      "read or vm_ground (action=drag). Do not invent coordinates. Canvas and drawing " +
+      "strokes are this drag after vm_ground (or a click). Never a shell pointer. " +
+      "If the page then says access is denied, stop and report (no curl, no " +
+      "address-bar thrashing). The result includes the new page. Do not snapshot " +
+      "again unless it is empty.",
     parameters: Type.Object({
       x: Type.Number({ description: "Start X" }),
       y: Type.Number({ description: "Start Y" }),
@@ -749,8 +758,11 @@ export default function (pi: ExtensionAPI) {
       "permission barrier or ask to authorize apt. GUI: `command -v` → install if needed → " +
       "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
       "Install+launch with known args: one response + batch_sequential. Shell installs/" +
-      "launches/checks only — operate with vm_ground → vm_click/type/key, never xdotool. " +
-      "Graphical tasks stay in the GUI (empty `libreoffice --calc`, never a hand-built .ods). " +
+      "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/type/key, " +
+      "never xdotool or any shell pointer. Canvas or drawing stays on those tools. " +
+      "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
+      "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
+      "never a hand-built .ods). " +
       "NOT for signup/login/download walls or on-page challenges: use browser_* + vm_* — " +
       "never claim it cannot be done after only curl / CLI. No curl/wget (any User-Agent) " +
       "/ CDP scrape of a site you browse " +

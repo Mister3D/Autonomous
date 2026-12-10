@@ -138,6 +138,14 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "DISPLAY=:1 setsid" in text
     assert "never xdotool" in text
     assert "Name Box" in text
+    assert "Name Box or keyboard jump before" in text
+    assert "not one ground per cell" in text
+    assert "never a shell pointer" in text
+    assert "Canvas and drawing" in text
+    assert "not the shell" in text
+    assert "do not vm_look the grid" in text
+    for banned in ("B6", "D5", "F9", "paint", "Paint"):
+        assert banned not in text
     assert "paste that markdown into your assistant reply" in text
     assert "You never see the pixels" in text
     assert "Never repeat the same action more than twice" in text

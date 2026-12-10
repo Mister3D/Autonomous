@@ -2,14 +2,14 @@
 
 **Status**: in place (one-shot exec; interactive PTY = UI tab only)  
 **Key files**: `autonomous/services/terminal.py`, `autonomous/pi_extensions/vm.ts`, `autonomous/services/pi_rpc.py`, `POST /bots/:name/terminal/exec`  
-**Last updated**: 2026-11-30 (sudo/GUI/captcha policy on `vm_terminal_exec` description)
+**Last updated**: 2026-12-10 (canvas and spreadsheet cells stay on GUI tools, not a shell pointer)
 
 ## User behaviour
 
 - In the chat, the Pi agent runs commands (`date`, `curl`, `ping`, everything else) **in the VM** via `vm_terminal_exec`. Without a desktop, the tool requests the VM and waits. It does not invent the output.
 - The desk user `autonomous` has **passwordless sudo**. Installing packages (`sudo apt-get install -y …`) for the task is normal. The agent must not invent an “I don’t have permission / authorize apt” story, and must not `ask_approval` for ordinary VM installs. The only desk gate is `vm_request_desk`.
 - Opening a GUI app then showing a capture: procedure is on the `vm_terminal_exec` / `vm_screenshot` tool descriptions (`command -v`, `DISPLAY=:1`, no stderr redirect on first try, paste markdown into the reply). Do not claim success from a silent `exit_code=0`. Pixel check → `vm_look` (not inventing from `vm_screenshot`, which never sends the PNG to the model).
-- **Using** a native GUI (press calculator buttons, menus): prefer `vm_ground` → `vm_click` / `vm_type`. Do not drive the UI with `xdotool` or guessed clicks in `vm_terminal_exec`; shell is for install/launch/checks. Signup / captcha walls are Chrome GUI (`browser_*` + `vm_*`), not curl/CLI — see the same tool descriptions. See [`grounding.md`](./grounding.md) and [`pi-agent.md`](./pi-agent.md).
+- **Using** a native GUI (press calculator buttons, menus): prefer `vm_ground` → `vm_click` / `vm_type`. Do not drive the UI with `xdotool` or guessed clicks in `vm_terminal_exec`; shell is for install/launch/checks. Canvas or drawing is `vm_ground` + `vm_drag` (or `vm_click`), never a shell pointer. Spreadsheet cells: Name Box or keyboard in the GUI, then `vm_type` — not the shell and not a look loop. Signup / captcha walls are Chrome GUI (`browser_*` + `vm_*`), not curl/CLI — see the same tool descriptions. See [`grounding.md`](./grounding.md) and [`pi-agent.md`](./pi-agent.md).
 - Calls are made **server-side** (`docker exec`) — **no open UI** is needed.
 - While a `vm_terminal_exec` is running, the tool row / folded live line shows **elapsed / timeout** (e.g. `26s / 30s`) from `meta.args.timeout` (default **30** s when omitted, max 600).
 - There is **no host bash**: Pi always starts with `--exclude-tools bash`. To act on the Autonomous host machine itself, the operator gives credentials via the vault (or works outside Autonomous).

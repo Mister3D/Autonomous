@@ -42,6 +42,12 @@ def test_catalogue_covers_registered_executors():
     # Descriptions the prompt-architecture tests lock must survive the parser.
     assert "run one after another" in load_catalogue()["batch_sequential"]["description"]
     assert "FIRST OPEN ONLY" in load_catalogue()["browser_navigate"]["description"]
+    # VM guidance is parsed from pi_extensions/vm.ts — no second copy in tools.py.
+    catalogue = load_catalogue()
+    assert "Name Box or keyboard jump before" in catalogue["vm_look"]["description"]
+    assert "not one ground per cell" in catalogue["vm_ground"]["description"]
+    assert "shell pointer" in catalogue["vm_drag"]["description"].lower()
+    assert "not the shell" in catalogue["vm_terminal_exec"]["description"]
 
 
 def test_web_search_without_ddgs_does_not_invent_hits(monkeypatch):

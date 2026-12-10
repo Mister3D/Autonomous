@@ -2,7 +2,7 @@
 
 **Status**: in place (generic — no site hacks)  
 **Key files**: `autonomous/services/browser.py`, `chrome_cdp_worker.py`, `cdp_client.py`, `desk_input.py` (scroll/key/drag), `pi_extensions/browser.ts` + `vm.ts`, `POST /bots/:name/browser/*`, `POST …/screen/scroll|key|drag|ground`  
-**Last updated**: 2026-12-09 (no widget detector: the agent chooses click or drag; stop on a block page)
+**Last updated**: 2026-12-10 (canvas is vm_ground + vm_drag; spreadsheet cells jump before vm_look)
 
 ## Action loop (enforced order)
 
@@ -13,7 +13,7 @@ The DOM says **where**. The pointer does the **click**. A CDP click (`browser_cl
 | 1. Read | **`browser_snapshot`** / **`browser_frames_snapshot`** | Controls with `screen=x,y`, overlays, `[FOCUSED]`, `[filled N chars]`. No gesture |
 | 2. Locate the rest | **`vm_ground`** | Vision only when the control is absent from that read (canvas, image, native dialog, drawn widget). If the snapshot already lists it, the server returns that `screen=` point with no vision call. A read older than the last click is refused: snapshot again |
 | 3. Act | **`vm_click`** / **`vm_drag`** / **`vm_type`** / **`vm_scroll`** | Real VNC pointer and keys. The mouse glides to the point. A click, drag, scroll, or Return waits briefly and returns the new controls plus a visible-text excerpt — that is the next read |
-| 4. Eyes | **`vm_look`** | When the snapshot is empty. Refused while that read still lists controls. Its x/y are guesses |
+| 4. Eyes | **`vm_look`** | When the snapshot is empty. Refused while that read still lists controls. Its x/y are guesses. Do not hunt spreadsheet cells with look loops (Name Box or keyboard, then `vm_type`). A canvas or drawing is `vm_ground` + `vm_drag` (or `vm_click`), never a shell pointer |
 
 Do not steer the site with CDP scripts, in-page `fetch`, `curl`, or `wget`. Do not mash Backspace because `[filled N chars]` disagrees with the screen: one `vm_look`, then move on.
 
