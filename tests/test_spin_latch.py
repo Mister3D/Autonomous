@@ -10,10 +10,14 @@ from autonomous.services.agent.events.session import RunSession
 from autonomous.services.agent.spin_latch import (
     apply_spin_latch_for_prompt,
     clear_spin_latch,
+    note_click_gate,
     note_hop_gate,
     note_key_gate,
+    note_shell_gate,
+    refuse_latched_click,
     refuse_latched_hop,
     refuse_latched_key,
+    refuse_latched_shell,
     refuse_latched_tool,
     refuse_latched_vision,
     remember_spin_latch,
@@ -205,6 +209,23 @@ def test_latched_key_and_hop_are_refused(home):
     note_key_gate(bot, False)
     assert refuse_latched_key(bot, "vm_key") == (None, False)
 
+    note_click_gate(bot, True)
+    text, stop = refuse_latched_click(bot, "vm_click")
+    assert text and "vm_click is paused" in text and stop is False
+    note_click_gate(bot, False)
+    assert refuse_latched_click(bot, "vm_click") == (None, False)
+
+    note_shell_gate(bot, True)
+    text, stop = refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "xdotool click 1"}
+    )
+    assert text and "shell pointer" in text.lower() and stop is False
+    # Ordinary shells stay allowed under the shell soft-gate.
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "echo hi"}
+    ) == (None, False)
+    note_shell_gate(bot, False)
+
     note_hop_gate(bot, True, launches=2)
     text, stop = refuse_latched_hop(
         bot, "vm_terminal_exec", {"command": "DISPLAY=:1 setsid gimp &"}
@@ -217,7 +238,7 @@ def test_latched_key_and_hop_are_refused(home):
     assert refuse_latched_hop(
         bot, "vm_terminal_exec", {"command": "echo hi"}
     ) == (None, False)
-    # Combined helper covers both gates.
+    # Combined helper covers key / click / shell / hop gates.
     note_key_gate(bot, True)
     key_text, _ = refuse_latched_tool(bot, "vm_key", {})
     assert key_text and "vm_key is paused" in key_text

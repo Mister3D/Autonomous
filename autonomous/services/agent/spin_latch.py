@@ -21,6 +21,10 @@ _SPIN_KEYS = (
     "spin_vision_gated",
     "spin_key_count",
     "spin_key_gated",
+    "spin_click_count",
+    "spin_click_gated",
+    "spin_shell_gated",
+    "spin_progress_drag",
     "gui_launch_count",
     "spin_hop_gated",
 )
@@ -35,16 +39,31 @@ _BLOCK_ABORT_AT = 3
 _GATE_REFUSAL = (
     "HOST — vm_look and vm_ground are paused: too many screen reads without "
     "finishing the task. Use this app's menus or keyboard (vm_key / vm_type), "
-    "or vm_drag / vm_click once — or switch packaged app of the same kind. "
+    "or one real vm_drag on the task surface (a tiny or repeated drag does "
+    "not count) — or switch packaged app of the same kind. "
     "Do not call vm_look or vm_ground until after that action."
 )
 
 _KEY_GATE_REFUSAL = (
     "HOST — vm_key is paused: too many keyboard chords without a stroke or "
-    "typed text. Focus the window (wmctrl -a), then one vm_drag or vm_type on "
-    "the task surface (a toolbar click alone does not reopen keys). If a "
-    "stroke already ran but nothing appeared, focus then drag on the "
-    "document/canvas (not chrome). Do not call vm_key until after that action."
+    "typed text. Focus the window (wmctrl -a), then one real vm_drag or "
+    "vm_type on the task surface (a toolbar click or micro-drag alone does "
+    "not reopen keys). If a stroke already ran but nothing appeared, focus "
+    "then drag a new path on the document/canvas (not chrome). Do not call "
+    "vm_key until after that action."
+)
+
+_CLICK_GATE_REFUSAL = (
+    "HOST — vm_click is paused: too many clicks without a stroke or typed "
+    "text. Focus the window (wmctrl -a), then one real vm_drag or vm_type on "
+    "the task surface. Do not call vm_click until after that action."
+)
+
+_SHELL_GATE_REFUSAL = (
+    "HOST — shell pointer synthesis is paused: too many xdotool/wmctrl/xte "
+    "calls without GUI progress. Use vm_click, vm_type, vm_key, or vm_drag "
+    "once. Do not call vm_terminal_exec to move the pointer or send keys "
+    "until after that action."
 )
 
 _HOP_GATE_REFUSAL = (
@@ -155,6 +174,35 @@ def refuse_latched_key(bot: str, tool_name: str) -> tuple[str | None, bool]:
         return _KEY_GATE_REFUSAL, False
 
 
+def refuse_latched_click(bot: str, tool_name: str) -> tuple[str | None, bool]:
+    """Soft-gate further ``vm_click`` after a click flood without progress."""
+    if tool_name != "vm_click":
+        return None, False
+    with _lock:
+        slot = _latches.get(bot)
+        if not slot or not slot.get("spin_click_gated"):
+            return None, False
+        return _CLICK_GATE_REFUSAL, False
+
+
+def refuse_latched_shell(
+    bot: str, tool_name: str, args: dict[str, Any] | None = None
+) -> tuple[str | None, bool]:
+    """Soft-gate pointer-synthesis shells after the last shell-spin steer."""
+    if tool_name != "vm_terminal_exec":
+        return None, False
+    from autonomous.services.agent.steers import _command_invokes_pointer_synth
+
+    command = str((args or {}).get("command") or "")
+    if not _command_invokes_pointer_synth(command):
+        return None, False
+    with _lock:
+        slot = _latches.get(bot)
+        if not slot or not slot.get("spin_shell_gated"):
+            return None, False
+        return _SHELL_GATE_REFUSAL, False
+
+
 def refuse_latched_hop(
     bot: str, tool_name: str, args: dict[str, Any] | None = None
 ) -> tuple[str | None, bool]:
@@ -182,11 +230,17 @@ def refuse_latched_hop(
 def refuse_latched_tool(
     bot: str, tool_name: str, args: dict[str, Any] | None = None
 ) -> tuple[str | None, bool]:
-    """Refuse vision / key / hop tools when the matching latch gate is set."""
+    """Refuse vision / key / click / shell / hop tools when gated."""
     refusal, stop = refuse_latched_vision(bot, tool_name)
     if refusal:
         return refusal, stop
     refusal, stop = refuse_latched_key(bot, tool_name)
+    if refusal:
+        return refusal, stop
+    refusal, stop = refuse_latched_click(bot, tool_name)
+    if refusal:
+        return refusal, stop
+    refusal, stop = refuse_latched_shell(bot, tool_name, args)
     if refusal:
         return refusal, stop
     return refuse_latched_hop(bot, tool_name, args)
@@ -210,6 +264,26 @@ def note_key_gate(bot: str, gated: bool) -> None:
             slot["spin_key_gated"] = True
         else:
             slot.pop("spin_key_gated", None)
+
+
+def note_click_gate(bot: str, gated: bool) -> None:
+    """Pause or reopen vm_click after the last click-spin steer / real progress."""
+    with _lock:
+        slot = _latches.setdefault(bot, {})
+        if gated:
+            slot["spin_click_gated"] = True
+        else:
+            slot.pop("spin_click_gated", None)
+
+
+def note_shell_gate(bot: str, gated: bool) -> None:
+    """Pause or reopen pointer-synthesis shells after the last shell-spin steer."""
+    with _lock:
+        slot = _latches.setdefault(bot, {})
+        if gated:
+            slot["spin_shell_gated"] = True
+        else:
+            slot.pop("spin_shell_gated", None)
 
 
 def note_hop_gate(bot: str, gated: bool, *, launches: int | None = None) -> None:

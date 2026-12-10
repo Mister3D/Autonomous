@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import shlex
 from pathlib import Path
@@ -39,21 +40,23 @@ _APPROACH_LAST_AT = 4
 
 # Vision/read loops that "succeed" forever without progressing the task.
 _SPIN_TOOLS = frozenset({"vm_look", "vm_ground"})
-# Only these successes count as real GUI progress (clear the look streak).
-# Shell / click / screenshot / lone Escape-Return between looks must NOT
-# reset — models often interleave keys (dismiss dialog) or xdotool and never
-# trip the spin. Typing text or a drag is real progress; a bare vm_key is not.
-_SPIN_PROGRESS_TOOLS = frozenset(
+# Typing / paste always count as GUI progress (clear look / key / hop gates).
+# ``vm_drag`` is conditional — see ``_gui_pointer_progress`` (min travel +
+# new fingerprint). Shell / click / screenshot / bare ``vm_key`` must NOT
+# reset look/key: models interleave Escape or toolbar clicks and never trip
+# the spin, or wash a soft-gate with a 1–2 px drag then re-spin.
+_SPIN_PROGRESS_ALWAYS = frozenset(
     {
         "vm_type",
         "vm_hotkey",
         "vm_clipboard_paste",
-        "vm_drag",
     }
 )
-# A click or named key is real pointer progress for a shell-pointer streak,
-# not for looks: look/click/Escape loops still have to hit the vision ceiling.
-_SHELL_SPIN_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click", "vm_key"}
+# Historical alias: callers/tests that mean "type or a real drag".
+_SPIN_PROGRESS_TOOLS = _SPIN_PROGRESS_ALWAYS | {"vm_drag"}
+# A click or named key clears a shell-pointer streak only (not look/key gates).
+# Real drag progress also clears it; micro/duplicate drags do not.
+_SHELL_SPIN_PROGRESS_CLICK_KEY = frozenset({"vm_click", "vm_key"})
 # Steer early: GUI palette hunts burn the MCT tool budget before a late
 # app switch. Soft-gate further looks at LAST. Abort stays at 40.
 _SPIN_SWITCH_AT = 4
@@ -63,6 +66,10 @@ _SPIN_LAST_AT = 6
 # separate cap forever. Ordinary vm_terminal_exec batches are not included,
 # so a long echo sequence never aborts.
 _SPIN_ABORT_AT = 40
+# Desk is 1920×1200; a real stroke/slider travels tens of pixels. Sub-threshold
+# and near-duplicate drags used to clear soft-gates without advancing the task.
+_DRAG_PROGRESS_MIN_PX = 48.0
+_DRAG_PROGRESS_EPS_PX = 24.0
 
 _APPROACH_SPIN_STEER = (
     "APPROACH — screen reading ({what}) ran {n} times without finishing the task.\n"
@@ -133,6 +140,22 @@ _APPROACH_SHELL_SPIN_LAST_STEER = (
     "Do NOT call vm_terminal_exec to move the pointer, send keys, or focus "
     "windows again this turn. Use vm_click, vm_type, vm_key, or vm_drag once, "
     "then answer the user. In one sentence say what you change."
+)
+
+# Toolbar / chrome click floods without a stroke or typed text — same 4 / 6.
+_APPROACH_CLICK_SPIN_STEER = (
+    "APPROACH — pointer clicks ({what}) ran {n} times without a stroke or "
+    "typed text.\n"
+    "Stop clicking chrome/toolbars in a loop. Focus the window (wmctrl -a), "
+    "then one vm_drag on the task surface or vm_type — another toolbar click "
+    "does not count as progress. Then ONE vm_look. Do not hop apps."
+)
+
+_APPROACH_CLICK_SPIN_LAST_STEER = (
+    "APPROACH — pointer clicks ({what}) have now run {n} times without "
+    "progress.\n"
+    "Do NOT call vm_click again this turn. Focus (wmctrl -a) if needed, then "
+    "vm_drag or vm_type once. Verify with ONE vm_look. Do not hop apps."
 )
 
 # A "failure" of these is a human decision or a marker, not a method to change.
@@ -519,9 +542,10 @@ def _command_invokes_pointer_synth(command: str, depth: int = 0) -> bool:
 
 
 def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> None:
-    """Reset the steer streak only. The abort total stays."""
+    """Reset the steer streak and soft-gate. The abort total stays."""
     state["spin_shell_count"] = 0
     sent.pop("spin:shell", None)
+    state["spin_shell_gated"] = False
 
 
 # Desktop launches via ``setsid`` (tool text's standard GUI start). Counting
@@ -530,11 +554,6 @@ def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> Non
 _SETSID_LAUNCH_RE = re.compile(r"\bsetsid\b", re.IGNORECASE)
 _GUI_LAUNCH_HOP_AT = 2
 _GUI_LAUNCH_HARD_AT = 3
-
-# Only a real stroke or typed text clears a keyboard flood. Toolbar clicks
-# and looks must not — otherwise click/key thrash resets the soft-gate forever.
-_KEY_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS
-
 
 def command_has_setsid_launch(command: str) -> bool:
     """True when the shell string starts a desktop app via ``setsid``."""
@@ -568,10 +587,109 @@ def _note_gui_app_launch(
     return n >= _GUI_LAUNCH_HOP_AT
 
 
+def _as_coord(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _drag_endpoints(
+    args: dict[str, Any] | None,
+) -> tuple[float, float, float, float] | None:
+    raw = args or {}
+    x = _as_coord(raw.get("x"))
+    y = _as_coord(raw.get("y"))
+    x2 = _as_coord(raw.get("x2"))
+    y2 = _as_coord(raw.get("y2"))
+    if None in (x, y, x2, y2):
+        return None
+    return x, y, x2, y2  # type: ignore[return-value]
+
+
+def _drag_travel_px(args: dict[str, Any] | None) -> float | None:
+    ends = _drag_endpoints(args)
+    if ends is None:
+        return None
+    x, y, x2, y2 = ends
+    return math.hypot(x2 - x, y2 - y)
+
+
+def _drag_fingerprint(
+    args: dict[str, Any] | None,
+) -> tuple[int, int, int, int] | None:
+    ends = _drag_endpoints(args)
+    if ends is None:
+        return None
+    x, y, x2, y2 = ends
+    return (int(round(x)), int(round(y)), int(round(x2)), int(round(y2)))
+
+
+def _fingerprints_near(
+    a: tuple[int, int, int, int] | None,
+    b: tuple[int, int, int, int] | None,
+    *,
+    eps: float = _DRAG_PROGRESS_EPS_PX,
+) -> bool:
+    if a is None or b is None:
+        return False
+    return all(abs(a[i] - b[i]) <= eps for i in range(4))
+
+
+def _is_new_drag_progress(
+    state: dict[str, Any], args: dict[str, Any] | None
+) -> bool:
+    """True when a drag travels far enough and is not a near-duplicate wipe."""
+    travel = _drag_travel_px(args)
+    if travel is None or travel < _DRAG_PROGRESS_MIN_PX:
+        return False
+    fingerprint = _drag_fingerprint(args)
+    last = state.get("spin_progress_drag")
+    if isinstance(last, (list, tuple)) and len(last) == 4:
+        last_t = (int(last[0]), int(last[1]), int(last[2]), int(last[3]))
+        if _fingerprints_near(fingerprint, last_t):
+            return False
+    return True
+
+
+def _gui_pointer_progress(
+    state: dict[str, Any],
+    tool_name: str,
+    args: dict[str, Any] | None,
+) -> bool:
+    """Real GUI progress that may clear look / key / hop / click soft-gates.
+
+    Generic pointer rule (not app-specific): typed text always counts; a drag
+    counts only with enough travel and a new fingerprint vs the last clearer.
+    Toolbar clicks never count.
+    """
+    if tool_name in _SPIN_PROGRESS_ALWAYS:
+        return True
+    if tool_name == "vm_drag":
+        return _is_new_drag_progress(state, args)
+    return False
+
+
+def _remember_drag_progress(
+    state: dict[str, Any], args: dict[str, Any] | None
+) -> None:
+    fingerprint = _drag_fingerprint(args)
+    if fingerprint is not None:
+        state["spin_progress_drag"] = fingerprint
+
+
 def _clear_key_spin(state: dict[str, Any], sent: dict[str, int]) -> None:
     state["spin_key_count"] = 0
     sent.pop("spin:key", None)
     state["spin_key_gated"] = False
+
+
+def _clear_click_spin(state: dict[str, Any], sent: dict[str, int]) -> None:
+    state["spin_click_count"] = 0
+    sent.pop("spin:click", None)
+    state["spin_click_gated"] = False
 
 
 def _note_key_spin(state: dict[str, Any], sent: dict[str, int]) -> str | None:
@@ -590,6 +708,25 @@ def _note_key_spin(state: dict[str, Any], sent: dict[str, int]) -> str | None:
         sent["spin:key"] = 1
         state["approach_steered_turn"] = True
         return _APPROACH_KEY_SPIN_STEER.format(what="vm_key", n=spin_n)
+    return None
+
+
+def _note_click_spin(state: dict[str, Any], sent: dict[str, int]) -> str | None:
+    """Advance the toolbar-click flood streak; soft-gate further clicks at LAST."""
+    spin_n = int(state.get("spin_click_count") or 0) + 1
+    state["spin_click_count"] = spin_n
+    if state.get("approach_steered_turn"):
+        return None
+    last_sent = int(sent.get("spin:click", 0) or 0)
+    if spin_n >= _SPIN_LAST_AT and last_sent < 2:
+        sent["spin:click"] = 2
+        state["approach_steered_turn"] = True
+        state["spin_click_gated"] = True
+        return _APPROACH_CLICK_SPIN_LAST_STEER.format(what="vm_click", n=spin_n)
+    if spin_n >= _SPIN_SWITCH_AT and last_sent < 1:
+        sent["spin:click"] = 1
+        state["approach_steered_turn"] = True
+        return _APPROACH_CLICK_SPIN_STEER.format(what="vm_click", n=spin_n)
     return None
 
 
@@ -616,6 +753,7 @@ def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None
     text: str | None = None
     if streak >= _SPIN_LAST_AT and last_sent < 2:
         sent["spin:shell"] = 2
+        state["spin_shell_gated"] = True
         text = _APPROACH_SHELL_SPIN_LAST_STEER.format(
             what=_SHELL_SPIN_WHAT, n=streak
         )
@@ -712,20 +850,27 @@ def _approach_steer_for(
                     what="vm_look/vm_ground", n=spin_n
                 )
             return None
-        if tool_name in _SPIN_PROGRESS_TOOLS:
+        progressed = _gui_pointer_progress(state, tool_name, args)
+        if progressed:
             state["spin_look_count"] = 0
             sent.pop("spin:look", None)
             state["spin_vision_gated"] = False
             # A real stroke/type means the current app is workable — reset hop.
             _clear_hop_budget(state, sent)
-        # Click / stroke / type clears a keyboard flood; looks do not.
-        if tool_name in _KEY_PROGRESS_TOOLS:
+            # Stroke / type clears keyboard and toolbar-click floods; looks do not.
             _clear_key_spin(state, sent)
-        # vm_click clears a shell-pointer streak only. Looks stay counted.
-        if tool_name in _SHELL_SPIN_PROGRESS_TOOLS:
+            _clear_click_spin(state, sent)
+            if tool_name == "vm_drag":
+                _remember_drag_progress(state, args)
+            # Real progress also ends a shell-pointer soft-gate.
+            _clear_shell_spin_streak(state, sent)
+        # vm_click / bare vm_key clear a shell-pointer streak only. Looks stay.
+        elif tool_name in _SHELL_SPIN_PROGRESS_CLICK_KEY:
             _clear_shell_spin_streak(state, sent)
         if tool_name == "vm_key":
             return _note_key_spin(state, sent)
+        if tool_name == "vm_click":
+            return _note_click_spin(state, sent)
         if tool_name == "vm_terminal_exec":
             if _note_pointer_shell(state, args):
                 shell_steer = _shell_spin_steer(state, sent)
@@ -747,11 +892,15 @@ def _approach_steer_for(
         spin_n = int(state.get("spin_look_count") or 0) + 1
         state["spin_look_count"] = spin_n
         state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
-    # Failed chords still count toward the keyboard flood soft-gate.
+    # Failed chords / clicks still count toward their flood soft-gates.
     if tool_name == "vm_key":
         key_steer = _note_key_spin(state, sent)
         if key_steer:
             return key_steer
+    if tool_name == "vm_click":
+        click_steer = _note_click_spin(state, sent)
+        if click_steer:
+            return click_steer
     noted_shell = tool_name == "vm_terminal_exec" and _note_pointer_shell(
         state, args
     )

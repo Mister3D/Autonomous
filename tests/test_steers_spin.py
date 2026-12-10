@@ -399,6 +399,11 @@ def test_screenshot_does_not_clear_the_shell_streak():
     assert text and "ran 4 times" in text
 
 
+def _stroke(x=100, y=100, x2=200, y2=220):
+    """A drag that clears soft-gates (travel ≥ min, unique fingerprint)."""
+    return {"x": x, "y": y, "x2": x2, "y2": y2}
+
+
 def test_second_setsid_launch_steers_against_app_hop():
     state: dict = {}
     assert (
@@ -410,8 +415,10 @@ def test_second_setsid_launch_steers_against_app_hop():
     assert state["gui_launch_count"] == 2
     assert state.get("spin_hop_gated") is True
     _turn(state)
-    # A real stroke clears the hop counter.
+    # A real stroke clears the hop counter; a 1px jitter must not.
     assert _call(state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}) is None
+    assert state.get("spin_hop_gated") is True
+    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
     assert state.get("gui_launch_count") == 0
     assert state.get("spin_hop_gated") is False
 
@@ -433,7 +440,7 @@ def test_vm_key_flood_steers_and_soft_gates_without_pointer_progress():
         _turn(state)
     assert last and "Do NOT call vm_key" in last
     assert state.get("spin_key_gated") is True
-    # Looks and toolbar clicks must not clear the keyboard soft-gate.
+    # Looks, toolbar clicks, and micro-drags must not clear the keyboard soft-gate.
     assert _look(state) is None
     assert state.get("spin_key_gated") is True
     assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
@@ -441,8 +448,83 @@ def test_vm_key_flood_steers_and_soft_gates_without_pointer_progress():
     assert _call(
         state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}
     ) is None
+    assert state.get("spin_key_gated") is True
+    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
     assert state.get("spin_key_gated") is False
     assert state.get("spin_key_count") == 0
+
+
+def test_micro_and_duplicate_drags_do_not_wash_look_or_key_gates():
+    state: dict = {}
+    last = None
+    for _ in range(6):
+        last = _look(state)
+        _turn(state)
+    assert last and "has now run" in last
+    assert state.get("spin_vision_gated") is True
+    # Micro-drag: no clear.
+    assert _call(
+        state, "vm_drag", {"x": 10, "y": 10, "x2": 20, "y2": 15}, details={"ok": True}
+    ) is None
+    assert state.get("spin_vision_gated") is True
+    assert state["spin_look_count"] == 6
+    # First real stroke clears.
+    assert _call(state, "vm_drag", _stroke(400, 300, 700, 560), details={"ok": True}) is None
+    assert state.get("spin_vision_gated") is False
+    assert state["spin_look_count"] == 0
+    # Re-arm the look gate.
+    for _ in range(6):
+        last = _look(state)
+        _turn(state)
+    assert state.get("spin_vision_gated") is True
+    # Same stroke again must not wash the gate (048-style repeat drag).
+    assert _call(state, "vm_drag", _stroke(400, 300, 700, 560), details={"ok": True}) is None
+    assert state.get("spin_vision_gated") is True
+    assert state["spin_look_count"] == 6
+    # A different path clears again.
+    assert _call(state, "vm_drag", _stroke(450, 300, 700, 480), details={"ok": True}) is None
+    assert state.get("spin_vision_gated") is False
+
+
+def test_vm_click_flood_steers_and_soft_gates_without_pointer_progress():
+    state: dict = {}
+    switch = None
+    for i in range(4):
+        switch = _call(
+            state, "vm_click", {"x": i, "y": i}, details={"ok": True}
+        )
+        _turn(state)
+    assert switch and "pointer clicks" in switch
+    assert state["spin_click_count"] == 4
+    last = None
+    for i in range(2):
+        last = _call(
+            state, "vm_click", {"x": 10 + i, "y": 10}, details={"ok": True}
+        )
+        _turn(state)
+    assert last and "Do NOT call vm_click" in last
+    assert state.get("spin_click_gated") is True
+    # Micro-drag does not reopen clicks; a real stroke does.
+    assert _call(
+        state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}
+    ) is None
+    assert state.get("spin_click_gated") is True
+    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
+    assert state.get("spin_click_gated") is False
+    assert state.get("spin_click_count") == 0
+
+
+def test_shell_pointer_last_steer_soft_gates_until_progress():
+    state: dict = {}
+    last = None
+    for i in range(6):
+        last = _shell(state, f"xdotool mousemove {i} {i}", code=0)
+        _turn(state)
+    assert last and "has now run 6 times" in last
+    assert state.get("spin_shell_gated") is True
+    assert _call(state, "vm_type", {"text": "ok"}, details={"ok": True}) is None
+    assert state.get("spin_shell_gated") is False
+    assert state.get("spin_shell_count") == 0
 
 
 def test_failed_vm_key_counts_toward_key_spin():

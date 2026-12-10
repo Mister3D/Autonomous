@@ -28,8 +28,10 @@ from autonomous.services.agent.guard.gate import (
 from autonomous.services.agent.guard.phase import RunPhase
 from autonomous.services.agent.slot import touch_run_progress
 from autonomous.services.agent.spin_latch import (
+    note_click_gate,
     note_hop_gate,
     note_key_gate,
+    note_shell_gate,
     note_vision_gate,
     remember_spin_latch,
 )
@@ -672,10 +674,13 @@ class RunSession:
             if approach_steer:
                 # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
                 _async_steer(self.bot, approach_steer)
-            # Soft look/key gates after last spin steers; hop hard-gate after
-            # the 2nd setsid. Cleared on type/drag (and click for keys).
+            # Soft look/key/click/shell gates after last spin steers; hop
+            # hard-gate after the 2nd setsid. Cleared only on real pointer
+            # progress (type / non-micro non-duplicate drag) — not toolbar clicks.
             note_vision_gate(self.bot, bool(self.ctx.get("spin_vision_gated")))
             note_key_gate(self.bot, bool(self.ctx.get("spin_key_gated")))
+            note_click_gate(self.bot, bool(self.ctx.get("spin_click_gated")))
+            note_shell_gate(self.bot, bool(self.ctx.get("spin_shell_gated")))
             note_hop_gate(
                 self.bot,
                 bool(self.ctx.get("spin_hop_gated")),
