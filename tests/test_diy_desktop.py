@@ -99,6 +99,7 @@ def test_diy_content_is_detected(blob):
         "libreoffice --headless --convert-to pdf note.odt",
         "sudo apt-get install -y gimp",
         "python3 -c \"import PIL; print(PIL.__version__)\"",
+        "python3 -c \"from PIL import Image, ImageDraw; print('pil ok')\"",
         "sudo apt-get install -y python3-pil",
         "convert input.png -resize 50% out.png",
     ],

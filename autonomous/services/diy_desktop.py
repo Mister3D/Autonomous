@@ -63,15 +63,16 @@ _SCRIPT_FU = re.compile(
 )
 # Pixel / image synthesis that produces the GUI deliverable outside the desk.
 # Import alone is fine (version check); drawing + save is the bypass.
+# Import of ImageDraw alone is fine (probe); Draw()/Image.new + shape/save is not.
 _PIL_DRAW = re.compile(
     r"(?:from\s+PIL\s+import\b|import\s+PIL\b|from\s+pillow\b|import\s+pillow\b).*?"
-    r"(?:ImageDraw|Image\.new\b|\.ellipse\b|\.polygon\b|\.line\b|"
+    r"(?:ImageDraw\.Draw\b|Image\.new\b|\.ellipse\b|\.polygon\b|\.line\b|"
     r"\.rectangle\b|\.arc\b|\.pieslice\b|\.chord\b|\.point\b)",
     re.IGNORECASE | re.DOTALL,
 )
 _PIL_SAVE_DRAW = re.compile(
-    r"(?:ImageDraw|\bImage\.new\b).*?"
-    r"(?:\.save\b|ImageDraw|\.ellipse\b|\.polygon\b|\.rectangle\b)",
+    r"(?:ImageDraw\.Draw\b|\bImage\.new\b).*?"
+    r"(?:\.save\b|\.ellipse\b|\.polygon\b|\.rectangle\b|\.line\b|\.arc\b)",
     re.IGNORECASE | re.DOTALL,
 )
 _CAIRO = re.compile(
