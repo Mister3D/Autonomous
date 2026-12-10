@@ -10,6 +10,7 @@ from urllib.parse import quote, urlencode
 from autonomous.services.agent_runtime.api import NOT_CONFIGURED, ToolApi
 from autonomous.services.agent_runtime.catalog import load_catalogue, openai_tools
 from autonomous.services.agent_runtime.web_search import fetch_url, search_web
+from autonomous.services.gui_input import gui_input_refusal
 
 log = logging.getLogger("autonomous.agent_runtime.tools")
 
@@ -653,6 +654,9 @@ class ToolRunner:
         command = str(params.get("command") or "").strip()
         if not command:
             return text_result("command is required")
+        refusal = gui_input_refusal(command)
+        if refusal:
+            return text_result(refusal, {"error": True, "code": "gui_input_refused"})
         timeout = max(1, min(int(float(params.get("timeout") or 30)), 600))
         bot = quote(self.api.bot, safe="")
 

@@ -137,8 +137,11 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "passwordless sudo" in text
     assert "DISPLAY=:1 setsid" in text
     assert "never xdotool" in text
+    assert "The server refuses" in text
+    assert "ydotool" in text
+    assert "xte" in text
     assert "Name Box" in text
-    assert "Name Box or keyboard jump before" in text
+    assert "Name Box or keyboard jump BEFORE" in text
     assert "not one ground per cell" in text
     assert "never a shell pointer" in text
     assert "Canvas and drawing" in text

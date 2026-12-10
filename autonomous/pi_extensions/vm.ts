@@ -758,8 +758,11 @@ export default function (pi: ExtensionAPI) {
       "permission barrier or ask to authorize apt. GUI: `command -v` → install if needed → " +
       "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
       "Install+launch with known args: one response + batch_sequential. Shell installs/" +
-      "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/type/key, " +
-      "never xdotool or any shell pointer. Canvas or drawing stays on those tools. " +
+      "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/vm_type/vm_key, " +
+      "never xdotool or any shell pointer. The server refuses xdotool, ydotool, and xte, " +
+      "including sudo, env, setsid, and bash -c wrappers. Naming them in an apt or dpkg " +
+      "install, or in a process check (command -v, pgrep, ps), still runs. " +
+      "Canvas or drawing stays on those tools. " +
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
       "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
       "never a hand-built .ods). " +
@@ -773,7 +776,8 @@ export default function (pi: ExtensionAPI) {
       command: Type.String({
         description:
           "Shell command, e.g. 'uname -a' or 'ls -la'. " +
-          "Do not hide stderr with >/dev/null 2>&1 on a first GUI launch attempt.",
+          "Do not hide stderr with >/dev/null 2>&1 on a first GUI launch attempt. " +
+          "xdotool, ydotool, and xte are refused.",
       }),
       timeout: Type.Optional(
         Type.Number({

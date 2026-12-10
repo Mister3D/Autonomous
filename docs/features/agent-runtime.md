@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming, tools, sessions, compaction — no Pi process)  
 **Key files**: `autonomous/services/agent_runtime/` (loop, tools, session JSONL, compaction, web search), `autonomous/services/pi_rpc.py` (session table the rest of the host still calls), `autonomous/services/agent/` (run lifecycle, guard, steers), `autonomous/pi_extensions/*.ts` (tool **descriptions** only — not executed)  
-**Last updated**: 2026-12-10 (pointer-shell spin noted; ddgs declared)
+**Last updated**: 2026-12-10 (`vm_terminal_exec` refuses xdotool, ydotool, and xte)
 
 The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`. Product behaviour of the thread (bubbles, tool groups, guard, steers, thinking, stop, queue) is unchanged and still described in detail in [pi-agent.md](./pi-agent.md) where that note talks about the UI. This note is the runtime.
 
@@ -35,7 +35,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 
 ```bash
 python3 -c "import ddgs; from autonomous.services.agent_runtime.web_search import search_web; print(search_web('python', max_results=1).get('ok'))"
-python3 -m pytest tests/test_agent_runtime.py tests/test_prompt_architecture.py tests/test_steers_spin.py tests/test_compaction_notice.py -q
+python3 -m pytest tests/test_gui_input_refusal.py tests/test_agent_runtime.py tests/test_prompt_architecture.py tests/test_steers_spin.py tests/test_compaction_notice.py -q
 python3 -m pytest tests/test_retryable_failed_turn.py tests/test_setup.py -q
 # With serve --dev and a model in ~/.pi/agent/models.json:
 # send a chat message — no `pi` process appears in the process list.

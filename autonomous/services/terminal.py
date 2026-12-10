@@ -18,6 +18,7 @@ from autonomous.db import get_db
 from autonomous.services import bots as bots_svc
 from autonomous.services.errors import AutonomousError
 from autonomous.services.events import BUS
+from autonomous.services.gui_input import gui_input_refusal
 
 # Cap stored / returned output so agent context and SQLite stay bounded.
 _MAX_OUTPUT_CHARS = 200_000
@@ -287,6 +288,11 @@ def exec_command(
     command = (command or "").strip()
     if not command:
         raise AutonomousError("command required", code="validation_error")
+
+    # Before the desk wakes: pointer/key injection is not a shell job.
+    refusal = gui_input_refusal(command)
+    if refusal:
+        raise AutonomousError(refusal, code="gui_input_refused")
 
     sleep_wait = re.fullmatch(
         r"sleep\s+(\d+(?:\.\d+)?)(?:\s*&&\s*echo\b.*)?",
