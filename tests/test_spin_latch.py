@@ -219,12 +219,21 @@ def test_latched_key_and_hop_are_refused(home):
     text, stop = refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "xdotool click 1"}
     )
-    assert text and "shell pointer" in text.lower() and stop is False
-    # Ordinary shells stay allowed under the shell soft-gate.
+    assert text and "vm_terminal_exec is paused" in text and stop is False
+    # Without desk GUI, ordinary shells stay allowed under the pointer soft-gate.
     assert refuse_latched_shell(
         bot, "vm_terminal_exec", {"command": "echo hi"}
     ) == (None, False)
-    note_shell_gate(bot, False)
+    # With desk GUI active, ordinary shells are refused; focus stays allowed.
+    note_shell_gate(bot, True, desk_gui_active=True)
+    text, stop = refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "grep -n Color /usr/lib/app.py"}
+    )
+    assert text and "vm_terminal_exec is paused" in text and stop is False
+    assert refuse_latched_shell(
+        bot, "vm_terminal_exec", {"command": "wmctrl -a MyPaint"}
+    ) == (None, False)
+    note_shell_gate(bot, False, desk_gui_active=False)
 
     note_hop_gate(bot, True, launches=2)
     text, stop = refuse_latched_hop(

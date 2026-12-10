@@ -125,21 +125,37 @@ _APPROACH_KEY_SPIN_LAST_STEER = (
     "vm_look. Do not hop apps."
 )
 
-# Shell spin reuses the look thresholds. Only pointer-synthesis invocations
-# count — not every vm_terminal_exec streak.
+# Shell spin reuses the look thresholds. Pointer-synthesis always counts;
+# after the desk GUI is active, ordinary shells (grep/source dives) count too.
 _APPROACH_SHELL_SPIN_STEER = (
-    "APPROACH — shell pointer synthesis ({what}) ran {n} times without "
-    "vm_type, vm_key, vm_drag, or vm_click.\n"
-    "Stop driving the GUI from the shell (xdotool, wmctrl, xte). "
-    "Use vm_click, vm_type, vm_key, or vm_drag. "
-    "In one sentence, tell the user what you change. Do not ask permission."
+    "APPROACH — shell use ({what}) ran {n} times without "
+    "vm_type or a real vm_drag.\n"
+    "Stop diving the shell (source greps, xdotool, package dives). "
+    "Focus the window if needed (wmctrl -a), then vm_drag or vm_type on the "
+    "task surface. In one sentence, tell the user what you change. "
+    "Do not ask permission."
 )
 
 _APPROACH_SHELL_SPIN_LAST_STEER = (
-    "APPROACH — shell pointer synthesis ({what}) has now run {n} times.\n"
-    "Do NOT call vm_terminal_exec to move the pointer, send keys, or focus "
-    "windows again this turn. Use vm_click, vm_type, vm_key, or vm_drag once, "
-    "then answer the user. In one sentence say what you change."
+    "APPROACH — shell use ({what}) has now run {n} times.\n"
+    "Do NOT call vm_terminal_exec again this turn except wmctrl -a to focus. "
+    "Use vm_type or one real vm_drag on the task surface, then ONE vm_look. "
+    "In one sentence say what you change."
+)
+
+# Tools that mean the agent is driving the desktop GUI (not a pure shell task).
+_DESK_GUI_TOOLS = frozenset(
+    {
+        "vm_look",
+        "vm_ground",
+        "vm_click",
+        "vm_drag",
+        "vm_key",
+        "vm_type",
+        "vm_hotkey",
+        "vm_clipboard_paste",
+        "vm_screenshot",
+    }
 )
 
 # Toolbar / chrome click floods without a stroke or typed text — same 4 / 6.
@@ -273,7 +289,8 @@ _FALLBACK_POINTER_RE = re.compile(
     r"(xdotool|wmctrl|xte)\b",
     re.IGNORECASE,
 )
-_SHELL_SPIN_WHAT = "xdotool/wmctrl/xte"
+_SHELL_SPIN_WHAT_POINTER = "xdotool/wmctrl/xte"
+_SHELL_SPIN_WHAT_DESK = "vm_terminal_exec on the desktop task"
 
 
 def _bin_name(token: str) -> str:
@@ -554,10 +571,31 @@ def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> Non
 _SETSID_LAUNCH_RE = re.compile(r"\bsetsid\b", re.IGNORECASE)
 _GUI_LAUNCH_HOP_AT = 2
 _GUI_LAUNCH_HARD_AT = 3
+# Pure window focus must stay available under the desk-shell soft-gate.
+_WMCTRL_FOCUS_RE = re.compile(
+    r"^\s*(?:DISPLAY=\S+\s+)?wmctrl\s+-a\b[^\n;&|]*\s*$",
+    re.IGNORECASE,
+)
+
 
 def command_has_setsid_launch(command: str) -> bool:
     """True when the shell string starts a desktop app via ``setsid``."""
     return bool(_SETSID_LAUNCH_RE.search(str(command or "")))
+
+
+def command_is_window_focus_only(command: str) -> bool:
+    """True when the shell only focuses a window (``wmctrl -a``)."""
+    text = str(command or "").strip()
+    if not text:
+        return False
+    # Single focus, or a short chain of focus-only calls.
+    parts = re.split(r"\s*(?:&&|;)\s*", text)
+    return bool(parts) and all(_WMCTRL_FOCUS_RE.match(p or "") for p in parts)
+
+
+def _mark_desk_gui_active(state: dict[str, Any]) -> None:
+    """Remember that this task is driving the desktop GUI."""
+    state["desk_gui_active"] = True
 
 
 def _note_gui_app_launch(
@@ -580,6 +618,7 @@ def _note_gui_app_launch(
         exit_code = 0
     if exit_code != 0:
         return False
+    _mark_desk_gui_active(state)
     n = int(state.get("gui_launch_count") or 0) + 1
     state["gui_launch_count"] = n
     if n >= _GUI_LAUNCH_HOP_AT:
@@ -737,12 +776,31 @@ def _clear_hop_budget(state: dict[str, Any], sent: dict[str, int]) -> None:
 
 
 def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
+    """Count pointer-synth shells always; any shell once the desk GUI is active.
+
+    Focus-only ``wmctrl -a`` never counts — it is the allowed way to refocus
+    under the soft-gate. Pure echo batches with no desk GUI stay uncounted
+    (tool-echo-250).
+    """
     command = str((args or {}).get("command") or "")
-    if not _command_invokes_pointer_synth(command):
+    if command_is_window_focus_only(command):
         return False
+    is_pointer = _command_invokes_pointer_synth(command)
+    desk = bool(state.get("desk_gui_active"))
+    if not is_pointer and not desk:
+        return False
+    # Soft-gate streak covers desk greps + pointer synth. Abort total stays
+    # pointer-synth only so look+echo interlacing cannot trip the ceiling.
     state["spin_shell_count"] = int(state.get("spin_shell_count") or 0) + 1
-    state["spin_shell_total"] = int(state.get("spin_shell_total") or 0) + 1
+    if is_pointer:
+        state["spin_shell_total"] = int(state.get("spin_shell_total") or 0) + 1
     return True
+
+
+def _shell_spin_what(state: dict[str, Any]) -> str:
+    if state.get("desk_gui_active"):
+        return _SHELL_SPIN_WHAT_DESK
+    return _SHELL_SPIN_WHAT_POINTER
 
 
 def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None:
@@ -750,16 +808,15 @@ def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None
         return None
     streak = int(state.get("spin_shell_count") or 0)
     last_sent = int(sent.get("spin:shell", 0) or 0)
+    what = _shell_spin_what(state)
     text: str | None = None
     if streak >= _SPIN_LAST_AT and last_sent < 2:
         sent["spin:shell"] = 2
         state["spin_shell_gated"] = True
-        text = _APPROACH_SHELL_SPIN_LAST_STEER.format(
-            what=_SHELL_SPIN_WHAT, n=streak
-        )
+        text = _APPROACH_SHELL_SPIN_LAST_STEER.format(what=what, n=streak)
     elif streak >= _SPIN_SWITCH_AT and last_sent < 1:
         sent["spin:shell"] = 1
-        text = _APPROACH_SHELL_SPIN_STEER.format(what=_SHELL_SPIN_WHAT, n=streak)
+        text = _APPROACH_SHELL_SPIN_STEER.format(what=what, n=streak)
     if text:
         state["approach_steered_turn"] = True
     return text
@@ -826,8 +883,24 @@ def _approach_steer_for(
         # Success resets fail counts for this method…
         streaks.pop(key, None)
         sent.pop(key, None)
+        # Snapshot before this tool marks the desk: a first click/key may still
+        # clear a pointer-shell streak; once the desk was already active,
+        # only type / real drag reopen shells.
+        desk_was_active = bool(state.get("desk_gui_active"))
+        if tool_name in _DESK_GUI_TOOLS:
+            _mark_desk_gui_active(state)
         # …but a long vision/read streak without typing progress is a spin loop.
         if tool_name in _SPIN_TOOLS:
+            # A verify look after a real stroke reopens the soft-gate without
+            # counting as another spin iteration.
+            if state.get("spin_vision_verify_pending") and state.get(
+                "spin_vision_gated"
+            ):
+                state["spin_vision_verify_pending"] = False
+                state["spin_vision_gated"] = False
+                state["spin_look_count"] = 0
+                sent.pop("spin:look", None)
+                return None
             spin_n = int(state.get("spin_look_count") or 0) + 1
             state["spin_look_count"] = spin_n
             state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
@@ -840,6 +913,7 @@ def _approach_steer_for(
                 # Pause further looks until type/drag — Escape/look loops
                 # otherwise burn the tool budget past the soft gate.
                 state["spin_vision_gated"] = True
+                state["spin_vision_verify_pending"] = False
                 return _APPROACH_SPIN_LAST_STEER.format(
                     what="vm_look/vm_ground", n=spin_n
                 )
@@ -854,18 +928,29 @@ def _approach_steer_for(
         if progressed:
             state["spin_look_count"] = 0
             sent.pop("spin:look", None)
-            state["spin_vision_gated"] = False
+            # Type / paste always reopen looks. A real drag clears the streak
+            # but keeps the soft-gate until ONE verifying vm_look (anti wash
+            # by a chain of unique strokes without checking the canvas).
+            if tool_name == "vm_drag":
+                _remember_drag_progress(state, args)
+                if state.get("spin_vision_gated"):
+                    state["spin_vision_verify_pending"] = True
+                else:
+                    state["spin_vision_verify_pending"] = False
+            else:
+                state["spin_vision_gated"] = False
+                state["spin_vision_verify_pending"] = False
             # A real stroke/type means the current app is workable — reset hop.
             _clear_hop_budget(state, sent)
             # Stroke / type clears keyboard and toolbar-click floods; looks do not.
             _clear_key_spin(state, sent)
             _clear_click_spin(state, sent)
-            if tool_name == "vm_drag":
-                _remember_drag_progress(state, args)
-            # Real progress also ends a shell-pointer soft-gate.
+            # Real progress also ends a shell soft-gate.
             _clear_shell_spin_streak(state, sent)
-        # vm_click / bare vm_key clear a shell-pointer streak only. Looks stay.
-        elif tool_name in _SHELL_SPIN_PROGRESS_CLICK_KEY:
+        # Without a prior desk GUI, click/key still clear a pointer-shell
+        # streak. Once the desk was already active, only type / real drag
+        # reopen shells (toolbar clicks must not wash a grep soft-gate).
+        elif tool_name in _SHELL_SPIN_PROGRESS_CLICK_KEY and not desk_was_active:
             _clear_shell_spin_streak(state, sent)
         if tool_name == "vm_key":
             return _note_key_spin(state, sent)

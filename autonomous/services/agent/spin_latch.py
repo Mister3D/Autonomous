@@ -19,6 +19,7 @@ _SPIN_KEYS = (
     "spin_shell_total",
     "spin_aborted",
     "spin_vision_gated",
+    "spin_vision_verify_pending",
     "spin_key_count",
     "spin_key_gated",
     "spin_click_count",
@@ -27,6 +28,7 @@ _SPIN_KEYS = (
     "spin_progress_drag",
     "gui_launch_count",
     "spin_hop_gated",
+    "desk_gui_active",
 )
 
 _VISION_TOOLS = frozenset({"vm_look", "vm_ground"})
@@ -41,7 +43,8 @@ _GATE_REFUSAL = (
     "finishing the task. Use this app's menus or keyboard (vm_key / vm_type), "
     "or one real vm_drag on the task surface (a tiny or repeated drag does "
     "not count) — or switch packaged app of the same kind. "
-    "Do not call vm_look or vm_ground until after that action."
+    "Do not call vm_look or vm_ground until after that action "
+    "(one verifying look is allowed right after a real stroke)."
 )
 
 _KEY_GATE_REFUSAL = (
@@ -60,10 +63,10 @@ _CLICK_GATE_REFUSAL = (
 )
 
 _SHELL_GATE_REFUSAL = (
-    "HOST — shell pointer synthesis is paused: too many xdotool/wmctrl/xte "
-    "calls without GUI progress. Use vm_click, vm_type, vm_key, or vm_drag "
-    "once. Do not call vm_terminal_exec to move the pointer or send keys "
-    "until after that action."
+    "HOST — vm_terminal_exec is paused on this desktop task: too many shells "
+    "without typed text or a real stroke. Focus with wmctrl -a if needed, "
+    "then vm_type or one real vm_drag. Do not grep sources, drive the GUI "
+    "from the shell, or dive packages until after that action."
 )
 
 _HOP_GATE_REFUSAL = (
@@ -159,6 +162,9 @@ def refuse_latched_vision(bot: str, tool_name: str) -> tuple[str | None, bool]:
             )
             return text, count >= _BLOCK_ABORT_AT
         if slot.get("spin_vision_gated"):
+            # After a real stroke, one verifying look is allowed through.
+            if slot.get("spin_vision_verify_pending"):
+                return None, False
             return _GATE_REFUSAL, False
     return None, False
 
@@ -188,19 +194,30 @@ def refuse_latched_click(bot: str, tool_name: str) -> tuple[str | None, bool]:
 def refuse_latched_shell(
     bot: str, tool_name: str, args: dict[str, Any] | None = None
 ) -> tuple[str | None, bool]:
-    """Soft-gate pointer-synthesis shells after the last shell-spin steer."""
+    """Soft-gate shells after the last shell-spin steer.
+
+    Pointer-synthesis is always refused under the gate. Once the desk GUI is
+    active, ordinary shells (greps, package dives) are refused too. Pure
+    ``wmctrl -a`` focus stays allowed.
+    """
     if tool_name != "vm_terminal_exec":
         return None, False
-    from autonomous.services.agent.steers import _command_invokes_pointer_synth
+    from autonomous.services.agent.steers import (
+        _command_invokes_pointer_synth,
+        command_is_window_focus_only,
+    )
 
     command = str((args or {}).get("command") or "")
-    if not _command_invokes_pointer_synth(command):
+    if command_is_window_focus_only(command):
         return None, False
     with _lock:
         slot = _latches.get(bot)
         if not slot or not slot.get("spin_shell_gated"):
             return None, False
-        return _SHELL_GATE_REFUSAL, False
+        desk = bool(slot.get("desk_gui_active"))
+        if desk or _command_invokes_pointer_synth(command):
+            return _SHELL_GATE_REFUSAL, False
+    return None, False
 
 
 def refuse_latched_hop(
@@ -246,7 +263,12 @@ def refuse_latched_tool(
     return refuse_latched_hop(bot, tool_name, args)
 
 
-def note_vision_gate(bot: str, gated: bool) -> None:
+def note_vision_gate(
+    bot: str,
+    gated: bool,
+    *,
+    verify_pending: bool | None = None,
+) -> None:
     """Pause or reopen look/ground after the last spin steer / real progress."""
     with _lock:
         slot = _latches.setdefault(bot, {})
@@ -254,6 +276,11 @@ def note_vision_gate(bot: str, gated: bool) -> None:
             slot["spin_vision_gated"] = True
         else:
             slot.pop("spin_vision_gated", None)
+        if verify_pending is not None:
+            if verify_pending:
+                slot["spin_vision_verify_pending"] = True
+            else:
+                slot.pop("spin_vision_verify_pending", None)
 
 
 def note_key_gate(bot: str, gated: bool) -> None:
@@ -276,14 +303,24 @@ def note_click_gate(bot: str, gated: bool) -> None:
             slot.pop("spin_click_gated", None)
 
 
-def note_shell_gate(bot: str, gated: bool) -> None:
-    """Pause or reopen pointer-synthesis shells after the last shell-spin steer."""
+def note_shell_gate(
+    bot: str,
+    gated: bool,
+    *,
+    desk_gui_active: bool | None = None,
+) -> None:
+    """Pause or reopen shells after the last shell-spin steer."""
     with _lock:
         slot = _latches.setdefault(bot, {})
         if gated:
             slot["spin_shell_gated"] = True
         else:
             slot.pop("spin_shell_gated", None)
+        if desk_gui_active is not None:
+            if desk_gui_active:
+                slot["desk_gui_active"] = True
+            else:
+                slot.pop("desk_gui_active", None)
 
 
 def note_hop_gate(bot: str, gated: bool, *, launches: int | None = None) -> None:

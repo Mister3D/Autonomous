@@ -38,16 +38,46 @@ print(add(1, 2))
 """
 
 
+PIL_APP = """
+from PIL import Image, ImageDraw
+im = Image.new("RGB", (800, 600), "white")
+d = ImageDraw.Draw(im)
+d.ellipse([250, 150, 550, 450], fill=(0, 0, 255))
+im.save("blue_circle.png")
+"""
+
+SCRIPT_FU = """
+(let* ((image (car (gimp-image-new 800 600 RGB)))
+       (layer (car (gimp-layer-new image 800 600 RGBA-IMAGE "Background" 100 LAYER-MODE-NORMAL))))
+  (gimp-ellipse-select image 0 0 100 100 0 1 0 0)
+  (gimp-file-png-save 1 image layer "out.png" "out.png" 0 9 1 1 1 1 1))
+"""
+
+CAIRO_APP = """
+import cairo
+surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
+cr = cairo.Context(surface)
+cr.arc(200, 200, 100, 0, 6.28)
+cr.stroke()
+surface.write_to_png("out.png")
+"""
+
+
 @pytest.mark.parametrize(
     "blob",
     [
         TK_APP,
         PYGAME_APP,
+        PIL_APP,
+        SCRIPT_FU,
+        CAIRO_APP,
         "from tkinter import Canvas\nc = Canvas(None)\nc.create_oval(1,2,3,4)",
         "import PyQt5.QtWidgets as w\napp = w.QApplication([])\nw.QMainWindow().show()",
         "DISPLAY=:1 setsid gimp -i -b '(gimp-quit 0)'",
         "gimp -b '(script-fu-draw)' -b '(gimp-quit 0)'",
         "inkscape --export-type=png drawing.svg",
+        "convert -size 800x600 xc:white -fill blue -draw 'circle 400,300 550,300' out.png",
+        "from wand.image import Image\nwith Image(width=100, height=100) as img:\n    img.save(filename='x.png')",
     ],
 )
 def test_diy_content_is_detected(blob):
@@ -68,6 +98,9 @@ def test_diy_content_is_detected(blob):
         "DISPLAY=:1 setsid libreoffice --calc",
         "libreoffice --headless --convert-to pdf note.odt",
         "sudo apt-get install -y gimp",
+        "python3 -c \"import PIL; print(PIL.__version__)\"",
+        "sudo apt-get install -y python3-pil",
+        "convert input.png -resize 50% out.png",
     ],
 )
 def test_ordinary_content_is_allowed(blob):

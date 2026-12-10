@@ -114,7 +114,7 @@ def test_varying_successful_xdotool_steers_then_aborts():
             seen.append((i, text))
         _turn(state)
     assert [n for n, _ in seen] == [4, 6]
-    assert "pointer synthesis" in seen[0][1]
+    assert "shell use" in seen[0][1]
     assert "ran 4 times" in seen[0][1]
     assert "Do not ask permission" in seen[0][1]
     assert "has now run 6 times" in seen[1][1]
@@ -132,7 +132,7 @@ def test_one_wave_of_xdotool_still_reaches_abort():
         if text:
             texts.append(text)
     assert len(texts) == 1
-    assert "pointer synthesis" in texts[0]
+    assert "shell use" in texts[0]
     assert spin_should_abort(state)
 
 
@@ -148,7 +148,7 @@ def test_identical_failing_xdotool_steers_on_the_command_then_aborts():
     assert "failed 2 times" in steers[0][1]
     # Fail steers own turns 2 and 4; shell-spin last lands on 6 once approach
     # levels are exhausted for that identical command.
-    assert any("pointer synthesis" in text and n == 6 for n, text in steers)
+    assert any("shell use" in text and n == 6 for n, text in steers)
     assert spin_should_abort(state)
 
 
@@ -259,7 +259,7 @@ def test_looks_between_xdotool_do_not_reset_the_shell_streak():
         _look(state)
         _turn(state)
     text = _shell(state, "xte 'mousemove 1 2'", code=0)
-    assert text and "pointer synthesis" in text
+    assert text and "shell use" in text
     assert state["spin_shell_count"] == 4
     assert state["spin_look_count"] == 3
 
@@ -368,11 +368,14 @@ def test_bare_vm_key_does_not_clear_the_look_streak():
     text = _look(state)
     assert text and "screen reading" in text
     assert state["spin_look_count"] == 4
-    # Keys still clear a shell-pointer streak.
+    # After desk GUI is active, bare keys must not wash a shell soft-gate;
+    # typed text still clears it.
     for i in range(3):
         _shell(state, f"xdotool mousemove {i} 9", code=0)
         _turn(state)
     assert _call(state, "vm_key", {"key": "Return"}, details={"ok": True}) is None
+    assert state["spin_shell_count"] == 3
+    assert _call(state, "vm_type", {"text": "ok"}, details={"ok": True}) is None
     assert state["spin_shell_count"] == 0
 
 
@@ -468,10 +471,15 @@ def test_micro_and_duplicate_drags_do_not_wash_look_or_key_gates():
     ) is None
     assert state.get("spin_vision_gated") is True
     assert state["spin_look_count"] == 6
-    # First real stroke clears.
+    # First real stroke clears the streak but keeps the soft-gate until verify.
     assert _call(state, "vm_drag", _stroke(400, 300, 700, 560), details={"ok": True}) is None
-    assert state.get("spin_vision_gated") is False
+    assert state.get("spin_vision_gated") is True
+    assert state.get("spin_vision_verify_pending") is True
     assert state["spin_look_count"] == 0
+    # Verifying look reopens the gate.
+    assert _look(state) is None
+    assert state.get("spin_vision_gated") is False
+    assert state.get("spin_vision_verify_pending") is False
     # Re-arm the look gate.
     for _ in range(6):
         last = _look(state)
@@ -481,8 +489,13 @@ def test_micro_and_duplicate_drags_do_not_wash_look_or_key_gates():
     assert _call(state, "vm_drag", _stroke(400, 300, 700, 560), details={"ok": True}) is None
     assert state.get("spin_vision_gated") is True
     assert state["spin_look_count"] == 6
-    # A different path clears again.
+    assert not state.get("spin_vision_verify_pending")
+    # A different path clears the streak and arms verify — not a full wash.
     assert _call(state, "vm_drag", _stroke(450, 300, 700, 480), details={"ok": True}) is None
+    assert state.get("spin_vision_gated") is True
+    assert state.get("spin_vision_verify_pending") is True
+    assert state["spin_look_count"] == 0
+    assert _look(state) is None
     assert state.get("spin_vision_gated") is False
 
 
@@ -525,6 +538,44 @@ def test_shell_pointer_last_steer_soft_gates_until_progress():
     assert _call(state, "vm_type", {"text": "ok"}, details={"ok": True}) is None
     assert state.get("spin_shell_gated") is False
     assert state.get("spin_shell_count") == 0
+
+
+def test_desk_gui_shell_flood_soft_gates_ordinary_commands():
+    """After a desktop app is up, greps/source dives share the shell soft-gate."""
+    state: dict = {}
+    assert _shell(state, "DISPLAY=:1 setsid mypaint &", code=0) is None
+    assert state.get("desk_gui_active") is True
+    _turn(state)
+    switch = None
+    for i in range(4):
+        switch = _shell(state, f"grep -n Color /usr/lib/app/gui{i}.py | head", code=0)
+        _turn(state)
+    assert switch and "shell use" in switch
+    assert state["spin_shell_count"] == 4
+    last = None
+    for i in range(2):
+        last = _shell(state, f"sed -n '{i},10p' /usr/lib/app/gui.py", code=0)
+        _turn(state)
+    assert last and "Do NOT call vm_terminal_exec" in last
+    assert state.get("spin_shell_gated") is True
+    # Toolbar click must not wash the desk-shell gate.
+    assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
+    assert state.get("spin_shell_gated") is True
+    # Focus-only stays uncounted / allowed at the latch layer.
+    assert _shell(state, "wmctrl -a MyPaint", code=0) is None
+    assert state.get("spin_shell_count") == 6
+    assert _call(state, "vm_drag", _stroke(), details={"ok": True}) is None
+    assert state.get("spin_shell_gated") is False
+    assert state.get("spin_shell_count") == 0
+
+
+def test_echo_batch_without_desk_gui_is_not_shell_spin():
+    state: dict = {}
+    for i in range(8):
+        assert _shell(state, f"echo {i}", code=0) is None
+        _turn(state)
+    assert state.get("spin_shell_count", 0) == 0
+    assert not state.get("spin_shell_gated")
 
 
 def test_failed_vm_key_counts_toward_key_spin():

@@ -677,10 +677,20 @@ class RunSession:
             # Soft look/key/click/shell gates after last spin steers; hop
             # hard-gate after the 2nd setsid. Cleared only on real pointer
             # progress (type / non-micro non-duplicate drag) — not toolbar clicks.
-            note_vision_gate(self.bot, bool(self.ctx.get("spin_vision_gated")))
+            note_vision_gate(
+                self.bot,
+                bool(self.ctx.get("spin_vision_gated")),
+                verify_pending=bool(
+                    self.ctx.get("spin_vision_verify_pending")
+                ),
+            )
             note_key_gate(self.bot, bool(self.ctx.get("spin_key_gated")))
             note_click_gate(self.bot, bool(self.ctx.get("spin_click_gated")))
-            note_shell_gate(self.bot, bool(self.ctx.get("spin_shell_gated")))
+            note_shell_gate(
+                self.bot,
+                bool(self.ctx.get("spin_shell_gated")),
+                desk_gui_active=bool(self.ctx.get("desk_gui_active")),
+            )
             note_hop_gate(
                 self.bot,
                 bool(self.ctx.get("spin_hop_gated")),

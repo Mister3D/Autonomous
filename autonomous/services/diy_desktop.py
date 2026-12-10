@@ -2,9 +2,10 @@
 
 When the task needs a calculator, drawing tool, spreadsheet, etc., the agent
 must install/launch a packaged application — not invent a Tk/Qt/pygame
-mini-app, and not drive that app's headless batch/script API from the shell
-to fake a GUI result. Tool text already says so; this is the execution check
-for shell and files_write.
+mini-app, not synthesize the deliverable with PIL/pixel scripts, and not
+drive that app's headless batch/script API from the shell to fake a GUI
+result. Tool text already says so; this is the execution check for shell
+and files_write.
 """
 
 from __future__ import annotations
@@ -13,9 +14,10 @@ import re
 
 DIY_DESKTOP_REFUSAL = (
     "Refused: this writes or runs a one-off Tk/Qt/pygame/scripted-canvas "
-    "mini-app that fakes a desktop application, or drives a desktop app's "
-    "headless batch/script API from the shell (e.g. gimp -b / Script-Fu) "
-    "instead of the real GUI. "
+    "mini-app, synthesizes the desktop deliverable with a pixel/image "
+    "script (PIL/ImageDraw, cairo, Wand, raw pixel loops, …), or drives a "
+    "desktop app's headless batch/script API from the shell "
+    "(e.g. gimp -b / Script-Fu) instead of the real GUI. "
     "Install and launch a real packaged app of that kind "
     "(apt/dnf/… then DISPLAY=:1 setsid …), then use "
     "vm_ground → vm_click / vm_drag / vm_type / vm_key. "
@@ -52,6 +54,50 @@ _HEADLESS_APP = re.compile(
     r"script-fu)",
     re.IGNORECASE,
 )
+# Script-Fu / PDB payloads written to disk then fed to gimp -b (heredoc or files).
+_SCRIPT_FU = re.compile(
+    r"(?:gimp-(?:image-new|layer-new|ellipse-select|ellipse-fill|"
+    r"edit-fill|file-png-save|drawable-edit)|"
+    r"script-fu-|plug-in-script-fu)",
+    re.IGNORECASE,
+)
+# Pixel / image synthesis that produces the GUI deliverable outside the desk.
+# Import alone is fine (version check); drawing + save is the bypass.
+_PIL_DRAW = re.compile(
+    r"(?:from\s+PIL\s+import\b|import\s+PIL\b|from\s+pillow\b|import\s+pillow\b).*?"
+    r"(?:ImageDraw|Image\.new\b|\.ellipse\b|\.polygon\b|\.line\b|"
+    r"\.rectangle\b|\.arc\b|\.pieslice\b|\.chord\b|\.point\b)",
+    re.IGNORECASE | re.DOTALL,
+)
+_PIL_SAVE_DRAW = re.compile(
+    r"(?:ImageDraw|\bImage\.new\b).*?"
+    r"(?:\.save\b|ImageDraw|\.ellipse\b|\.polygon\b|\.rectangle\b)",
+    re.IGNORECASE | re.DOTALL,
+)
+_CAIRO = re.compile(
+    r"(?:import\s+cairo\b|from\s+cairo\b|import\s+cairocffi\b).*?"
+    r"(?:\.arc\b|\.stroke\b|\.fill\b|ImageSurface|PDFSurface|\.write_to_png\b)",
+    re.IGNORECASE | re.DOTALL,
+)
+_WAND = re.compile(
+    r"(?:from\s+wand(?:\.image)?\s+import\b|import\s+wand\b).*?"
+    r"(?:Image\(|\.draw\b|Drawing\()",
+    re.IGNORECASE | re.DOTALL,
+)
+# ImageMagick shape synthesis (not a generic convert of an existing file alone).
+_IMAGEMAGICK_SHAPE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:convert|magick)(?![A-Za-z0-9_])"
+    r"[^\n]{0,200}?"
+    r"(?:-draw\b|-fill\b.*?(?:circle|ellipse|rectangle)|(?:circle|ellipse|rectangle)\s+\d)",
+    re.IGNORECASE,
+)
+# Raw pixel loops that stamp a PNG/JPEG deliverable.
+_PIXEL_LOOP = re.compile(
+    r"(?:putpixel|\.load\(\)|Image\.frombytes|tobytes\(\)|"
+    r"numpy\.zeros\s*\([^)]*(?:uint8|dtype).*?\).*?"
+    r"(?:imwrite|\.save\b|imageio|cv2\.imwrite))",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def diy_desktop_text(text: str | None) -> bool:
@@ -65,6 +111,13 @@ def diy_desktop_text(text: str | None) -> bool:
         or _QT.search(blob)
         or _GTK.search(blob)
         or _HEADLESS_APP.search(blob)
+        or _SCRIPT_FU.search(blob)
+        or _PIL_DRAW.search(blob)
+        or _PIL_SAVE_DRAW.search(blob)
+        or _CAIRO.search(blob)
+        or _WAND.search(blob)
+        or _IMAGEMAGICK_SHAPE.search(blob)
+        or _PIXEL_LOOP.search(blob)
     )
 
 
