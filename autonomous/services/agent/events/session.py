@@ -27,6 +27,7 @@ from autonomous.services.agent.guard.gate import (
 )
 from autonomous.services.agent.guard.phase import RunPhase
 from autonomous.services.agent.slot import touch_run_progress
+from autonomous.services.agent.spin_latch import remember_spin_latch
 from autonomous.services.agent.steers import (
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
@@ -78,14 +79,60 @@ def _async_steer(bot: str, message: str) -> None:
     ).start()
 
 
+_VISION_FAIL_SWITCH = (
+    "APPROACH — {what} failed {n} times in a row. Stop repeating that vision call.\n"
+    "Use vm_key, vm_type, vm_drag, or vm_click, then take ONE screenshot and "
+    "answer the user. In one sentence, tell the user what you change. "
+    "Do not ask permission."
+)
+
+_VISION_FAIL_LAST = (
+    "APPROACH — {what} has now failed {n} times in a row.\n"
+    "Do NOT call vm_look or vm_ground again this turn. "
+    "Use vm_key, vm_type, vm_drag, or vm_click once, "
+    "then take ONE screenshot and answer the user. "
+    "In one sentence say what you change."
+)
+
+
+def _rewrite_vision_failure_steer(tool_name: str, steer: str | None) -> str | None:
+    """Keep a failed look/ground on GUI tools.
+
+    The generic switch steer says « less conventional method », which models
+    read as a shell pointer. Spin steers (the success-path look loop) are left
+    unchanged.
+    """
+    if not steer or tool_name not in ("vm_look", "vm_ground"):
+        return steer
+    last = "ONE inventive attempt" in steer
+    switch = "less conventional" in steer
+    if not last and not switch:
+        return steer
+    marker = "failed "
+    start = steer.find(marker)
+    if start < 0:
+        return steer
+    n = steer[start + len(marker) :].split(" ", 1)[0]
+    if not n.isdigit():
+        return steer
+    template = _VISION_FAIL_LAST if last else _VISION_FAIL_SWITCH
+    return template.format(what=tool_name, n=n)
+
+
 def _async_abort_settle(bot: str, state: dict[str, Any], *, reason: str) -> None:
-    """Abort Pi off the stdout thread and force settled if needed."""
+    """Stop the in-process loop now; settle the host slot off this thread.
+
+    ``abort()`` only sets an event (it does not wait on stdin). Doing that
+    inline means the tool wave cannot start another model call before the
+    flag is visible. ``settled`` stays async so this handler can finish the
+    tool card before the worker tears the run down.
+    """
+    try:
+        MANAGER.abort(bot)
+    except Exception:
+        log.exception("%s abort failed for %s", reason, bot)
 
     def _run() -> None:
-        try:
-            MANAGER.abort(bot)
-        except Exception:
-            log.exception("%s abort failed for %s", reason, bot)
         settled = state.get("settled")
         if settled is not None and not settled.is_set():
             settled.set()
@@ -340,7 +387,7 @@ class RunSession:
         dispatch(record, self.handlers())
 
     def on_message_update(self, record: dict[str, Any]) -> None:
-        ctx.set_phase(RunPhase.STREAMING)
+        self.ctx.set_phase(RunPhase.STREAMING)
         ev = record.get("assistantMessageEvent") or {}
         etype = ev.get("type")
         if etype == "text_delta":
@@ -381,7 +428,7 @@ class RunSession:
                 else:
                     BUS.publish(
                         "message.delta",
-                        {"self.bot": self.bot, "id": msg_id, "delta": delta},
+                        {"bot": self.bot, "id": msg_id, "delta": delta},
                         bot=self.bot,
                     )
         elif etype == "toolcall_start":
@@ -393,7 +440,7 @@ class RunSession:
             self.close_assistant()
 
     def on_tool_execution_start(self, record: dict[str, Any]) -> None:
-        ctx.set_phase(RunPhase.TOOLS)
+        self.ctx.set_phase(RunPhase.TOOLS)
         self.close_assistant()
         # Seal only if a turn is still running (message_end not yet).
         # Never ensure/open here — that created a second « Réflexion »
@@ -580,19 +627,30 @@ class RunSession:
             or self.ctx.get("guard_tools_blocked")
             or self.ctx.get("guard_gate") == "awaiting"
         ):
-            approach_details = _tool_result_details(record.get("result"))
-            approach_steer = _approach_steer_for(
-                self.ctx,
-                tool_name,
-                args,
-                is_error=is_error,
-                details=approach_details,
-                timed_out=_tool_timed_out(
-                    _tool_result_text(record.get("result")),
-                    details=approach_details,
-                    is_error=is_error,
-                ),
+            # Already past the ceiling: do not count another look or emit a
+            # "switch method" steer. The runtime refuses the tool itself.
+            latched_vision = bool(self.ctx.get("spin_aborted")) and tool_name in (
+                "vm_look",
+                "vm_ground",
             )
+            approach_steer = None
+            if not latched_vision:
+                approach_details = _tool_result_details(record.get("result"))
+                approach_steer = _rewrite_vision_failure_steer(
+                    tool_name,
+                    _approach_steer_for(
+                        self.ctx,
+                        tool_name,
+                        args,
+                        is_error=is_error,
+                        details=approach_details,
+                        timed_out=_tool_timed_out(
+                            _tool_result_text(record.get("result")),
+                            details=approach_details,
+                            is_error=is_error,
+                        ),
+                    ),
+                )
             if approach_steer:
                 # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
                 _async_steer(self.bot, approach_steer)
@@ -636,6 +694,7 @@ class RunSession:
                     self.bot,
                 )
                 _async_abort_settle(self.bot, self.ctx, reason="shot-noreply")
+            remember_spin_latch(self.bot, self.ctx)
         if int(self.ctx.get("tools_in_flight") or 0) == 0 and not self.ctx[
             "settled"
         ].is_set():
@@ -688,7 +747,7 @@ class RunSession:
                 )
 
     def on_agent_settled(self, record: dict[str, Any]) -> None:
-        ctx.set_phase(RunPhase.SETTLING)
+        self.ctx.set_phase(RunPhase.SETTLING)
         self.ctx["aborted"] = bool(record.get("aborted"))
         # Pack ended the turn with a review still due (no next tool wave).
         if self.ctx.get("review_due_count") and self.ctx.get("guard_gate") != "awaiting":
@@ -829,7 +888,7 @@ class RunSession:
                     error=str(err) if err else None,
                     model=str(
                         message_obj.get("responseModel")
-                        or message_obj.get("self.model")
+                        or message_obj.get("model")
                         or self.model
                         or ""
                     )

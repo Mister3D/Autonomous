@@ -500,6 +500,31 @@ class AgentRuntime:
         def _one(call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], int, bool]:
             name = str(call.get("name") or "")
             args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+            if self.abort_event.is_set():
+                return (
+                    call,
+                    {
+                        "content": [{"type": "text", "text": "aborted"}],
+                        "details": {"error": True, "aborted": True},
+                    },
+                    0,
+                    True,
+                )
+            from autonomous.services.agent.spin_latch import refuse_latched_vision
+
+            refusal, stop_run = refuse_latched_vision(self.bot, name)
+            if refusal:
+                if stop_run:
+                    self.abort_event.set()
+                return (
+                    call,
+                    {
+                        "content": [{"type": "text", "text": refusal}],
+                        "details": {"error": True, "spin_blocked": True},
+                    },
+                    0,
+                    True,
+                )
             if name not in known:
                 result = {
                     "content": [{"type": "text", "text": f"Unknown tool {name}"}],

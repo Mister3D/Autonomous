@@ -1,0 +1,260 @@
+"""tool_execution_end updates the spin ceiling and the in-process loop honours it."""
+
+from __future__ import annotations
+
+import threading
+
+from autonomous.services import bots as bots_svc
+from autonomous.services.agent.context import RunContext
+from autonomous.services.agent.events.session import RunSession
+from autonomous.services.agent.spin_latch import (
+    apply_spin_latch_for_prompt,
+    clear_spin_latch,
+    refuse_latched_vision,
+    remember_spin_latch,
+)
+from autonomous.services.agent.steers import _SPIN_ABORT_AT
+from autonomous.services.agent_runtime.llm import Completion
+from autonomous.services.agent_runtime.loop import AgentRuntime
+from autonomous.services.pi_rpc import MANAGER
+
+
+class _Endpoint:
+    model_ref = "local/demo"
+    provider = "local"
+    model_id = "demo"
+    base_url = "http://127.0.0.1:9/v1"
+    api_key = ""
+    context_window = 32000
+    max_tokens = 128
+
+    @property
+    def chat_url(self) -> str:
+        return self.base_url + "/chat/completions"
+
+
+def _ctx(home, name: str) -> RunContext:
+    bots_svc.create_bot(name, home=home)
+    return RunContext.build(
+        bot=name,
+        home=home,
+        model="local/demo",
+        session_id=f"sess-{name}",
+        settled=threading.Event(),
+        action_count=0,
+        action_limit=1000,
+        review_every=0,
+    )
+
+
+def _look_end(i: int, *, is_error: bool = False) -> dict:
+    details = {"error": True} if is_error else {"ok": True}
+    return {
+        "type": "tool_execution_end",
+        "toolCallId": f"c{i}",
+        "toolName": "vm_look",
+        "args": {},
+        "isError": is_error,
+        "result": {
+            "content": [{"type": "text", "text": "dialog"}],
+            "details": details,
+        },
+        "durationMs": 5,
+    }
+
+
+def test_tool_execution_start_and_settle_do_not_crash(home):
+    clear_spin_latch("spinphase")
+    session = RunSession(_ctx(home, "spinphase"))
+    session.on_tool_execution_start(
+        {
+            "type": "tool_execution_start",
+            "toolCallId": "c0",
+            "toolName": "vm_look",
+            "args": {},
+        }
+    )
+    assert session.ctx["action_count"] == 1
+    session.on_agent_settled({"type": "agent_settled", "aborted": True})
+    assert session.ctx["settled"].is_set()
+    assert session.ctx["aborted"] is True
+
+
+def test_tool_end_counts_looks_and_aborts_at_ceiling(home, monkeypatch):
+    clear_spin_latch("spincount")
+    session = RunSession(_ctx(home, "spincount"))
+    aborts: list[str] = []
+    monkeypatch.setattr(
+        "autonomous.services.agent.events.session.MANAGER.abort",
+        lambda bot: aborts.append(bot),
+    )
+    for i in range(_SPIN_ABORT_AT - 1):
+        session.on_tool_execution_end(_look_end(i))
+    assert aborts == []
+    assert int(session.ctx.get("spin_look_total") or 0) == _SPIN_ABORT_AT - 1
+    session.on_tool_execution_end(_look_end(_SPIN_ABORT_AT))
+    assert aborts == ["spincount"]
+    assert session.ctx.get("spin_aborted") is True
+    assert int(session.ctx.get("spin_look_total") or 0) >= _SPIN_ABORT_AT
+
+    follow: dict = {}
+    apply_spin_latch_for_prompt(
+        "spincount",
+        "HOST — the previous run was stopped after too much screen work.",
+        follow,
+    )
+    assert int(follow.get("spin_look_total") or 0) >= _SPIN_ABORT_AT
+    assert follow.get("spin_aborted") is True
+
+    fresh: dict = {}
+    apply_spin_latch_for_prompt("spincount", "Open a spreadsheet", fresh)
+    assert "spin_look_total" not in fresh
+    revived: dict = {}
+    apply_spin_latch_for_prompt("spincount", "HOST — again", revived)
+    assert "spin_look_total" not in revived
+
+
+def test_failed_look_steer_stays_on_gui_tools(home, monkeypatch):
+    clear_spin_latch("spinfail")
+    session = RunSession(_ctx(home, "spinfail"))
+    sent: list[str] = []
+    monkeypatch.setattr(
+        "autonomous.services.agent.events.session._async_steer",
+        lambda _bot, message: sent.append(message),
+    )
+    session.on_tool_execution_end(_look_end(1, is_error=True))
+    session.on_tool_execution_end(_look_end(2, is_error=True))
+    assert sent
+    text = sent[-1]
+    assert "less conventional" not in text
+    assert "keyboard" not in text.lower()
+    assert "vm_click" in text
+    assert "vm_type" in text
+
+
+def test_latched_vision_is_refused_before_execute(home, monkeypatch):
+    bot = "spinblock"
+    clear_spin_latch(bot)
+    bots_svc.create_bot(bot, home=home)
+    remember_spin_latch(bot, {"spin_aborted": True, "spin_look_total": 40})
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.resolve_endpoint",
+        lambda ref: _Endpoint(),
+    )
+    executed = {"n": 0}
+
+    def execute(self, name, args):
+        executed["n"] += 1
+        return {"content": [{"type": "text", "text": "ran"}], "details": {"ok": True}}
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.tools.ToolRunner.execute",
+        execute,
+    )
+    seen: list[list] = []
+
+    def fake_stream(endpoint, messages, tools, **kwargs):
+        del endpoint, tools
+        seen.append(messages)
+        if len(seen) == 1:
+            return Completion(
+                text="",
+                tool_calls=[
+                    {"id": "c1", "name": "vm_look", "arguments": {}}
+                ],
+                stop_reason="toolUse",
+                model="demo",
+            )
+        return Completion(text="done", stop_reason="stop", model="demo")
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.llm_mod.stream_chat",
+        fake_stream,
+    )
+    settled = threading.Event()
+
+    def emit(record: dict) -> None:
+        if record.get("type") == "agent_settled":
+            settled.set()
+
+    runtime = AgentRuntime(
+        bot, session_id="sess-block", model="local/demo", home=home, emit=emit
+    )
+    assert runtime.handle("prompt", {"message": "continue"})["success"] is True
+    assert settled.wait(8)
+    assert executed["n"] == 0
+    blob = " ".join(str(m) for m in seen)
+    assert "screen-reading ceiling" in blob
+    text, stop = refuse_latched_vision(bot, "vm_click")
+    assert text is None and stop is False
+    clear_spin_latch(bot)
+
+
+def test_runtime_aborts_when_look_ceiling_is_hit(home, monkeypatch):
+    bot = "spinrun"
+    clear_spin_latch(bot)
+    ctx = _ctx(home, bot)
+    session = RunSession(ctx)
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.resolve_endpoint",
+        lambda ref: _Endpoint(),
+    )
+    monkeypatch.setattr(
+        "autonomous.services.agent.events.session._async_steer",
+        lambda b, message: MANAGER.steer(b, message),
+    )
+
+    def execute(self, name, args):
+        return {
+            "content": [{"type": "text", "text": "a dialog"}],
+            "details": {"ok": True},
+        }
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.tools.ToolRunner.execute",
+        execute,
+    )
+    calls = {"n": 0}
+    payloads: list[str] = []
+
+    def fake_stream(endpoint, messages, tools, **kwargs):
+        del endpoint, tools
+        calls["n"] += 1
+        payloads.append(str(messages))
+        if calls["n"] > _SPIN_ABORT_AT + 5:
+            return Completion(text="stop", stop_reason="stop", model="demo")
+        return Completion(
+            text="",
+            tool_calls=[
+                {
+                    "id": f"c{calls['n']}",
+                    "name": "vm_look",
+                    "arguments": {},
+                }
+            ],
+            stop_reason="toolUse",
+            model="demo",
+        )
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.llm_mod.stream_chat",
+        fake_stream,
+    )
+    try:
+        rpc = MANAGER.ensure(
+            bot,
+            session_id="sess-spinrun",
+            model="local/demo",
+            home=home,
+            on_event=session.on_event,
+        )
+        assert rpc.prompt("fill the sheet")["success"] is True
+        assert ctx["settled"].wait(20), calls["n"]
+        assert calls["n"] <= _SPIN_ABORT_AT + 1
+        assert calls["n"] >= _SPIN_ABORT_AT
+        assert ctx.get("spin_aborted") is True
+        assert int(ctx.get("spin_look_total") or 0) >= _SPIN_ABORT_AT
+        assert any("APPROACH" in blob for blob in payloads)
+    finally:
+        MANAGER.stop(bot)
+        clear_spin_latch(bot)

@@ -28,6 +28,11 @@ from autonomous.services.agent.guard.persist import (
     load_guard_phase,
 )
 from autonomous.services.agent.recovery import _kick_retryable_failure_run
+from autonomous.services.agent.spin_latch import (
+    apply_spin_latch_for_prompt,
+    note_spin_finish_kicked,
+    spin_finish_already_kicked,
+)
 from autonomous.services.agent.slot import (
     _is_abort_placeholder,
     _owns_run,
@@ -218,6 +223,9 @@ class PiAgent:
         )
         state = ctx  # mapping-compatible RunContext
         ctx.set_phase(RunPhase.STARTING)
+        # Host follow-ups (finish-after-abort, guard, desk resume) keep the
+        # spin ceiling. A real user / webhook / cron prompt clears it.
+        apply_spin_latch_for_prompt(bot, message, ctx)
 
         run = RunSession(ctx)
         on_event = run.on_event
@@ -487,7 +495,10 @@ class PiAgent:
                             name=f"secret-reform-{bot}",
                             daemon=True,
                         ).start()
-                    elif need_finish_abort:
+                    elif need_finish_abort and not spin_finish_already_kicked(bot):
+                        # One finish run per user task. A latched follow-up that
+                        # looks again must not schedule another finish forever.
+                        note_spin_finish_kicked(bot)
                         threading.Thread(
                             target=_kick_finish_after_abort_run,
                             args=(bot, home),

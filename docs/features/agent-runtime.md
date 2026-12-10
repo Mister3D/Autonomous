@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming, tools, sessions, compaction — no Pi process)  
 **Key files**: `autonomous/services/agent_runtime/` (loop, tools, session JSONL, compaction, web search), `autonomous/services/pi_rpc.py` (session table the rest of the host still calls), `autonomous/services/agent/` (run lifecycle, guard, steers), `autonomous/pi_extensions/*.ts` (tool **descriptions** only — not executed)  
-**Last updated**: 2026-12-10 (`vm_terminal_exec` refuses xdotool, ydotool, and xte)
+**Last updated**: 2026-12-10 (spin ceiling survives host follow-ups; `vm_terminal_exec` refuses xdotool, ydotool, and xte)
 
 The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`. Product behaviour of the thread (bubbles, tool groups, guard, steers, thinking, stop, queue) is unchanged and still described in detail in [pi-agent.md](./pi-agent.md) where that note talks about the UI. This note is the runtime.
 
@@ -11,7 +11,8 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - One session per bot, durable JSONL at `data/bots/<name>/pi/sessions/<session id>.jsonl` (same folder the old Pi transcripts used, so clear-history and secret scrub still hit it).
 - Web messages become a user turn. Assistant tokens stream as `message.delta`. Stop aborts the in-flight HTTP call to the model and any tool request.
 - Thinking levels (`off` · `minimal` · `low` · `medium` · `high` · `xhigh` · `max`) are sent on the **next** provider request (`reasoning_effort`, or `enable_thinking: false` when off). A provider that rejects those fields is retried once without them. The session file and the system prefix are not rewritten.
-- Mid-run steers (guard, approach, peer mail) queue until the next model call. The human composer still queues; it does not steer.
+- Mid-run steers (guard, approach, peer mail) queue on the in-process session until the next model call (`steer` appends a user message before that request). The human composer still queues; it does not steer.
+- A look/ground ceiling (default 40, shared with pointer-shell calls) aborts the run. That total survives host follow-ups in the same task (finish-after-abort, guard resume, desk resume, secret reformulation). The next user, webhook, or cron message clears it. After the ceiling, `vm_look` / `vm_ground` are refused instead of run. A failed look/ground steer names `vm_key` / `vm_type` / `vm_drag` / `vm_click` and one screenshot.
 - Compaction: when the estimated prompt exceeds the model context window minus a reserve (`~/.pi/agent/settings.json` → `compaction.reserveTokens` / `keepRecentTokens`, else 8192 / 12000), older turns are summarized at the **same** thinking level. If that summary fails, the span is split with a short overlap and summarized in chunks. A failed recovery tells the user to lower Thinking. The summary stays in the session; the thread only gets the compaction card.
 - Web search tools `web_search` / `fetch_content` use the Python package **ddgs** (maintained successor of duckduckgo-search, no API key). It is a dependency in `pyproject.toml` (`ddgs>=9.16`). `install.sh` and `pip install -e .` install it into the virtualenv. `fetch_content` is stdlib and refuses non-public hosts. If that import fails, `web_search` returns the fact instead of inventing hits.
 
@@ -30,12 +31,13 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - Do not put a clock in the frozen system prompt. Compaction is the prefix rewrite.
 - The TypeScript files still mention a local `ExtensionAPI` type. They are not loaded by Node.
 - Look/ground loops and pointer-synthesis shells (`xdotool` / `xte`, and `wmctrl` except `-a` focus) share one spin ceiling in `steers.py`. The look steer names `vm_key` / `vm_type` / `vm_drag` / `vm_click` and one screenshot. Ordinary `vm_terminal_exec` batches (echo sequences) are not part of it. See [pi-agent.md](./pi-agent.md).
+- Do not keep spin totals only on `RunContext`. Every `start_run` builds a new one; host follow-ups must restore `spin_latch` or a 40-look ceiling never sticks across slices. `tool_execution_end` on `RunSession` is what counts and aborts — the runtime only emits the event.
 
 ## Quick check
 
 ```bash
 python3 -c "import ddgs; from autonomous.services.agent_runtime.web_search import search_web; print(search_web('python', max_results=1).get('ok'))"
-python3 -m pytest tests/test_gui_input_refusal.py tests/test_agent_runtime.py tests/test_prompt_architecture.py tests/test_steers_spin.py tests/test_compaction_notice.py -q
+python3 -m pytest tests/test_spin_latch.py tests/test_gui_input_refusal.py tests/test_agent_runtime.py tests/test_prompt_architecture.py tests/test_steers_spin.py tests/test_compaction_notice.py -q
 python3 -m pytest tests/test_retryable_failed_turn.py tests/test_setup.py -q
 # With serve --dev and a model in ~/.pi/agent/models.json:
 # send a chat message — no `pi` process appears in the process list.
