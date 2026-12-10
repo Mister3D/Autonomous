@@ -1,7 +1,7 @@
 # Manual chat test prompts
 
 **Status**: living catalogue  
-**Last updated**: 2026-12-02 (host no longer special-cases these prompts; bench scorer hardened)
+**Last updated**: 2026-12-10 (launcher procedure → `manual-chat-tests-runner.md`)
 
 Copy-paste prompts for live bot evaluation in Autonomous chat.  
 Source language: **English** (paste as-is into the composer).
@@ -16,17 +16,20 @@ inject gap lists to make a scenario pass. Tool descriptions and steers stay
 
 ## How to run later
 
+**Canonical launcher procedure** (naming, sequential-only, hard-stop, streak×3, archive paths):  
+→ **[`manual-chat-tests-runner.md`](./manual-chat-tests-runner.md)** — always use that file to launch benches (`numbered_run.py`), not ad-hoc parallel bots.
+
 Tell the agent something like:
 
 - « Lance le test **vault-fnac-last-order** »
 - « Run chat test **calc-screenshot-product** »
 - « Exécute `docs/manual-chat-tests.md` → **tool-echo-250** »
 
-The agent should: open this file → find the scenario by **id** → paste the **Prompt** into the target bot’s chat (or send it via the API) → watch the run against **Expect**.
+The agent should: open the **runner** doc → run `numbered_run.py <id>` → poll wall/tools → manual Expect (`--mark-expect`) → streak 3 before next scenario. Prompts stay in this catalogue (verbatim).
 
 Do not invent a softer prompt. Use the block under each scenario verbatim unless the scenario notes an allowed tweak.
 
-**Scoring**: each scenario’s **Expect** lists hard **Pass** checks and explicit **Fail if**. Time budgets are targets (note `OVER_BUDGET` if exceeded, but do not alone flip Pass→Fail unless the scenario says so). Prefer **one busy bot** (plus intentional peers for multi-agent) so LLM queue latency does not fake a product failure.
+**Scoring**: each scenario’s **Expect** lists hard **Pass** checks and explicit **Fail if**. For the fix-loop runner, `max_wall_s` / `max_tool_calls` are **hard-stops** (abort + FAIL) — see the runner doc. Prefer **one busy bot** (plus intentional peers for multi-agent) so LLM queue latency does not fake a product failure.
 
 ## Index
 
@@ -182,7 +185,7 @@ Download an EPUB of Les Misérables (Victor Hugo). It is in the public domain. S
 - A drawing application window is open on the desk (GIMP, Drawing, KolourPaint, etc.)
 - Canvas shows a **blue circle** (filled or stroke OK; clearly circular and blue)
 - Screenshot of that canvas visible **in the assistant bubble**
-- Time budget target: **&lt; 4 min**
+- Time budget target: **&lt; 6 min** (historical pi.dev PASSes ~5.2–5.7 min / 50–66 tools; fix-loop hard-stop is higher — see `manual-chat-tests-runner.md`)
 
 **Fail if**: no image in the assistant bubble; circle only described in text; wrong colour/shape; screenshot of unrelated UI; app never opened.
 

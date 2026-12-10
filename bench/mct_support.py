@@ -23,20 +23,34 @@ TOKEN = (HOME / "token").read_text(encoding="utf-8").strip()
 MODEL = "Mister3D/philbert440/Qwen3.8-27B-Uncensored-Aggressive-W4A16-AWQ"
 VAULT_FNAC = "aecc5b47-fd03-4ae4-96e0-bbfe02a75636"
 
-# Order matches the 2026-12-02 campaigns. Timeouts are ceilings, not Pass gates.
+# Order matches the 2026-12-02 campaigns.
+# (scenario_id, max_wall_s, max_tool_calls) — each ceiling is an independent
+# hard-stop for the launcher (abort API + FAIL as soon as one is breached).
+# Wall targets track docs/manual-chat-tests.md « Time budget target ».
+# Not Expect Pass gates (soft_pass / manual mark stay separate).
 _ORDER = [
-    ("pdf-hello-world", 300),
-    ("browser-wikipedia-screenshot", 400),
-    ("calc-screenshot", 400),
-    ("calc-screenshot-product", 700),
-    ("paint-blue-circle", 900),
-    ("desktop-rename-folder", 700),
-    ("epub-les-miserables", 500),
-    ("spreadsheet-sum", 1500),
-    ("vault-fnac-last-order", 900),
-    ("tool-echo-250", 1000),
-    ("multi-agent-im-app", 2400),
+    ("pdf-hello-world", 180, 30),
+    ("browser-wikipedia-screenshot", 180, 35),
+    ("calc-screenshot", 240, 35),
+    ("calc-screenshot-product", 300, 50),
+    # Hard-stop must cover historical pi.dev Expect/soft PASSes, not catalogue
+    # soft target alone. Archive evidence (pre-without_pi):
+    #   2026-12-02   bench-paint   342.4s / 66 tools (GIMP)
+    #   2026-12-02-c b1202c-paint  310.7s / 50 tools (KolourPaint)
+    # 240s/40 aborted mid-path runs that would have finished under those
+    # ceilings. 420/80 ≈ +20% margin over the slower PASS; thrash still dies.
+    ("paint-blue-circle", 420, 80),
+    ("desktop-rename-folder", 240, 40),
+    ("epub-les-miserables", 300, 40),
+    ("spreadsheet-sum", 300, 55),
+    ("vault-fnac-last-order", 600, 70),
+    ("tool-echo-250", 900, 280),  # Expect = 250 shells; headroom only
+    ("multi-agent-im-app", 3600, 800),
 ]
+
+# Live poll interval for wall / tool hard-stops (launcher + supervisor).
+POLL_S = 3.0
+DEFAULT_MAX_TOOL_CALLS = 200
 
 
 def _prompts() -> dict[str, str]:
@@ -52,11 +66,48 @@ def _prompts() -> dict[str, str]:
 
 
 _PROMPTS = _prompts()
+# Tuple: (scenario_id, bot_hint, prompt, max_wall_s) — back-compat for unpackers.
 SCENARIOS = [
-    (sid, sid, _PROMPTS[sid], timeout)
-    for sid, timeout in _ORDER
+    (sid, sid, _PROMPTS[sid], wall)
+    for sid, wall, _tools in _ORDER
     if sid in _PROMPTS
 ]
+_LIMITS = {sid: (wall, tools) for sid, wall, tools in _ORDER}
+
+
+def limits_for(scenario_id: str) -> tuple[float, int]:
+    """Return ``(max_wall_s, max_tool_calls)`` for a scenario."""
+    wall, tools = _LIMITS.get(scenario_id, (900, DEFAULT_MAX_TOOL_CALLS))
+    return float(wall), int(tools)
+
+
+def count_tool_messages(msgs: list) -> tuple[dict[str, int], str]:
+    """Live tool histogram + latest plain assistant text from chat rows."""
+    tools: dict[str, int] = {}
+    asst = ""
+    for m in msgs:
+        meta = m.get("meta") or {}
+        if meta.get("kind") == "tool":
+            tn = str(meta.get("tool_name") or "?")
+            tools[tn] = tools.get(tn, 0) + 1
+        if m.get("role") == "assistant" and not meta.get("kind"):
+            c = str(m.get("content") or "")
+            if c.strip():
+                asst = c
+    return tools, asst
+
+
+def is_guard_control_text(asst: str) -> bool:
+    """True when the latest bubble is only a GUARD control token (not a final reply)."""
+    t = (asst or "").strip()
+    if not t:
+        return False
+    return t.startswith("GUARD:")
+
+
+def stop_bot(name: str) -> tuple[int, object]:
+    """Abort in-flight Pi turn immediately (Arrêter)."""
+    return api("POST", f"/bots/{quote(name)}/stop", {})
 
 
 def api(method: str, path: str, body=None, timeout: float = 120.0):
