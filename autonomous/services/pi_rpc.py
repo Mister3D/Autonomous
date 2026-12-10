@@ -1,20 +1,18 @@
-"""Long-lived Pi `--mode rpc` sessions (one per bot, host-side)."""
+"""Per-bot agent sessions. The chat loop runs in-process (no Pi subprocess)."""
 
 from __future__ import annotations
 
 import json
 import logging
 import re
-import subprocess
 import threading
-import uuid
 from pathlib import Path
 from typing import Any, Callable
 
 from autonomous import auth as auth_mod
 from autonomous.ids import new_autonomous_id
 from autonomous.paths import bot_pi_dir, default_home, serve_pid_path
-from autonomous.services.pi_status import pi_env, resolve_pi_bin
+from autonomous.services.pi_status import pi_env
 
 log = logging.getLogger("autonomous.pi_rpc")
 
@@ -220,7 +218,7 @@ class PiRpcError(RuntimeError):
 
 
 class PiRpcSession:
-    """One Pi RPC child process bound to a bot working directory."""
+    """One in-process agent session per bot (no Pi subprocess)."""
 
     def __init__(
         self,
@@ -236,99 +234,33 @@ class PiRpcSession:
         self.model = (model or "").strip()
         self.home = home
         self.on_event = on_event
-        self._proc: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
-        self._write_lock = threading.Lock()
-        self._pending: dict[str, dict[str, Any]] = {}
-        self._reader: threading.Thread | None = None
-        self._stderr_thread: threading.Thread | None = None
         self._alive = False
-        self._stderr_tail: list[str] = []
+        self._runtime = None
 
     @property
     def alive(self) -> bool:
-        return bool(self._alive and self._proc and self._proc.poll() is None)
+        runtime = self._runtime
+        return bool(self._alive and runtime is not None and not getattr(runtime, "_closed", False))
 
     def start(self) -> None:
         with self._lock:
             if self.alive:
                 return
-            try:
-                from autonomous.services.setup_config import ensure_pi_runtime_settings
+            from autonomous.services.agent_runtime.loop import AgentRuntime
 
-                ensure_pi_runtime_settings()
-            except Exception:
-                log.exception("ensure_pi_runtime_settings failed before Pi start")
-            binary = resolve_pi_bin()
-            if not binary:
-                raise PiRpcError("Pi is not installed")
-            cwd = bot_pi_dir(self.bot, self.home)
-            session_dir = cwd / "sessions"
-            session_dir.mkdir(parents=True, exist_ok=True)
-            is_manager = False
-            thinking_level = "medium"
-            try:
-                from autonomous.services import bots as bots_svc
+            def _emit(record: dict[str, Any]) -> None:
+                if self.on_event:
+                    self.on_event(record)
 
-                row = bots_svc.get_bot(self.bot, home=self.home)
-                is_manager = bool(row.get("is_manager"))
-                thinking_level = bots_svc.normalize_thinking_level(
-                    row.get("thinking")
-                )
-            except Exception:
-                is_manager = False
-                thinking_level = "medium"
-            cmd = [
-                binary,
-                "--mode",
-                "rpc",
-                "--session-id",
-                self.session_id,
-                "--session-dir",
-                str(session_dir),
-                "--name",
-                f"autonomous-{self.bot}",
-                "--no-context-files",
-                "--offline",
-                # Never expose Pi bash on the host — shell work is VM-only.
-                "--exclude-tools",
-                "bash",
-            ]
-            for ext in _PI_EXTENSIONS:
-                if ext.is_file():
-                    cmd.extend(["--extension", str(ext)])
-            if self.model:
-                cmd.extend(["--model", self.model])
-            # Explicit level so a non-default bot setting sticks on spawn.
-            # Session + prefix cache stay — not a flush or RPC restart.
-            cmd.extend(["--thinking", thinking_level])
-            # Replace Pi's coding-assistant preamble (not an append).
-            cmd.extend(["--system-prompt", _BASE_SYSTEM_PROMPT])
-            # Frozen for the life of this process — see the architecture note
-            # above ``_BASE_SYSTEM_PROMPT``. Never rebuilt per ``prompt()``.
-            append = build_append_system_prompt(
-                self.bot, home=self.home, is_manager=is_manager
-            )
-            if append:
-                cmd.extend(["--append-system-prompt", append])
-            log.info("Starting Pi RPC for bot=%s session=%s model=%s", self.bot, self.session_id, self.model)
-            self._proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=str(cwd),
-                env=_pi_session_env(self.bot, self.home),
-                bufsize=0,
+            self._runtime = AgentRuntime(
+                self.bot,
+                session_id=self.session_id,
+                model=self.model,
+                home=self.home,
+                emit=_emit,
             )
             self._alive = True
-            self._reader = threading.Thread(target=self._read_stdout, name=f"pi-out-{self.bot}", daemon=True)
-            self._stderr_thread = threading.Thread(
-                target=self._read_stderr, name=f"pi-err-{self.bot}", daemon=True
-            )
-            self._reader.start()
-            self._stderr_thread.start()
-        # Handshake outside the lock — request() also needs _lock (non-reentrant).
         state = self.request("get_state", timeout=20.0)
         if not state.get("success"):
             err = state.get("error") or "get_state failed"
@@ -337,34 +269,11 @@ class PiRpcSession:
 
     def stop(self) -> None:
         with self._lock:
-            proc = self._proc
             self._alive = False
-            self._proc = None
-        if not proc:
-            return
-        try:
-            if proc.poll() is None:
-                try:
-                    self._write({"type": "abort"})
-                except Exception:
-                    pass
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-        finally:
-            for stream in (proc.stdin, proc.stdout, proc.stderr):
-                try:
-                    if stream:
-                        stream.close()
-                except Exception:
-                    pass
-            with self._lock:
-                for waiter in self._pending.values():
-                    waiter["error"] = "session stopped"
-                    waiter["event"].set()
-                self._pending.clear()
+            runtime = self._runtime
+            self._runtime = None
+        if runtime is not None:
+            runtime.close()
 
     def request(
         self,
@@ -372,28 +281,10 @@ class PiRpcSession:
         timeout: float | None = 30.0,
         **fields: Any,
     ) -> dict[str, Any]:
-        if not self.alive:
-            raise PiRpcError("Pi session is not running")
-        req_id = fields.pop("id", None) or str(uuid.uuid4())
-        payload = {"id": req_id, "type": command_type, **fields}
-        event = threading.Event()
-        slot: dict[str, Any] = {"event": event, "response": None, "error": None}
-        with self._lock:
-            self._pending[req_id] = slot
-        try:
-            self._write(payload)
-            # timeout=None waits until Pi answers, the process exits, or the
-            # user clicks Stop (that unblocks the waiter). No clock kills Pi.
-            if timeout is None:
-                event.wait()
-            elif not event.wait(timeout):
-                raise PiRpcError(f"Pi RPC timeout on {command_type}")
-            if slot["error"]:
-                raise PiRpcError(str(slot["error"]))
-            return slot["response"] or {}
-        finally:
-            with self._lock:
-                self._pending.pop(req_id, None)
+        del timeout  # prompt ACK has no deadline; the turn waits on agent_settled
+        if not self.alive or self._runtime is None:
+            raise PiRpcError("agent session is not running")
+        return self._runtime.handle(command_type, fields)
 
     def prompt(
         self,
@@ -416,17 +307,15 @@ class PiRpcSession:
         return self.request("prompt", timeout=wait, **fields)
 
     def steer(self, message: str) -> dict[str, Any]:
-        """Queue a steering message (delivered after current tool turn, before next LLM call)."""
+        """Queue a steering message (delivered before the next model call)."""
         return self.request("steer", timeout=15.0, message=message)
 
     def abort(self) -> None:
-        """Best-effort abort. Never block long — Pi may be stuck on a provider HTTP call."""
-        if not self.alive:
+        """Best-effort abort. Never block — a provider HTTP call is closed by the runtime."""
+        runtime = self._runtime
+        if runtime is None:
             return
-        try:
-            self._write({"type": "abort"})
-        except Exception:
-            pass
+        runtime.abort()
 
     def set_model(self, model_ref: str) -> dict[str, Any]:
         provider, _, model_id = model_ref.partition("/")
@@ -439,10 +328,12 @@ class PiRpcSession:
         resp = self.request("set_model", timeout=20.0, **fields)
         if resp.get("success"):
             self.model = model_ref
+            if self._runtime is not None:
+                self._runtime.model = model_ref
         return resp
 
     def set_thinking_level(self, level: str) -> dict[str, Any]:
-        """Pi RPC ``set_thinking_level`` (off / minimal / low / medium / high / …)."""
+        """Apply thinking level (off / minimal / low / medium / high / …) on the next request."""
         return self.request("set_thinking_level", timeout=15.0, level=level)
 
     def apply_thinking_level(self, level: str) -> dict[str, Any]:
@@ -450,89 +341,6 @@ class PiRpcSession:
         from autonomous.services.bots import normalize_thinking_level
 
         return self.set_thinking_level(normalize_thinking_level(level))
-
-    def _write(self, obj: dict[str, Any]) -> None:
-        proc = self._proc
-        if not proc or not proc.stdin:
-            raise PiRpcError("Pi stdin closed")
-        line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
-        with self._write_lock:
-            proc.stdin.write(line)
-            proc.stdin.flush()
-
-    def _read_stdout(self) -> None:
-        proc = self._proc
-        if not proc or not proc.stdout:
-            return
-        buf = b""
-        while self._alive and proc.poll() is None:
-            try:
-                chunk = proc.stdout.read(4096)
-            except Exception:
-                break
-            if not chunk:
-                break
-            buf += chunk
-            while True:
-                nl = buf.find(b"\n")
-                if nl < 0:
-                    break
-                raw = buf[:nl]
-                buf = buf[nl + 1 :]
-                if raw.endswith(b"\r"):
-                    raw = raw[:-1]
-                if not raw.strip():
-                    continue
-                try:
-                    record = json.loads(raw.decode("utf-8"))
-                except json.JSONDecodeError:
-                    log.warning("Pi RPC bad JSON: %s", raw[:200])
-                    continue
-                self._dispatch(record)
-        was_alive = self._alive
-        self._alive = False
-        if was_alive and self.on_event:
-            try:
-                self.on_event({"type": "agent_settled", "aborted": True, "reason": "process_ended"})
-            except Exception:
-                pass
-        with self._lock:
-            for waiter in self._pending.values():
-                if not waiter["event"].is_set():
-                    waiter["error"] = "pi process ended"
-                    waiter["event"].set()
-
-    def _read_stderr(self) -> None:
-        proc = self._proc
-        if not proc or not proc.stderr:
-            return
-        for line in iter(proc.stderr.readline, b""):
-            text = line.decode("utf-8", errors="replace").rstrip()
-            if not text:
-                continue
-            self._stderr_tail.append(text)
-            if len(self._stderr_tail) > 50:
-                self._stderr_tail = self._stderr_tail[-50:]
-            log.debug("pi[%s] stderr: %s", self.bot, text)
-
-    def _dispatch(self, record: dict[str, Any]) -> None:
-        rtype = record.get("type")
-        if rtype == "response":
-            req_id = record.get("id")
-            if req_id:
-                with self._lock:
-                    slot = self._pending.get(req_id)
-                if slot:
-                    slot["response"] = record
-                    if not record.get("success"):
-                        slot["error"] = record.get("error") or record.get("message") or "command failed"
-                    slot["event"].set()
-            return
-        if self.on_event:
-            try:
-                self.on_event(record)
-            except Exception:
-                log.exception("Pi event handler failed for bot=%s", self.bot)
 
 
 class PiSessionManager:

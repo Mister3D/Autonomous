@@ -22,7 +22,7 @@ def test_compaction_end_keeps_token_counts_not_the_summary():
             },
         }
     )
-    assert text.startswith("Pi a résumé")
+    assert text.startswith("L'agent a résumé")
     assert "SECRET" not in text
     assert meta["status"] == "done"
     assert meta["tokens_before"] == 180000

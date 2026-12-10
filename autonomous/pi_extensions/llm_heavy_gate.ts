@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Cap concurrent LLM calls **per model** (provider/id).
  *
@@ -6,7 +10,6 @@
  * provider HTTP call.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 function env(name: string): string {
   return (process.env[name] || "").trim();

@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 
-DOC_URL = "https://pi.dev/docs/latest/models"
-LOCAL_DOC_PATH = "docs/features/pi-agent.md"
+DOC_URL = "docs/features/agent-runtime.md"
+LOCAL_DOC_PATH = "docs/features/agent-runtime.md"
 
 _LIST_HEADER = re.compile(r"^provider\s+model\b", re.I)
 _QUANT_SUFFIX = re.compile(
@@ -205,41 +205,70 @@ def parse_model_list(text: str) -> list[dict[str, Any]]:
 
 
 def list_models(bin_path: str | None = None) -> list[dict[str, Any]]:
-    """Parse `pi --list-models` into [{provider, id, ref, label, …}, …]."""
-    binary = bin_path or resolve_pi_bin()
-    if not binary:
+    """Models configured in ``models.json`` (no ``pi --list-models``).
+
+    ``bin_path`` is ignored. Kept so older callers can still pass it.
+    """
+    del bin_path
+    return list_configured_models()
+
+
+def list_configured_models() -> list[dict[str, Any]]:
+    """[{provider, id, ref, label, context, max_output, thinking, images}, …]."""
+    path = models_json_path()
+    if not path.is_file():
         return []
     try:
-        proc = subprocess.run(
-            [binary, "--list-models", "--offline"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=pi_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
         return []
-    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
-    return parse_model_list(text)
+    providers = data.get("providers") if isinstance(data, dict) else None
+    if not isinstance(providers, dict):
+        return []
+    names = _names_from_models_json()
+    models: list[dict[str, Any]] = []
+    for provider, conf in providers.items():
+        if not isinstance(conf, dict):
+            continue
+        for entry in conf.get("models") or []:
+            if not isinstance(entry, dict):
+                continue
+            model_id = str(entry.get("id") or "").strip()
+            if not model_id:
+                continue
+            inp = entry.get("input") or ["text"]
+            if not isinstance(inp, list):
+                inp = ["text"]
+            reasoning = entry.get("reasoning")
+            thinking = True if reasoning is None else bool(reasoning)
+            ctx = entry.get("contextWindow")
+            max_out = entry.get("maxTokens")
+            models.append(
+                {
+                    "provider": str(provider),
+                    "id": model_id,
+                    "ref": f"{provider}/{model_id}",
+                    "label": friendly_label(str(provider), model_id, names=names),
+                    "context": "" if ctx is None else str(ctx),
+                    "max_output": "" if max_out is None else str(max_out),
+                    "thinking": thinking,
+                    "images": "image" in inp,
+                }
+            )
+    models.sort(key=lambda row: (row["provider"].lower(), row["id"].lower()))
+    return models
 
 
 def status() -> dict[str, Any]:
-    binary = resolve_pi_bin()
-    installed = binary is not None
-    version = pi_version(binary) if installed else None
-    models = list_models(binary) if installed else []
-    ready = bool(installed and models)
-    reason = None
-    if not installed:
-        reason = "not_installed"
-    elif not models:
-        reason = "no_models"
+    """Built-in runtime. Ready when at least one model is configured."""
+    models = list_configured_models()
+    ready = bool(models)
     return {
-        "installed": installed,
+        "installed": True,
         "ready": ready,
-        "reason": reason,
-        "version": version,
-        "bin": binary,
+        "reason": None if ready else "no_models",
+        "version": "builtin",
+        "bin": None,
         "models_json": str(models_json_path()),
         "models_count": len(models),
         "doc_url": DOC_URL,

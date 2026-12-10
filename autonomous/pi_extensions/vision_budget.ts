@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Keep each provider request inside the model's image budget.
  *
@@ -10,7 +14,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Block = { type?: string; text?: string };
 type Msg = { role?: string; content?: string | Block[] };

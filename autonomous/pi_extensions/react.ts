@@ -1,10 +1,12 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Emoji reaction on the user message of the current turn.
  * Returns immediately — the assistant reply still happens afterwards.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 type Json = Record<string, unknown>;
 

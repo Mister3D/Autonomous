@@ -1,9 +1,11 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Scheduled tasks (host-local cron, stored UTC) + inbound webhooks — Pi tools.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 type Json = Record<string, unknown>;
 

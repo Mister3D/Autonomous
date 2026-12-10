@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Autonomous VM tools for Pi (server-side).
  *
@@ -5,8 +9,6 @@
  * No browser / UI required — safe for future automations.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 type Json = Record<string, unknown>;
 

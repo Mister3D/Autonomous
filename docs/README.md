@@ -34,7 +34,7 @@ The user has (probably) told you to read this file and then get to work: **do ex
 | [features/routing-tabs.md](./features/routing-tabs.md) | URLs `/b/:name/:tab` |
 | [features/serve-dev.md](./features/serve-dev.md) | `serve` / `serve stop` / `--dev`, MuxServer |
 | [features/chrome-desktop-image.md](./features/chrome-desktop-image.md) | `autonomous-desktop:latest` image, Chrome flags |
-| [features/pi-agent.md](./features/pi-agent.md) | Host-side Pi agent, sessions, chat streaming, local LLM |
+| [features/agent-runtime.md](./features/agent-runtime.md) | Built-in agent loop (no Pi): sessions, tools, streaming, compaction |
 | [features/token-usage.md](./features/token-usage.md) | ↑↓ token counter at the top of the chat |
 | [features/vault.md](./features/vault.md) | Global encrypted vault, bot grants, chat forms (secrets kept out of the LLM) |
 | [features/memory.md](./features/memory.md) | Memory shared by bots: core (1×/conversation) vs browse, opt-out, non-blocking proposals |

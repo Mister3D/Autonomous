@@ -163,26 +163,20 @@ def test_grounding_save_masks_and_env_readonly(auth_client, home, monkeypatch):
     assert "ignored" not in f.read_text()
 
 
-def test_web_access_installed_from_settings(fake_home, monkeypatch):
-    agent = fake_home / ".pi" / "agent"
-    agent.mkdir(parents=True)
-    (agent / "settings.json").write_text(
-        json.dumps({"packages": ["npm:pi-web-access"]}),
-        encoding="utf-8",
-    )
-    assert setup_svc.web_access_installed() is True
-    monkeypatch.setattr("autonomous.services.pi_status.resolve_pi_bin", lambda: "/usr/bin/pi")
+def test_web_access_installed_when_ddgs_imports(fake_home, monkeypatch):
+    monkeypatch.setattr(setup_svc, "web_access_installed", lambda: True)
     row = setup_svc.check_web_access()
     assert row["id"] == "web_access"
     assert row["required"] is False
     assert row["status"] == "ok"
+    assert "ddgs" in row["details"]
 
 
-def test_web_access_missing_when_pi_absent(fake_home, monkeypatch):
-    monkeypatch.setattr("autonomous.services.pi_status.resolve_pi_bin", lambda: None)
+def test_web_access_missing_without_ddgs(fake_home, monkeypatch):
+    monkeypatch.setattr(setup_svc, "web_access_installed", lambda: False)
     row = setup_svc.check_web_access()
     assert row["status"] == "optional"
-    assert "Pi agent" in row["details"] or "pi install" in row["details"]
+    assert "ddgs" in row["details"]
 
 
 def test_job_runner_fake_command(home, monkeypatch):

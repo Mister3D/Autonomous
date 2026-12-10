@@ -16,9 +16,8 @@ from pathlib import Path
 
 ROOT = Path("/root/autonomous")
 sys.path.insert(0, str(ROOT / "bench"))
-sys.path.insert(0, "/tmp")
-import mct_one as one  # noqa: E402
-import mct_runner as R  # noqa: E402
+import mct_support as one  # noqa: E402
+import mct_support as R  # noqa: E402
 from soft_pass import soft_pass  # noqa: E402
 
 HOME = ROOT / "data"

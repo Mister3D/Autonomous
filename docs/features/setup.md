@@ -8,7 +8,7 @@
 
 - After login, the home page (`/` or `/setup`) lists what is left to install or configure.
 - **Required**: Pi agent, language model (vision), Docker, desktop image. Creating a bot stays locked until these are OK (`setup.ready`).
-- **Optional**: grounding (UI-TARS), companion app binary, **web search** (`pi install npm:pi-web-access` → tools `web_search` / `fetch_content`).
+- **Optional**: grounding (UI-TARS), companion app binary, **web search** (`pip install ddgs` → tools `web_search` / `fetch_content`). The chat agent itself is built in; Pi is not a prerequisite.
 - Each row has Configure / Install / Build as needed; jobs stream a live log (same dark CLI panel as updates). Companion builds started in the background by `serve` also stream via `GET /companion/build` → `log`.
 - Checklist toolbar (**Recheck** / **Back to home**) is centered under the intro.
 - At the **bottom** of the checklist: **Start the setup conversation** / **Lancer la conversation d’initialisation** (centered with its hint). Greyed out until every required item is ready; then primary and clickable.

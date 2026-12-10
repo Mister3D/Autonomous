@@ -27,9 +27,6 @@ SETUP_BOT = "_setup"
 CACHE_TTL = 10.0
 DOCKER_INSTALL_CMD = "curl -fsSL https://get.docker.com | sh"
 PI_PACKAGE = "@earendil-works/pi-coding-agent"
-WEB_ACCESS_SOURCE = "npm:pi-web-access"
-WEB_ACCESS_PKG = "pi-web-access"
-
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _cache_lock = threading.Lock()
 _jobs_lock = threading.Lock()
@@ -87,16 +84,16 @@ def _run(argv: list[str], timeout: float = 10.0) -> tuple[int, str]:
 
 
 def check_pi() -> dict[str, Any]:
-    from autonomous.services import pi_status
+    """The chat agent is in-process. This row stays so the checklist shape is stable."""
+    from autonomous import __version__
 
-    binary = pi_status.resolve_pi_bin()
-    if not binary:
-        return _check("pi", required=True, status="running" if "pi_install" in _running else "missing",
-                      details="pi CLI not found (npm install -g " + PI_PACKAGE + ")",
-                      action=_job_action("pi_install") if shutil.which("npm") else
-                      {"type": "command", "command": "Install Node.js ≥ 20 (npm), then: npm install -g " + PI_PACKAGE})
-    version = pi_status.pi_version(binary) or "?"
-    return _check("pi", required=True, status="ok", details=f"pi {version}", version=version)
+    return _check(
+        "pi",
+        required=True,
+        status="ok",
+        details=f"built-in agent runtime (Autonomous {__version__})",
+        version=__version__,
+    )
 
 
 def check_llm() -> dict[str, Any]:
@@ -256,60 +253,27 @@ def check_companion(home: Path | None) -> dict[str, Any]:
 
 
 def web_access_installed() -> bool:
-    """True when Pi has the ``npm:pi-web-access`` package (settings or node_modules)."""
-    agent = Path.home() / ".pi" / "agent"
-    settings = agent / "settings.json"
-    try:
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        pkgs = data.get("packages") or []
-        if isinstance(pkgs, list) and (
-            WEB_ACCESS_SOURCE in pkgs
-            or WEB_ACCESS_PKG in pkgs
-            or any(str(p).endswith("/" + WEB_ACCESS_PKG) or str(p).endswith(":" + WEB_ACCESS_PKG) for p in pkgs)
-        ):
-            return True
-    except (OSError, ValueError, TypeError):
-        pass
-    return (agent / "npm" / "node_modules" / WEB_ACCESS_PKG).is_dir()
+    """True when the ``ddgs`` metasearch library can be imported."""
+    import importlib.util
+
+    return importlib.util.find_spec("ddgs") is not None
 
 
 def check_web_access() -> dict[str, Any]:
-    """Optional Pi package: web_search / fetch_content via ``pi install npm:pi-web-access``."""
-    from autonomous.services import pi_status
-
-    if "web_access" in _running:
-        return _check(
-            "web_access",
-            required=False,
-            status="running",
-            details="installing…",
-            action=_job_action("web_access"),
-        )
+    """Optional web search: Python package ``ddgs`` (tools web_search / fetch_content)."""
     if web_access_installed():
         return _check(
             "web_access",
             required=False,
             status="ok",
-            details="pi-web-access (web_search / fetch_content)",
-            action=_job_action("web_access") | {"rebuild": True},
-        )
-    if not pi_status.resolve_pi_bin():
-        return _check(
-            "web_access",
-            required=False,
-            status="optional",
-            details="Install the Pi agent first, then: pi install " + WEB_ACCESS_SOURCE,
-            action=_job_action("pi_install") if shutil.which("npm") else {
-                "type": "command",
-                "command": "pi install " + WEB_ACCESS_SOURCE,
-            },
+            details="ddgs (web_search / fetch_content)",
         )
     return _check(
         "web_access",
         required=False,
         status="optional",
-        details="Not installed (pi install " + WEB_ACCESS_SOURCE + ")",
-        action=_job_action("web_access"),
+        details="Not installed. pip install ddgs  (ask before installing)",
+        action={"type": "command", "command": "pip install ddgs"},
     )
 
 
@@ -385,13 +349,15 @@ def _desk_build_argv(home: Path | None) -> list[str]:
 
 
 def _web_access_argv(home: Path | None) -> list[str]:
-    del home  # global Pi user install under ~/.pi
-    from autonomous.services import pi_status
+    """Install the ddgs metasearch library into the current interpreter.
 
-    binary = pi_status.resolve_pi_bin()
-    if not binary:
-        raise ValidationError("pi CLI not found — install the Pi agent first", code="pi_missing")
-    return [binary, "install", WEB_ACCESS_SOURCE]
+    The setup UI does not start this job on its own. Running it is a package
+    install and should stay an explicit operator action.
+    """
+    del home
+    import sys
+
+    return [sys.executable, "-m", "pip", "install", "ddgs"]
 
 
 JOB_COMMANDS: dict[str, Callable[[Path | None], list[str] | None]] = {

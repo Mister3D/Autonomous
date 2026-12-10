@@ -1,11 +1,13 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Shared household memory tools for Pi.
  * Core facts are also injected into each user prompt by the host.
  * Writes go through memory_propose (the user approves in chat — non-blocking).
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 type Json = Record<string, unknown>;
 

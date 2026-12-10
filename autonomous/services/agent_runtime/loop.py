@@ -1,0 +1,654 @@
+"""In-process agent loop: streaming chat, tools, steers, compaction."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any, Callable
+
+from autonomous.services.agent_runtime.compact import budgets, compact_messages
+from autonomous.services.agent_runtime.models import LlmEndpoint, resolve_endpoint
+from autonomous.services.agent_runtime.session_store import SessionStore
+from autonomous.services.agent_runtime.tools import ToolRunner, known_tool_names, tool_specs
+from autonomous.services.agent_runtime.vision import cap_messages, vision_cap
+from autonomous.services.agent_runtime import llm as llm_mod
+
+log = logging.getLogger("autonomous.agent_runtime")
+
+EventFn = Callable[[dict[str, Any]], None]
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+class AgentRuntime:
+    """One durable session. Speaks the same events the chat host already handles."""
+
+    def __init__(
+        self,
+        bot: str,
+        *,
+        session_id: str,
+        model: str,
+        home: Path | None,
+        emit: EventFn,
+    ) -> None:
+        self.bot = bot
+        self.session_id = session_id
+        self.model = (model or "").strip()
+        self.home = home
+        self.emit = emit
+        self.thinking = "medium"
+        self.abort_event = threading.Event()
+        self._lock = threading.Lock()
+        self._busy = False
+        self._steers: list[str] = []
+        self._turn: threading.Thread | None = None
+        self.store = SessionStore(bot, session_id, home=home)
+        self._closed = False
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._busy
+
+    def handle(self, command: str, fields: dict[str, Any]) -> dict[str, Any]:
+        if command == "get_state":
+            return {
+                "success": True,
+                "data": {"model": self.model, "thinking": self.thinking},
+            }
+        if command == "set_model":
+            model_id = str(fields.get("modelId") or "").strip()
+            provider = str(fields.get("provider") or "").strip()
+            self.model = f"{provider}/{model_id}" if provider and model_id else model_id
+            return {"success": True, "data": {"model": self.model}}
+        if command == "set_thinking_level":
+            self.thinking = str(fields.get("level") or "medium").strip() or "medium"
+            return {"success": True, "data": {"level": self.thinking}}
+        if command == "steer":
+            message = str(fields.get("message") or "")
+            if message.strip():
+                with self._lock:
+                    self._steers.append(message)
+            return {"success": True}
+        if command == "prompt":
+            with self._lock:
+                if self._busy:
+                    return {
+                        "success": False,
+                        "error": "Agent is already processing",
+                    }
+                self._busy = True
+                self.abort_event.clear()
+            self._turn = threading.Thread(
+                target=self._run_turn,
+                args=(str(fields.get("message") or ""), fields.get("images")),
+                name=f"agent-{self.bot}",
+                daemon=True,
+            )
+            self._turn.start()
+            return {"success": True}
+        return {"success": False, "error": f"unknown command {command}"}
+
+    def abort(self) -> None:
+        self.abort_event.set()
+
+    def close(self) -> None:
+        self._closed = True
+        self.abort_event.set()
+        thread = self._turn
+        if thread and thread.is_alive() and threading.current_thread() is not thread:
+            thread.join(timeout=1.5)
+        if self.busy:
+            self._emit({"type": "agent_settled", "aborted": True, "reason": "session_stopped"})
+            with self._lock:
+                self._busy = False
+
+    def _emit(self, record: dict[str, Any]) -> None:
+        try:
+            self.emit(record)
+        except Exception:
+            log.exception("agent event handler failed for %s", self.bot)
+
+    def _freeze_system(self) -> None:
+        if self.store.system:
+            return
+        from autonomous.services.pi_rpc import (
+            _BASE_SYSTEM_PROMPT,
+            build_append_system_prompt,
+        )
+
+        is_manager = False
+        try:
+            from autonomous.services import bots as bots_svc
+
+            row = bots_svc.get_bot(self.bot, home=self.home)
+            is_manager = bool(row.get("is_manager"))
+            self.thinking = bots_svc.normalize_thinking_level(row.get("thinking"))
+        except Exception:
+            log.exception("bot row for system prompt failed for %s", self.bot)
+        append = build_append_system_prompt(
+            self.bot, home=self.home, is_manager=is_manager
+        )
+        system = _BASE_SYSTEM_PROMPT
+        if append:
+            system = system + "\n\n" + append
+        self.store.set_system(system)
+
+    def _take_steers(self) -> list[str]:
+        with self._lock:
+            found = list(self._steers)
+            self._steers.clear()
+        return found
+
+    def _run_turn(self, message: str, images: Any) -> None:
+        aborted = False
+        try:
+            self._freeze_system()
+            self.store.append(self._user_message(message, images))
+            while not self.abort_event.is_set() and not self._closed:
+                for steer in self._take_steers():
+                    self.store.append({"role": "user", "content": steer})
+                self._maybe_compact()
+                if self.abort_event.is_set():
+                    aborted = True
+                    break
+                comp = self._complete()
+                if comp is None:
+                    aborted = True
+                    break
+                if comp.stop_reason == "aborted" or self.abort_event.is_set():
+                    aborted = True
+                    self._emit_message_end(comp, aborted=True)
+                    break
+                self._emit_message_end(comp, aborted=False)
+                if comp.stop_reason == "error" and not comp.tool_calls:
+                    break
+                if not comp.tool_calls:
+                    break
+                self._run_tools(comp.tool_calls)
+                if self.abort_event.is_set():
+                    aborted = True
+                    break
+        except Exception as exc:
+            log.exception("agent turn failed for %s", self.bot)
+            self._emit(
+                {
+                    "type": "message_end",
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": ""}],
+                        "stopReason": "error",
+                        "errorMessage": str(exc),
+                        "usage": {"input": 0, "output": 0},
+                        "responseModel": self.model,
+                    },
+                }
+            )
+        finally:
+            # Clear busy before the host observes settle, otherwise the next
+            # prompt (queue drain) is rejected as "already processing".
+            with self._lock:
+                self._busy = False
+            self._emit(
+                {
+                    "type": "agent_settled",
+                    "aborted": aborted or self.abort_event.is_set(),
+                }
+            )
+
+    def _user_message(self, message: str, images: Any) -> dict[str, Any]:
+        blocks: list[dict[str, Any]] = []
+        if message:
+            blocks.append({"type": "text", "text": message})
+        for img in images or []:
+            if not isinstance(img, dict):
+                continue
+            mime = str(img.get("mimeType") or img.get("mime") or "image/png")
+            data = img.get("data")
+            if not data:
+                continue
+            blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{data}"},
+                }
+            )
+        if len(blocks) == 1 and blocks[0].get("type") == "text":
+            return {"role": "user", "content": message}
+        if not blocks:
+            return {"role": "user", "content": message}
+        return {"role": "user", "content": blocks}
+
+    def _provider_messages(self) -> list[dict[str, Any]]:
+        messages: list[dict[str, Any]] = []
+        if self.store.system:
+            messages.append({"role": "system", "content": self.store.system})
+        for msg in self.store.messages:
+            role = msg.get("role")
+            if role == "assistant" and msg.get("tool_calls"):
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": msg.get("content") or None,
+                        "tool_calls": msg["tool_calls"],
+                    }
+                )
+            elif role == "tool":
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": msg.get("tool_call_id"),
+                        "content": msg.get("content") or "",
+                    }
+                )
+            else:
+                messages.append({"role": role, "content": msg.get("content") or ""})
+        return messages
+
+    def _maybe_compact(self) -> None:
+        try:
+            endpoint = resolve_endpoint(self.model)
+        except Exception:
+            return
+        reserve, keep_tokens = budgets()
+        from autonomous.services.llm_heavy_gate import estimate_tokens
+
+        if estimate_tokens(self.store.messages) + reserve <= endpoint.context_window:
+            return
+        head, tail = _split_recent(self.store.messages, keep_tokens)
+        if not head:
+            return
+        before = estimate_tokens(self.store.messages)
+        self._emit({"type": "compaction_start", "reason": "threshold"})
+        error = ""
+        details: dict[str, Any] = {}
+        try:
+            def summarize(prompt: str) -> str:
+                if self.abort_event.is_set():
+                    raise RuntimeError("aborted")
+                comp = llm_mod.stream_chat(
+                    endpoint,
+                    [
+                        {
+                            "role": "system",
+                            "content": "You write durable conversation checkpoints. No tools.",
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    None,
+                    thinking=self.thinking,
+                    abort=self.abort_event,
+                    max_tokens=2048,
+                )
+                if comp.error and not comp.text:
+                    raise RuntimeError(comp.error)
+                return comp.text
+
+            summary_only, details = _summarize_head(head, summarize)
+            self.store.replace_messages(summary_only + tail)
+        except Exception as exc:
+            error = str(exc)
+            log.warning("compaction failed for %s: %s", self.bot, exc)
+            if "lowering the thinking" not in error.lower():
+                error = (
+                    "chunked compaction recovery failed; try lowering the thinking "
+                    f"level and retry. {error}"
+                )
+        after = 0
+        try:
+            after = estimate_tokens(self.store.messages)
+        except Exception:
+            after = 0
+        result: dict[str, Any] = {
+            "tokensBefore": before,
+            "estimatedTokensAfter": after,
+            "details": details,
+        }
+        self._emit(
+            {
+                "type": "compaction_end",
+                "reason": "threshold",
+                "aborted": self.abort_event.is_set(),
+                "errorMessage": error,
+                "result": result,
+            }
+        )
+
+    def _complete(self):
+        try:
+            endpoint = resolve_endpoint(self.model)
+        except Exception as exc:
+            from autonomous.services.agent_runtime.llm import Completion
+
+            comp = Completion(stop_reason="error", error=str(exc), model=self.model)
+            return comp
+        from autonomous.services import chat_attachments as attach_svc
+
+        cap = vision_cap(
+            self.bot,
+            home=self.home,
+            fallback=attach_svc.max_images_per_prompt(
+                home=self.home, bot=self.bot, model_ref=self.model
+            ),
+        )
+        messages = cap_messages(self._provider_messages(), cap)
+        tools = tool_specs()
+        payload = {
+            "model": endpoint.model_id,
+            "messages": messages,
+            "tools": tools,
+            "parallel_tool_calls": True,
+        }
+        self._trace(payload)
+        lease_id = self._acquire_gate(endpoint, payload)
+        text_started = False
+
+        def on_text(delta: str) -> None:
+            nonlocal text_started
+            text_started = True
+            self._emit(
+                {
+                    "type": "message_update",
+                    "assistantMessageEvent": {"type": "text_delta", "delta": delta},
+                }
+            )
+
+        try:
+            comp = llm_mod.stream_chat(
+                endpoint,
+                messages,
+                tools,
+                thinking=self.thinking,
+                abort=self.abort_event,
+                on_text=on_text,
+            )
+        finally:
+            self._release_gate(lease_id)
+        if comp.tool_calls:
+            self._emit(
+                {
+                    "type": "message_update",
+                    "assistantMessageEvent": {
+                        "type": "toolcall_start",
+                        "toolCall": {
+                            "id": comp.tool_calls[0]["id"],
+                            "name": comp.tool_calls[0]["name"],
+                        },
+                    },
+                }
+            )
+        return comp
+
+    def _trace(self, payload: dict[str, Any]) -> None:
+        try:
+            from autonomous.paths import bot_pi_dir
+            from autonomous.services import llm_turns as llm_turns_svc
+
+            folder = bot_pi_dir(self.bot, self.home) / "llm_turns"
+            folder.mkdir(parents=True, exist_ok=True)
+            name = f"req_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}.json"
+            path = folder / name
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            llm_turns_svc.open_turn(
+                self.bot,
+                request_file=f"llm_turns/{name}",
+                request_kind="provider",
+                home=self.home,
+                model=self.model,
+            )
+        except Exception:
+            log.exception("llm trace failed for %s", self.bot)
+
+    def _acquire_gate(self, endpoint: LlmEndpoint, payload: dict[str, Any]) -> str | None:
+        try:
+            from autonomous.services.llm_heavy_gate import acquire, estimate_tokens
+
+            lease = acquire(
+                self.bot,
+                estimate_tokens(payload),
+                model=endpoint.model_ref or self.model,
+                home=self.home,
+                wait_sec=20,
+            )
+            return lease.get("lease_id")
+        except Exception:
+            log.info("llm gate fail-open for %s", self.bot)
+            return None
+
+    def _release_gate(self, lease_id: str | None) -> None:
+        if not lease_id:
+            return
+        try:
+            from autonomous.services.llm_heavy_gate import release
+
+            release(lease_id)
+        except Exception:
+            log.exception("llm gate release failed for %s", self.bot)
+
+    def _emit_message_end(self, comp: Any, *, aborted: bool) -> None:
+        content: list[dict[str, Any]] = []
+        if comp.text:
+            content.append({"type": "text", "text": comp.text})
+        tool_calls_store = []
+        for call in comp.tool_calls or []:
+            content.append(
+                {
+                    "type": "toolCall",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "arguments": call["arguments"],
+                }
+            )
+            tool_calls_store.append(
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {
+                        "name": call["name"],
+                        "arguments": json.dumps(call["arguments"], ensure_ascii=False),
+                    },
+                }
+            )
+        stop = "aborted" if aborted else (comp.stop_reason or "stop")
+        self.store.append(
+            {
+                "role": "assistant",
+                "content": comp.text or None,
+                "tool_calls": tool_calls_store or None,
+            }
+        )
+        self._emit(
+            {
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "content": content,
+                    "stopReason": stop,
+                    "errorMessage": comp.error,
+                    "usage": {
+                        "input": int(comp.prompt_tokens or 0),
+                        "output": int(comp.completion_tokens or 0),
+                    },
+                    "responseModel": comp.model or self.model,
+                },
+            }
+        )
+
+    def _run_tools(self, calls: list[dict[str, Any]]) -> None:
+        from autonomous.services.agent_runtime.api import ToolApi
+        from autonomous.services.pi_rpc import _pi_session_env
+
+        env = _pi_session_env(self.bot, self.home)
+        api = ToolApi(
+            base=env.get("AUTONOMOUS_API_BASE") or "",
+            token=env.get("AUTONOMOUS_TOKEN") or "",
+            bot=self.bot,
+            abort=self.abort_event,
+        )
+        runner = ToolRunner(api)
+        sequential = any(call.get("name") == "batch_sequential" for call in calls)
+        known = known_tool_names()
+
+        def _one(call: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], int, bool]:
+            name = str(call.get("name") or "")
+            args = call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+            if name not in known:
+                result = {
+                    "content": [{"type": "text", "text": f"Unknown tool {name}"}],
+                    "details": {"error": True},
+                }
+            else:
+                result = runner.execute(name, args)
+            return call, result, 0, bool((result.get("details") or {}).get("error"))
+
+        if sequential or len(calls) == 1:
+            for call in calls:
+                if self.abort_event.is_set():
+                    return
+                self._emit_tool_start(call)
+                started = time.monotonic()
+                _call, result, _ignored, is_error = _one(call)
+                self._finish_tool(call, result, int((time.monotonic() - started) * 1000), is_error)
+            return
+
+        for call in calls:
+            self._emit_tool_start(call)
+        started_at = {call["id"]: time.monotonic() for call in calls}
+        finished: dict[str, tuple[dict[str, Any], dict[str, Any], int, bool]] = {}
+        with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
+            futures = {pool.submit(_one, call): call for call in calls}
+            for fut in as_completed(futures):
+                call, result, _ignored, is_error = fut.result()
+                elapsed = int((time.monotonic() - started_at.get(call["id"], time.monotonic())) * 1000)
+                finished[str(call.get("id"))] = (call, result, elapsed, is_error)
+                self._emit_tool_end(call, result, elapsed, is_error)
+        for call in calls:
+            item = finished.get(str(call.get("id")))
+            if item:
+                self._store_tool_result(item[0], item[1])
+
+    def _emit_tool_start(self, call: dict[str, Any]) -> None:
+        self._emit(
+            {
+                "type": "tool_execution_start",
+                "toolCallId": call.get("id"),
+                "toolName": call.get("name"),
+                "args": call.get("arguments") or {},
+            }
+        )
+
+    def _finish_tool(
+        self,
+        call: dict[str, Any],
+        result: dict[str, Any],
+        duration_ms: int,
+        is_error: bool,
+    ) -> None:
+        self._emit_tool_end(call, result, duration_ms, is_error)
+        self._store_tool_result(call, result)
+
+    def _emit_tool_end(
+        self,
+        call: dict[str, Any],
+        result: dict[str, Any],
+        duration_ms: int,
+        is_error: bool,
+    ) -> None:
+        self._emit(
+            {
+                "type": "tool_execution_end",
+                "toolCallId": call.get("id"),
+                "toolName": call.get("name"),
+                "args": call.get("arguments") or {},
+                "isError": is_error,
+                "result": result,
+                "durationMs": duration_ms,
+            }
+        )
+
+    def _store_tool_result(self, call: dict[str, Any], result: dict[str, Any]) -> None:
+        content = result.get("content")
+        text = ""
+        if isinstance(content, list):
+            text = "\n".join(
+                str(block.get("text") or "")
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
+        elif isinstance(content, str):
+            text = content
+        self.store.append(
+            {
+                "role": "tool",
+                "tool_call_id": call.get("id"),
+                "name": call.get("name"),
+                "content": text,
+            }
+        )
+
+
+def _split_recent(
+    messages: list[dict[str, Any]], keep_tokens: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from autonomous.services.llm_heavy_gate import estimate_tokens
+
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for msg in reversed(messages):
+        used += estimate_tokens(msg)
+        kept.append(msg)
+        if used >= keep_tokens and len(kept) >= 2:
+            break
+    kept.reverse()
+    if len(kept) >= len(messages):
+        return [], messages
+    head = messages[: len(messages) - len(kept)]
+    return head, kept
+
+
+def _summarize_head(head: list[dict[str, Any]], summarize: Callable[[str], str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    from autonomous.services.agent_runtime.compact import render_transcript
+
+    prompt = (
+        "<conversation>\n"
+        + render_transcript(head)
+        + "\n</conversation>\n\n"
+        "Create a structured context checkpoint summary that another LLM will use to continue the work.\n"
+    )
+    from autonomous.services.agent_runtime.compact import STRUCTURE_HINT
+
+    try:
+        text = (summarize(prompt + STRUCTURE_HINT) or "").strip()
+        passes = 1
+        chunked = False
+    except Exception:
+        text = ""
+        passes = 1
+        chunked = False
+    if not text:
+        rewritten, details = compact_messages(head, summarize, keep_recent=max(1, min(4, len(head) // 2)))
+        # The helper already returns a checkpoint plus a recent tail of the head.
+        return rewritten, details
+    checkpoint = [
+        {
+            "role": "user",
+            "content": (
+                "[compacted context]\n"
+                + text
+                + "\n\nContinue the task from this checkpoint. Do not repeat it back."
+            ),
+        },
+        {
+            "role": "assistant",
+            "content": "Understood. I will continue from the checkpoint.",
+        },
+    ]
+    return checkpoint, {"passes": passes, "chunked": chunked, "recovery": False}

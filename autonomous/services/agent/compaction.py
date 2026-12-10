@@ -14,7 +14,7 @@ def compaction_notice(record: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
     reason = str(record.get("reason") or "").strip()
     if rtype == "compaction_start":
         return (
-            "Pi résume la conversation…",
+            "L'agent résume la conversation…",
             {"kind": "compaction", "status": "running", "reason": reason},
         )
     result = record.get("result") if isinstance(record.get("result"), dict) else {}
@@ -28,7 +28,7 @@ def compaction_notice(record: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
         text = "Le résumé de la conversation a échoué."
     else:
         status = "done"
-        text = "Pi a résumé la conversation."
+        text = "L'agent a résumé la conversation."
     meta: dict[str, Any] = {
         "kind": "compaction",
         "status": status,

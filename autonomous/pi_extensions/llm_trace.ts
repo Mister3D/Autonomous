@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Capture the exact provider request JSON before each LLM HTTP call.
  *
@@ -9,7 +13,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 function env(name: string): string {
   return (process.env[name] || "").trim();

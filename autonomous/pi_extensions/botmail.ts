@@ -1,11 +1,13 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Inter-bot messaging tools for Pi (Dit / Demande à @bot).
  * Managers: bot_list + bot_delegate (async, peer must relaunch),
  * plus household bot_create / bot_delete / bot_models.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 type Json = Record<string, unknown>;
 

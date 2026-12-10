@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `frontend/src/{App,main,router,store,sync,api,i18n}.js|vue`, `frontend/src/views/*`, `frontend/src/components/**`  
-**Last updated**: 2026-12-02 (lightbox keeps pointer / mark overlays)
+**Last updated**: 2026-12-10 (chat agent note points at the built-in runtime)
 
 ## Why this note exists
 
@@ -40,7 +40,7 @@ Supporting modules (not components, but always nearby): `store.js` (reactive sta
 
 | Component | Role | Feature note |
 |-----------|------|----------------|
-| `ChatPane.vue` | Conversation thread (newest page first, older pages on scroll up), composer, queue « En file » (Envoyer maintenant on the first bubble, Éditer puts the text back, ArrowUp in an empty field recalls the newest queued text), Relancer bar, token pill, markdown, attachments, @mentions. Hosts chat cards. LLM tool-call turns fold into tool groups as Réflexion rows (final prose reply is the bubble only). Mid-run assistant prose stays a **streaming bubble** and **splits** tool groups (wave → bubble → wave) — not folded into `run_text`. Orb shows the active step + its clock (tool / Réflexion / Réponse) or neutral « En cours… ». Waiting-for-human footer is a tinted banner (listening orb) and jumps to the newest pending card when clicked. Pasted/uploaded images sit inside the message bubble with the text. A notebook save is a centred notebook card (« Added to notebook · … »), not a tool card. Image lightbox clones pointer marks / drag SVG from `.shot-frame` (raw PNG alone has no blue cross). | [`pi-agent.md`](./pi-agent.md), [`chat-files.md`](./chat-files.md), [`composer-drafts.md`](./composer-drafts.md), [`token-usage.md`](./token-usage.md), [`notebook.md`](./notebook.md), [`grounding.md`](./grounding.md), [`clarify.md`](./clarify.md) |
+| `ChatPane.vue` | Conversation thread (newest page first, older pages on scroll up), composer, queue « En file » (Envoyer maintenant on the first bubble, Éditer puts the text back, ArrowUp in an empty field recalls the newest queued text), Relancer bar, token pill, markdown, attachments, @mentions. Hosts chat cards. LLM tool-call turns fold into tool groups as Réflexion rows (final prose reply is the bubble only). Mid-run assistant prose stays a **streaming bubble** and **splits** tool groups (wave → bubble → wave) — not folded into `run_text`. Orb shows the active step + its clock (tool / Réflexion / Réponse) or neutral « En cours… ». Waiting-for-human footer is a tinted banner (listening orb) and jumps to the newest pending card when clicked. Pasted/uploaded images sit inside the message bubble with the text. A notebook save is a centred notebook card (« Added to notebook · … »), not a tool card. Image lightbox clones pointer marks / drag SVG from `.shot-frame` (raw PNG alone has no blue cross). | [`agent-runtime.md`](./agent-runtime.md), [`pi-agent.md`](./pi-agent.md), [`chat-files.md`](./chat-files.md), [`composer-drafts.md`](./composer-drafts.md), [`token-usage.md`](./token-usage.md), [`notebook.md`](./notebook.md), [`grounding.md`](./grounding.md), [`clarify.md`](./clarify.md) |
 | `TerminalPane.vue` | xterm.js + PTY WebSocket. | [`terminal-pty.md`](./terminal-pty.md) |
 | `ScreenPane.vue` | noVNC desktop frame. Sleep stays asleep until **Wake**; control holds the idle clock at zero. Switching bots drops the previous desktop and connects to the selected one. | [`desk-screen.md`](./desk-screen.md) |
 | `WorkingOrb.vue` | Thinking-orbs canvas (send button / in-thread wait). Orb label shows phase + elapsed. | [`pi-agent.md`](./pi-agent.md) |

@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Chunked compaction recovery (after Pi's first pass fails).
  *
@@ -9,9 +13,6 @@
  *    The same user thinking level is kept (not forced off).
  */
 
-import { uuidv7 } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { convertToLlm, serializeConversation } from "@earendil-works/pi-coding-agent";
 
 /** Messages from the end of the left half repeated at the start of the right half. */
 const OVERLAP_MESSAGES = 4;

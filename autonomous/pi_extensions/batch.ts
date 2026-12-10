@@ -1,3 +1,7 @@
+// Tool catalogue for the in-process agent. Not executed and not compiled.
+type ExtensionAPI = { registerTool: (tool: any) => void; on: (event: string, cb: any) => void };
+declare const Type: any;
+
 /**
  * Marker so one assistant response can run its tools one after another.
  *
@@ -11,8 +15,6 @@
  * The marker is hidden in the chat (see agent._HIDDEN_TOOL_CARDS).
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 
 export default function (pi: ExtensionAPI) {
   pi.on("before_provider_request", (event) => {

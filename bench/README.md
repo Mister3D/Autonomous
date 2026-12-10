@@ -4,7 +4,7 @@ Procedure for a **Cursor session** that replays (or archives) a battery of manua
 
 Product docs entry: [`docs/README.md`](../docs/README.md). Scenario catalogue: [`docs/manual-chat-tests.md`](../docs/manual-chat-tests.md). PDF export: [`docs/features/chat-export-pdf.md`](../docs/features/chat-export-pdf.md).
 
-Campaign folders under `bench/` are **local only** (gitignored). Tracked: this README, [`soft_pass.py`](./soft_pass.py) (hard Pass checks), and [`run_campaign.py`](./run_campaign.py).
+Campaign folders under `bench/` are **local only** (gitignored). Tracked: this README, [`soft_pass.py`](./soft_pass.py) (hard Pass checks), [`run_campaign.py`](./run_campaign.py), and [`mct_support.py`](./mct_support.py) (prompts from the manual + desk auto-allow).
 
 ## Layout
 

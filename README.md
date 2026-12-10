@@ -6,7 +6,7 @@
 
 **Created by [Mister3D](https://github.com/Mister3D)** · [github.com/Mister3D/Autonomous](https://github.com/Mister3D/Autonomous)
 
-Mono-user **bot hub**: Vue 3 UI + Flask API + SQLite + Docker desktop VMs. The chat agent is powered by **[Pi](https://pi.dev)** ([`badlogic/pi-mono`](https://github.com/badlogic/pi-mono) / `@earendil-works/pi-coding-agent`) running on the host (browser, desk, vault, botmail, cron/webhooks).
+Mono-user **bot hub**: Vue 3 UI + Flask API + SQLite + Docker desktop VMs. The chat agent is a **built-in runtime** on the host (OpenAI-compatible chat completions, tool calling, streaming) — browser, desk, vault, botmail, cron/webhooks. It does not shell out to Pi.
 
 English UI by default; French translations included.
 
@@ -74,7 +74,7 @@ Example bots (**Atlas**, **Nova**, **Pixel**, **Harbor**) in the English UI ([Fr
 - **OS:** Linux, or Windows **WSL2 + Ubuntu** (hub). Not supported: native Windows for `serve`.
 - Python ≥ 3.11
 - Node.js ≥ 22.19 (frontend build and the Pi agent)
-- [Pi](https://pi.dev) coding agent (`@earendil-works/pi-coding-agent`)
+- An OpenAI-compatible LLM (Settings → LLM writes `~/.pi/agent/models.json`)
 - Docker Engine (for desk VMs; in WSL, use Docker Desktop with the Ubuntu WSL integration, or Engine inside WSL)
 - Optional: Docker builds the companion app for Windows and Linux in a throwaway container (no host packages); without Docker, a host Rust (`rustup`) builds the host target only (+ Windows cross-compile if `mingw-w64` is installed)
 
@@ -96,14 +96,14 @@ curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/dev/install.sh 
   | sh -s -- --yes --prefix /mnt/d/Autonomous --version dev
 ```
 
-The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, the [Pi](https://pi.dev) agent, optionally Rust) and offers to install what is missing. It then clones the repo into `~/autonomous` (or `--prefix`), creates a virtualenv, builds the web UI, runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
+The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, optionally Rust) and offers to install what is missing. The chat agent ships with Autonomous; Pi is not installed. It then clones the repo into `~/autonomous` (or `--prefix`), creates a virtualenv, builds the web UI, runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
 
 ### First launch: the setup page
 
 Everything else is configured in the web UI. Open <http://127.0.0.1:8787/> and log in: the home page lists what is left to do, with a **Configure** link or an **Install / Build** button (with a live log) for each item:
 
 - **Required:** the Pi agent, a language model (base URL, API key, a model that accepts images, with a **Test** button), Docker and the desktop image.
-- **Optional:** grounding with UI-TARS (clicks are verified by the configured LLM), the companion app, and web search (`pi install npm:pi-web-access`).
+- **Optional:** grounding with UI-TARS (clicks are verified by the configured LLM), the companion app, and web search (`pip install ddgs` — actively maintained metasearch; ask before installing).
 
 Creating a bot stays locked until every required item is ready. The page stays available at `/setup`. At the bottom of the checklist, **Start my first conversation** stays greyed out until the required items are ready; then it creates a bot if needed and opens an onboarding chat (product tour + shared memory).
 
@@ -248,7 +248,7 @@ The same model drives the Pi agent and verifies grounded clicks, so it must acce
 - The API key comes from an env file; clients go through an authenticated OpenAI-compatible proxy.
 - Speed: about 151 tok/s for one stream, about 238 tok/s with 2 concurrent requests.
 
-Any OpenAI-compatible vision model should work. Set it in **Settings → LLM** (base URL, key, model picker filled from `/models`, **Test** button). That tab writes the Pi agent's `~/.pi/agent/models.json` for you, keeping other providers; for reference it looks like this:
+Any OpenAI-compatible vision model should work. Set it in **Settings → LLM** (base URL, key, model picker filled from `/models`, **Test** button). That tab writes `~/.pi/agent/models.json` (same file as before; the runtime reads it directly), keeping other providers; for reference it looks like this:
 
 ```json
 {

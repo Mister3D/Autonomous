@@ -1,8 +1,8 @@
-# Pi agent (pi.dev)
+# Chat agent (UI behaviour)
 
-**Status**: in place (chat streaming + vault + VM terminal)  
-**Key files**: `autonomous/services/agent/` (package), `autonomous/services/{pi_rpc,pi_status,chat,bots,terminal}.py`, `autonomous/pi_extensions/{batch,vault,vm,compaction}.ts`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-10 (no vendor/widget recipes on tools; Arrêter on the far right of the run row)  
+**Status**: in place. The engine is the built-in runtime — see [agent-runtime.md](./agent-runtime.md). This note keeps the thread / guard / queue behaviour. Pi is not spawned.  
+**Key files**: `autonomous/services/agent_runtime/`, `autonomous/services/agent/`, `autonomous/services/{pi_rpc,pi_status,chat,bots,terminal}.py`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
+**Last updated**: 2026-12-10 (Pi process removed; first-party loop, ddgs web search)  
 **Previously updated**: 2026-12-02 (no MCT host special-case; generic vm_type / spin steers; bench soft_pass hardened; no assistant bubble while tool calls pending; finish-after-abort; rail preview skips « LLM turn »)
 
 ## User behaviour

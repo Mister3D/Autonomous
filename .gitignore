@@ -52,3 +52,4 @@ bench/**
 !bench/README.md
 !bench/soft_pass.py
 !bench/run_campaign.py
+!bench/mct_support.py

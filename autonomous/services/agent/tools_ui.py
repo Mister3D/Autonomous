@@ -289,15 +289,13 @@ def _message_text(message: dict[str, Any]) -> str:
     return ""
 
 def _not_ready_text(info: dict[str, Any]) -> str:
-    doc = info.get("doc_url") or "https://pi.dev/docs/latest/models"
-    local = info.get("local_doc") or "docs/features/pi-agent.md"
+    local = info.get("local_doc") or "docs/features/agent-runtime.md"
     if not info.get("installed"):
         return (
-            "Pi is not installed on this host. Install it, then configure a provider/model. "
-            f"See {local} and {doc}"
+            "The agent runtime is not available. "
+            f"See {local}"
         )
     return (
-        "Pi is installed but no model is available. Configure a provider "
-        f"(API key / OAuth) or a local endpoint in ~/.pi/agent/models.json. "
-        f"Docs: {local} — {doc}"
+        "No model is configured. Add an OpenAI-compatible provider "
+        f"in Settings → LLM (~/.pi/agent/models.json). Docs: {local}"
     )

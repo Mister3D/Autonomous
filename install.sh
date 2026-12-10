@@ -219,7 +219,7 @@ check_prereqs() {
 	need git check_git install_git
 	need "python3 >= 3.11 with venv" check_python install_python
 	need "node >= 22.19 and npm" check_node install_node
-	need pi check_pi install_pi
+	# Chat agent is in-process (OpenAI-compatible). Pi / pi.dev is not required.
 	if check_docker; then
 		info "ok: docker"
 	elif confirm "Docker (with a running daemon) is missing. It is needed for the bots' desktops. Install it now via get.docker.com?"; then
