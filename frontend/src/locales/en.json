@@ -683,7 +683,7 @@
   "setup.check.companion": "Companion app",
   "setup.check.companion.help": "Optional: the desktop companion that links your own PC (needs the Rust toolchain).",
   "setup.check.web_access": "Web search",
-  "setup.check.web_access.help": "Optional Python package ddgs — tools web_search and fetch_content.",
+  "setup.check.web_access.help": "Installed with the hub (package ddgs): tools web_search and fetch_content.",
   "setup.check.optional": "Optional checks",
   "setup.check.optional.help": "",
   "llm.title": "Language model (LLM)",

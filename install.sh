@@ -270,6 +270,7 @@ install_app() {
 	info "Installing the Python package"
 	.venv/bin/pip install -q --upgrade pip
 	# Editable: the app reads repo files at runtime (Pi extensions, companion sources).
+	# Dependencies come from pyproject.toml, including ddgs (web_search / fetch_content).
 	.venv/bin/pip install -q -e .
 }
 

@@ -2,13 +2,13 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/setup.py`, `autonomous/api/setup_routes.py`, `frontend/src/components/SetupPanel.vue`, `frontend/src/components/SetupItem.vue`, `frontend/src/store.js` (`setupReady`, `refreshSetup`)  
-**Last updated**: 2026-11-18 (home/setup in a rounded window like chat)
+**Last updated**: 2026-12-10 (ddgs installed with the Python package)
 
 ## User behaviour
 
 - After login, the home page (`/` or `/setup`) lists what is left to install or configure.
 - **Required**: Pi agent, language model (vision), Docker, desktop image. Creating a bot stays locked until these are OK (`setup.ready`).
-- **Optional**: grounding (UI-TARS), companion app binary, **web search** (`pip install ddgs` → tools `web_search` / `fetch_content`). The chat agent itself is built in; Pi is not a prerequisite.
+- **Optional**: grounding (UI-TARS), companion app binary. **Web search** (`ddgs` → tools `web_search` / `fetch_content`) is a Python dependency: `install.sh` / `pip install -e .` install it. The checklist row is not required. It is OK when `ddgs` imports, and the Install button remains only if that import fails. The chat agent itself is built in; Pi is not a prerequisite.
 - Each row has Configure / Install / Build as needed; jobs stream a live log (same dark CLI panel as updates). Companion builds started in the background by `serve` also stream via `GET /companion/build` → `log`.
 - Checklist toolbar (**Recheck** / **Back to home**) is centered under the intro.
 - At the **bottom** of the checklist: **Start the setup conversation** / **Lancer la conversation d’initialisation** (centered with its hint). Greyed out until every required item is ready; then primary and clickable.
@@ -34,6 +34,7 @@
 ## Installer (`install.sh`)
 
 - Does **not** build the desk image (no prompt). Final message leads with the LAN URL when a non-loopback IPv4 is detected (default route src → global `ip addr` skipping docker0 → `hostname -I`). Example: `http://192.168.0.127:8787/`. Fallback only: `http://127.0.0.1:$PORT/`. With a LAN IP the systemd unit binds `0.0.0.0` and sets `AUTONOMOUS_BIND_PUBLIC=1`. Installer logs `LAN address detected: …` when it works.
+- Creates `.venv` and runs `.venv/bin/pip install -e .`. That reads `[project].dependencies` in `pyproject.toml`, so **ddgs** (web search) is installed with the rest of the Python package. No separate `pip install ddgs` step.
 - Desk image: on `autonomous serve` startup, `desk_image_build.start_background` builds `autonomous-desktop:latest` if missing or if `docker/desktop/` source hash changed (~10 min). Log `$AUTONOMOUS_HOME/desk-image/build.log`. Disable with `AUTONOMOUS_DESK_IMAGE_BUILD=0`. Setup UI can still force a rebuild via the `desk_image` job.
 
 ## Pitfalls / non-regressions

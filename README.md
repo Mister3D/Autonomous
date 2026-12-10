@@ -96,14 +96,15 @@ curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/dev/install.sh 
   | sh -s -- --yes --prefix /mnt/d/Autonomous --version dev
 ```
 
-The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, optionally Rust) and offers to install what is missing. The chat agent ships with Autonomous; Pi is not installed. It then clones the repo into `~/autonomous` (or `--prefix`), creates a virtualenv, builds the web UI, runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
+The installer checks the prerequisites (Python ≥ 3.11 with venv, git, curl, Node.js ≥ 22.19 + npm, Docker, optionally Rust) and offers to install what is missing. The chat agent ships with Autonomous; Pi is not installed. It then clones the repo into `~/autonomous` (or `--prefix`), creates a virtualenv, builds the web UI, and runs `pip install -e .` inside that virtualenv. That install reads `pyproject.toml`, so **ddgs** (web search, tools `web_search` / `fetch_content`) is installed with the rest of the Python package. It then runs `autonomous init` (hidden password prompt), and optionally builds the desktop image and a systemd service. Re-running it updates the install.
 
 ### First launch: the setup page
 
 Everything else is configured in the web UI. Open <http://127.0.0.1:8787/> and log in: the home page lists what is left to do, with a **Configure** link or an **Install / Build** button (with a live log) for each item:
 
 - **Required:** the Pi agent, a language model (base URL, API key, a model that accepts images, with a **Test** button), Docker and the desktop image.
-- **Optional:** grounding with UI-TARS (clicks are verified by the configured LLM), the companion app, and web search (`pip install ddgs` — actively maintained metasearch; ask before installing).
+- **Included with the Python install:** web search (`ddgs`). The setup row stays non-blocking and turns green when the import works.
+- **Optional:** grounding with UI-TARS (clicks are verified by the configured LLM) and the companion app.
 
 Creating a bot stays locked until every required item is ready. The page stays available at `/setup`. At the bottom of the checklist, **Start my first conversation** stays greyed out until the required items are ready; then it creates a bot if needed and opens an onboarding chat (product tour + shared memory).
 

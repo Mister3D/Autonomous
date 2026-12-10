@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming, tools, sessions, compaction — no Pi process)  
 **Key files**: `autonomous/services/agent_runtime/` (loop, tools, session JSONL, compaction, web search), `autonomous/services/pi_rpc.py` (session table the rest of the host still calls), `autonomous/services/agent/` (run lifecycle, guard, steers), `autonomous/pi_extensions/*.ts` (tool **descriptions** only — not executed)  
-**Last updated**: 2026-12-10
+**Last updated**: 2026-12-10 (ddgs is a declared dependency)
 
 The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`. Product behaviour of the thread (bubbles, tool groups, guard, steers, thinking, stop, queue) is unchanged and still described in detail in [pi-agent.md](./pi-agent.md) where that note talks about the UI. This note is the runtime.
 
@@ -13,7 +13,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - Thinking levels (`off` · `minimal` · `low` · `medium` · `high` · `xhigh` · `max`) are sent on the **next** provider request (`reasoning_effort`, or `enable_thinking: false` when off). A provider that rejects those fields is retried once without them. The session file and the system prefix are not rewritten.
 - Mid-run steers (guard, approach, peer mail) queue until the next model call. The human composer still queues; it does not steer.
 - Compaction: when the estimated prompt exceeds the model context window minus a reserve (`~/.pi/agent/settings.json` → `compaction.reserveTokens` / `keepRecentTokens`, else 8192 / 12000), older turns are summarized at the **same** thinking level. If that summary fails, the span is split with a short overlap and summarized in chunks. A failed recovery tells the user to lower Thinking. The summary stays in the session; the thread only gets the compaction card.
-- Web search tools `web_search` / `fetch_content` use the Python package **ddgs** (maintained successor of duckduckgo-search, no API key). `fetch_content` is stdlib and refuses non-public hosts. If `ddgs` is not installed, `web_search` returns that fact instead of inventing hits. Do not `pip install` it without an explicit yes.
+- Web search tools `web_search` / `fetch_content` use the Python package **ddgs** (maintained successor of duckduckgo-search, no API key). It is a dependency in `pyproject.toml` (`ddgs>=9.16`). `install.sh` and `pip install -e .` install it into the virtualenv. `fetch_content` is stdlib and refuses non-public hosts. If that import fails, `web_search` returns the fact instead of inventing hits.
 
 ## Implementation
 
@@ -25,7 +25,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 
 ## Pitfalls
 
-- `ddgs` is not installed until someone approves `pip install ddgs`. Wiki / web benches need it.
+- Wiki / web benches need a working `ddgs` import. A fresh install gets it from `pyproject.toml` via `pip install -e .`. If `web_search` says the package is missing, the running interpreter is not the one that install updated.
 - Tool calls need a live API base (`set_serve_api_base` / `serve.pid`). Without it every tool answers « Autonomous API not configured for this Pi session ».
 - Do not put a clock in the frozen system prompt. Compaction is the prefix rewrite.
 - The TypeScript files still mention a local `ExtensionAPI` type. They are not loaded by Node.
@@ -33,6 +33,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 ## Quick check
 
 ```bash
+python3 -c "import ddgs; from autonomous.services.agent_runtime.web_search import search_web; print(search_web('python', max_results=1).get('ok'))"
 python3 -m pytest tests/test_agent_runtime.py tests/test_prompt_architecture.py tests/test_compaction_notice.py -q
 python3 -m pytest tests/test_retryable_failed_turn.py tests/test_setup.py -q
 # With serve --dev and a model in ~/.pi/agent/models.json:

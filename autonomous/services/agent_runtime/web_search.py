@@ -1,8 +1,10 @@
 """Web search and page fetch for the agent.
 
 Search uses `ddgs` (the actively maintained successor of duckduckgo-search,
-https://pypi.org/project/ddgs/). It is imported lazily so the hub still runs
-before that package is installed. Fetch uses the stdlib.
+https://pypi.org/project/ddgs/). It is a project dependency in pyproject.toml;
+install.sh and `pip install -e .` install it. The import stays lazy so a
+missing package is reported by the tool instead of crashing the hub.
+Fetch uses the stdlib.
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ def search_web(query: str, *, max_results: int = 5) -> dict[str, Any]:
             "ok": False,
             "error": (
                 "web_search needs the Python package ddgs "
-                "(actively maintained metasearch, 2025–2026). "
+                "(project dependency; install.sh or pip install -e .). "
                 "It is not installed in this environment."
             ),
         }

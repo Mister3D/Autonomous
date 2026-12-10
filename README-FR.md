@@ -96,14 +96,15 @@ curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/dev/install.sh 
   | sh -s -- --yes --prefix /mnt/d/Autonomous --version dev
 ```
 
-L'installeur vérifie les prérequis (Python ≥ 3.11 avec venv, git, curl, Node.js ≥ 22.19 + npm, Docker, Rust en option) et propose d'installer ce qui manque. L'agent de chat est livré avec Autonomous ; Pi n'est pas installé. Il clone ensuite le dépôt dans `~/autonomous` (ou `--prefix`), crée un virtualenv, compile l'interface web, lance `autonomous init` (saisie masquée du mot de passe), puis propose de construire l'image du bureau et un service systemd. Le relancer met l'installation à jour.
+L'installeur vérifie les prérequis (Python ≥ 3.11 avec venv, git, curl, Node.js ≥ 22.19 + npm, Docker, Rust en option) et propose d'installer ce qui manque. L'agent de chat est livré avec Autonomous ; Pi n'est pas installé. Il clone ensuite le dépôt dans `~/autonomous` (ou `--prefix`), crée un virtualenv, compile l'interface web, puis lance `pip install -e .` dans ce virtualenv. Cette installation lit `pyproject.toml`, donc **ddgs** (recherche web, outils `web_search` / `fetch_content`) est installé avec le reste du paquet Python. Il lance ensuite `autonomous init` (saisie masquée du mot de passe), puis propose de construire l'image du bureau et un service systemd. Le relancer met l'installation à jour.
 
 ### Premier lancement : la page de configuration
 
 Tout le reste se configure dans l'interface web. Ouvrez <http://127.0.0.1:8787/> et connectez-vous : la page d'accueil liste ce qu'il reste à faire, avec pour chaque point un lien **Configurer** ou un bouton **Installer / Construire** (avec journal en direct) :
 
 - **Requis :** l'agent Pi, un modèle de langage (URL de base, clé d'API, un modèle qui accepte les images, avec un bouton **Tester**), Docker et l'image du bureau.
-- **Optionnel :** le grounding avec UI-TARS (clics vérifiés par le LLM configuré), l'application companion, et la recherche web (`pip install ddgs` — métamoteur activement maintenu ; demander avant d'installer).
+- **Inclus avec l'installation Python :** la recherche web (`ddgs`). La ligne de la checklist ne bloque pas la configuration et passe au vert quand l'import fonctionne.
+- **Optionnel :** le grounding avec UI-TARS (clics vérifiés par le LLM configuré) et l'application companion.
 
 La création de bot reste bloquée tant que tous les points requis ne sont pas prêts. La page reste accessible sur `/setup`. En bas de la checklist, **Lancer ma première conversation** reste grisé tant que le requis n’est pas prêt ; ensuite le bouton crée un bot si besoin et ouvre une conversation d’accueil (tour du produit + mémoire partagée).
 

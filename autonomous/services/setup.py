@@ -260,7 +260,11 @@ def web_access_installed() -> bool:
 
 
 def check_web_access() -> dict[str, Any]:
-    """Optional web search: Python package ``ddgs`` (tools web_search / fetch_content)."""
+    """Web search via ``ddgs`` (tools web_search / fetch_content).
+
+    The package is a project dependency. The checklist row stays non-blocking
+    so a missing import does not lock bot creation; the Install job repairs it.
+    """
     if web_access_installed():
         return _check(
             "web_access",
@@ -272,7 +276,7 @@ def check_web_access() -> dict[str, Any]:
         "web_access",
         required=False,
         status="optional",
-        details="Not installed. pip install ddgs  (ask before installing)",
+        details="ddgs is a project dependency but missing here. Re-run install.sh or pip install -e .",
         action={"type": "command", "command": "pip install ddgs"},
     )
 
@@ -349,10 +353,10 @@ def _desk_build_argv(home: Path | None) -> list[str]:
 
 
 def _web_access_argv(home: Path | None) -> list[str]:
-    """Install the ddgs metasearch library into the current interpreter.
+    """Install ``ddgs`` into the current interpreter when the checklist says it is missing.
 
-    The setup UI does not start this job on its own. Running it is a package
-    install and should stay an explicit operator action.
+    A normal install already pulls it: ``install.sh`` runs ``pip install -e .``,
+    which reads ``ddgs`` from pyproject.toml. This job is only the repair path.
     """
     del home
     import sys
