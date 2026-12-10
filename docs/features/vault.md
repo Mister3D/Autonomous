@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{vault,crypto_box,vault_inject,vnc_type_worker}.py`, `autonomous/api/{vault_routes,bots}.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/vault.ts`, `frontend/src/components/{VaultRequestCard,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-11-16 (credential cards wait indefinitely; composer queues)
+**Last updated**: 2026-11-30 (vault procedure on tool descriptions; secrets stay in core)
 
 ## User behaviour
 
@@ -59,7 +59,7 @@
 - Stdlib encryption: `crypto_box.encrypt/decrypt` (HMAC-SHA256 + SHA-256 keystream).
 - HTTP API under `/api/v1/vault/…`; `POST /requests` accepts `fields`; `POST …/resolve` accepts `values` (and legacy `username`/`secret`).
 - Pi extension: main tool `request_credentials`; aliases `request_login` / `request_secret`; `vault_catalog` / `vault_granted` / `request_vault_access`; **`vault_type`** (injects a secret field into the focused desktop window).
-- Vault system hint via `--append-system-prompt`.
+- Vault **procedure** lives on the tool descriptions in `vault.ts` (catalog first, login flow, never invent passwords). Global “never reveal secrets / report_user_secret” stays in `_CORE_SYSTEM_HINT` only.
 - **Identifier**: `vault_catalog` AND `vault_granted` show `(user: …)` (real case: without it the bot didn't know the e-mail, typed the secret into the identifier field and "invented an account"). `vault_type` = secret only; the username is typed with `vm_type`.
 
 ### Desktop injection (`vault_type` / `POST …/vault/inject`)
@@ -78,7 +78,7 @@
 - `report_user_secret`: the agent must **not** write "I'm calling the tool…" — hint + `hidden_prompt` masking of the turn's assistant bubbles.
 - Abort after report = `mark_silent_abort`: no `⚠️ This operation was aborted`; `restore_text` only via SSE to the composer.
 - Pi scrub: `MANAGER.stop` then `scrub_pi_session_files` (user message + known `mot de passe:` / vault fragments). The provider has already seen the secret; we just no longer **keep** it in the session.
-- If the model invents a password (e.g. from a "raclette" memory) that is **not** in the vault, neither scrub nor steer applies — the system hint remains mandatory.
+- If the model invents a password (e.g. from a "raclette" memory) that is **not** in the vault, neither scrub nor steer applies — the core secret rule + vault tool descriptions remain mandatory.
 - The relaunch must **never** send the secret value back to the model; it must **finish the useful task** without being patronising.
 - `POST /bots/:name/messages` + vault secret → 400 `secret_disclosure` **before** insert.
 - Don't allow a chat message to cancel a vault form. Queue it instead and keep the agent waiting for the form.

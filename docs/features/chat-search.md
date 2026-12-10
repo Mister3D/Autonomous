@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/migrations/001_schema.sql`, `autonomous/services/search.py`, `autonomous/api/search_routes.py`, `autonomous/pi_extensions/chat_search.ts`, `frontend/src/views/HubView.vue`  
-**Last updated**: 2026-11-06 (NL LLM calls gated by SSRF helpers)
+**Last updated**: 2026-11-30 (procedure on chat_search tool description)
 
 ## User behaviour
 
@@ -20,7 +20,7 @@
 - LLM: `~/.pi/agent/models.json` (`baseUrl`) + key (`AUTONOMOUS_LLM_API_KEY` or `apiKey`).
 - Outbound NL calls use `assert_safe_outbound_url` + `urlopen_safe` (same gate as Settings / grounding): cloud metadata / link-local blocked; LAN/localhost allowed; redirects re-checked.
 - API: `GET /search/messages?q=&bot=&limit=&mode=auto|lexical|nl`; `POST /search/messages/nl`.
-- Agent: **`chat_search`** tool (hidden from the thread), system hint.
+- Agent: **`chat_search`** tool (hidden from the thread); procedure on its tool description.
 
 ## Pitfalls / non-regressions
 

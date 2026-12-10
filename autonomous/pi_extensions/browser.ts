@@ -79,25 +79,14 @@ function botPath(suffix: string): string {
   return `/bots/${encodeURIComponent(cfg!.bot)}${suffix}`;
 }
 
-function sliderNote(hints: any): string {
-  const list = Array.isArray(hints) ? hints : [];
-  return list
-    .map(
-      (h: any) =>
-        `\nSLIDE-TO-VERIFY WIDGET on screen: do ONE ` +
-        `vm_drag(x=${h.handle?.x}, y=${h.handle?.y}, x2=${h.to?.x}, y2=${h.to?.y}) ` +
-        `now (exact coordinates from the DOM — do not vm_ground it), then browser_wait_load.`,
-    )
-    .join("");
-}
-
 export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "browser_tabs",
     label: "Browser tabs",
     description:
-      "List open Chrome page tabs via CDP in the bot desk. Chrome must be running " +
-      "(e.g. bot-chrome URL). Use before browser_navigate / browser_text.",
+      "List open Chrome page tabs in the bot desk. Chrome is not started with the desk: " +
+      "the first browser_* call starts it on the server — never run bot-chrome or a second " +
+      "Chrome yourself. Use before browser_navigate / browser_text.",
     parameters: Type.Object({}),
     execute: async () => {
       if (!apiConfig()) {
@@ -192,11 +181,13 @@ export default function (pi: ExtensionAPI) {
     description:
       "FIRST OPEN ONLY. The server refuses this as soon as a page is already " +
       "open (code=url_change), including a reload or a link you can see. " +
-      "The first URL must be one the user wrote, or that site's homepage — " +
-      "a guessed path is refused (code=invented_url). After the open: click " +
-      "what you see (shortest path). Google search: click the address bar, " +
-      "type the query, Enter. Reload: click the refresh icon. Never type a " +
-      "site URL into the address bar.",
+      "The first URL must be one the user wrote, a vault_catalog origin that is an " +
+      "http(s) URL, or that site's homepage — a guessed path (/account, /orders…) is " +
+      "refused (code=invented_url). After the open: move by clicking " +
+      "what you see (shortest path). You choose the gesture from the page. " +
+      "Web search: click the address bar, type the query, Return. Reload: click " +
+      "the refresh icon. Never type a site URL into the address bar. A browser " +
+      "security warning: go back, never bypass it.",
     parameters: Type.Object({
       url: Type.String({ description: "Absolute URL, e.g. https://example.com" }),
     }),
@@ -216,7 +207,6 @@ export default function (pi: ExtensionAPI) {
       const page = res.data?.page ? "\n\n" + res.data.page : "";
       return textResult(
         `Navigated to ${res.data?.navigated || params.url}.` +
-          `${sliderNote(res.data?.slider_hints)}` +
           page,
         { ok: true, navigated: res.data?.navigated },
       );
@@ -256,7 +246,7 @@ export default function (pi: ExtensionAPI) {
         : `Timeout after ${d.waited_s}s (readyState=${d.ready_state ?? "unreachable"}) — ` +
           "page still loading; it may already be usable, continue with " +
           "browser_snapshot / vm_look.";
-      return textResult(`${head}\nurl: ${d.url || "?"}\ntitle: ${d.title || "?"}${sliderNote(d.slider_hints)}`, {
+      return textResult(`${head}\nurl: ${d.url || "?"}\ntitle: ${d.title || "?"}`, {
         ok: true,
         loaded: d.loaded,
         timed_out: d.timed_out,
@@ -268,15 +258,15 @@ export default function (pi: ExtensionAPI) {
     name: "browser_reset_session",
     label: "Browser reset session",
     description:
-      "Forget this browsing session: cookies, cache and storage of the current site " +
-      "(like opening a brand-new private window). Use it ONLY when vm_look confirms a " +
-      "page that just says access is restricted / blocked with nothing to act on: " +
-      "such a block is tied to the session state, not to you. NOT for a login page, " +
-      "a verification widget you can still act on, or a slow page. " +
-      "Then click the refresh icon and start over from what you see (fresh visit). " +
-      "Do not browser_navigate to another URL. " +
-      "You will be logged out of that site; log in again afterwards. At most 2 resets " +
-      "per site, then report to the user.",
+      "Clear cookies/cache/storage for the current site (fresh private window). ONLY when " +
+      "vm_look confirms a block page (access restricted / denied / unusual traffic) with " +
+      "NOTHING to act on — a session decision, not a puzzle. No thrashing: no reload " +
+      "loops, curl/wget, fake User-Agents, address-bar URL typing, CDP/HTML scrapes, or " +
+      "grounding the Chrome chrome. NOT for login, slow pages, or a page you can still " +
+      "act on (reset throws the attempt away). Then ONE refresh click and continue from " +
+      "what you see. Do not " +
+      "browser_navigate elsewhere. At most ONCE per site; if still blocked, STOP and " +
+      "report to the user — do not keep probing.",
     parameters: Type.Object({}),
     execute: async () => {
       if (!apiConfig()) {
@@ -304,7 +294,8 @@ export default function (pi: ExtensionAPI) {
     description:
       "Read visible text of the active Chrome page (innerText, truncated). " +
       "vm_click and browser_snapshot already include an excerpt: call this " +
-      "only when that excerpt is missing the fact you need. Prefer over dumping HTML.",
+      "only when that excerpt is missing the fact you need. Prefer over dumping HTML. " +
+      "Do not hammer a page that already says access is denied.",
     parameters: Type.Object({
       max_chars: Type.Optional(
         Type.Number({ description: "Max characters (default 8000)" }),
@@ -444,11 +435,13 @@ export default function (pi: ExtensionAPI) {
     name: "browser_snapshot",
     label: "Browser DOM snapshot",
     description:
-      "Read interactive controls WITHOUT scrolling or clicking. Each in-view " +
-      "control has screen=x,y = desk pixels for vm_click (real mouse — never " +
-      "browser_click_selector). Skip [COVERED] controls until the overlay is " +
-      "gone. Off-screen: vm_scroll first. Optional query filters text/name/href. " +
-      "vm_ground only if the control is absent here.",
+      "Read interactive controls (no scroll/click) — find buttons/fields; first step on a " +
+      "page before any click (no query that first time). In-view " +
+      "controls have screen=x,y for vm_click (real mouse, never browser_click_selector). " +
+      "BLOCKING OVERLAY → click its screen= first; skip [COVERED] until gone. Off-screen → " +
+      "vm_scroll then snapshot. Missing control → browser_frames_snapshot (iframe) or " +
+      "vm_ground (drawn). Gestures already return the next page — re-snapshot only if " +
+      "empty. Optional query filter. Do not spam snapshot on a block page.",
     parameters: Type.Object({
       max_elements: Type.Optional(
         Type.Number({ description: "Max controls to return (default 60, max 120)" }),
@@ -537,10 +530,12 @@ export default function (pi: ExtensionAPI) {
     name: "browser_frames_snapshot",
     label: "Browser frames snapshot",
     description:
-      "Like browser_snapshot, and also walks cross-origin iframes. screen= points " +
-      "are for vm_click / vm_drag (real mouse), not a CDP click. A « SLIDER WIDGET » " +
-      "line is one vm_drag at those coordinates. Prefer calling it WITHOUT query. " +
-      "A drawn widget with no controls: vm_ground inside the box, do not click its center.",
+      "Like browser_snapshot, and also walks cross-origin iframes (embedded forms and " +
+      "frames). screen= points are for vm_click / vm_drag (real mouse), not a CDP click. " +
+      "You choose the gesture from the controls you read. A frame with no readable " +
+      "controls: vm_ground inside the box, do not click its center. Do not thrash a " +
+      "page that says access is denied (no curl, reset loops, address-bar URLs). " +
+      "Prefer WITHOUT query.",
     parameters: Type.Object({
       max_elements: Type.Optional(
         Type.Number({ description: "Max controls per frame (default 60)" }),
@@ -575,13 +570,6 @@ export default function (pi: ExtensionAPI) {
         lines.push(
           "NOTE: nothing matched your query — showing ALL controls instead " +
             "(a widget is often not named what you expect; run this tool WITHOUT query).",
-        );
-      }
-      for (const h of Array.isArray(d.slider_hints) ? d.slider_hints : []) {
-        lines.push(
-          `SLIDER WIDGET detected (${h.frame}): drag the handle with ONE ` +
-            `vm_drag(x=${h.handle?.x}, y=${h.handle?.y}, x2=${h.to?.x}, y2=${h.to?.y}) ` +
-            `[end = ${h.basis}]`,
         );
       }
       lines.push("");

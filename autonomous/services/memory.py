@@ -315,6 +315,12 @@ def propose(
                 "message": f"Removed shared memory key `{k}` (setup auto).",
             }
         else:
+            already_present = False
+            try:
+                get_entry(k, home=home)
+                already_present = True
+            except NotFound:
+                pass
             entry = upsert_entry(
                 key=k, value=val, label=lab, tier=t, home=home
             )
@@ -322,6 +328,7 @@ def propose(
                 "ok": True,
                 "saved": True,
                 "auto": True,
+                "already_present": already_present,
                 "entry": entry,
                 "message": (
                     f"Saved shared memory `{entry['key']}` "

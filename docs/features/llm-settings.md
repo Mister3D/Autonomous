@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/setup_config.py`, `autonomous/services/llm_heavy_gate.py`, `autonomous/pi_extensions/llm_heavy_gate.ts`, `autonomous/services/chat_attachments.py`, `frontend/src/components/LlmSettings.vue`  
-**Last updated**: 2026-11-19 (per-model default thinking on the model card)
+**Last updated**: 2026-11-28 (Cloudflare 1010 / browser UA on provider fetches)
 
 ## User behaviour
 
@@ -37,6 +37,7 @@
 
 ## Pitfalls / non-regressions
 
+- Cloudflare / WAF in front of a custom OpenAI-compatible URL may return **HTTP 403 error 1010** (`browser_signature_banned`) when the client has no browser `User-Agent`. That is **not** a bad API key — the Settings UI used to label every 403 as “rejected the API key”. Autonomous now sends a normal browser UA on `/models` probes (and on grounding/search chat calls), auto-adds `headers.User-Agent` when saving a provider (Pi uses those headers on chat), and surfaces a distinct `cloudflare_blocked` message if CF still refuses. Zone-side fix: allow API clients on `/v1/*`.
 - Do not store a second parallel LLM catalog in SQLite.
 - Do not drop unknown keys when saving a model.
 - Do not require a model when saving provider credentials alone.

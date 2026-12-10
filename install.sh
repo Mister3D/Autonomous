@@ -239,7 +239,9 @@ check_prereqs() {
 fetch_source() {
 	if [ -d "$PREFIX/.git" ]; then
 		info "Updating $PREFIX"
-		git -C "$PREFIX" fetch --tags origin
+		# Widen a single-branch / shallow clone so Settings can switch to ``dev``.
+		git -C "$PREFIX" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' || true
+		git -C "$PREFIX" fetch --tags --prune origin
 		if git -C "$PREFIX" diff --quiet && git -C "$PREFIX" diff --cached --quiet; then
 			git -C "$PREFIX" checkout -q "$VERSION"
 			git -C "$PREFIX" merge -q --ff-only "origin/$VERSION" 2>/dev/null || true
@@ -250,7 +252,9 @@ fetch_source() {
 		die "$PREFIX exists and is not a git checkout"
 	else
 		info "Cloning $REPO_URL ($VERSION) into $PREFIX"
-		git clone -q --branch "$VERSION" "$REPO_URL" "$PREFIX"
+		# --no-single-branch: keep all remote heads (``dev`` for pre-release updates).
+		# --depth would re-pin to one branch; never use it here.
+		git clone -q --branch "$VERSION" --no-single-branch "$REPO_URL" "$PREFIX"
 	fi
 }
 
@@ -261,7 +265,8 @@ install_app() {
 		python3 -m venv .venv
 	fi
 	info "Building the web interface"
-	(cd frontend && npm ci --no-audit --no-fund --loglevel=error && npm run build --silent)
+	# Keep npm/Vite warnings visible (deprecated deps, chunk size, …) — do not silence.
+	(cd frontend && npm ci --no-audit --no-fund && npm run build)
 	info "Installing the Python package"
 	.venv/bin/pip install -q --upgrade pip
 	# Editable: the app reads repo files at runtime (Pi extensions, companion sources).

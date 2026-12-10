@@ -124,9 +124,14 @@ export default function (pi: ExtensionAPI) {
       + "recurring=false → delete after the fire, unless the next slot is within 15 minutes "
       + "(a short burst, e.g. every 5 min). For one hour of 5-min reminders, pin the day and hour "
       + "('25-55/5 11 1 11 *'), not hour '*'. "
-      + "instruction is injected as a user chat message when it fires. "
-      + "If you need to relaunch yourself later, call this yourself — do not ask permission, "
-      + "and do not merely echo a reminder in the shell.",
+      + "instruction is injected as a user chat message when it fires (queued if you are busy). "
+      + "Only you create schedules; the user pauses, resumes, and deletes them in the Events "
+      + "inspector (no create form there). "
+      + "Self-relaunch: when this turn cannot finish the work and it must continue later (a site "
+      + "is down, a wait is longer than this turn, you said you would retry), create that schedule "
+      + "yourself — do not ask permission; an echo or a comment in the shell is not a schedule. "
+      + "Use recurring=false, and put the state and the exact next step in instruction so the "
+      + "later run can continue alone.",
     parameters: Type.Object({
       name: Type.String({ description: "Short label" }),
       cron: Type.String({
@@ -177,7 +182,8 @@ export default function (pi: ExtensionAPI) {
     name: "schedule_update",
     label: "Update schedule",
     description:
-      "Patch a schedule. cron, when set, is in the user timezone (same as schedule_create).",
+      "Patch a schedule. cron, when set, is in the user timezone (same as schedule_create): "
+      + "pass back the cron schedule_list shows, never a second timezone.",
     parameters: Type.Object({
       id: Type.String({ description: "Schedule id" }),
       name: Type.Optional(Type.String()),
@@ -259,8 +265,9 @@ export default function (pi: ExtensionAPI) {
     label: "Create webhook",
     description:
       "Create an inbound webhook. Fire with POST `/api/v1/hooks` and "
-      + "`Authorization: Bearer <token>` (token not in the URL). "
-      + "Injects a chat message for this bot.",
+      + "`Authorization: Bearer <token>` (token not in the URL; GET is rejected). "
+      + "A fire injects a user chat message for this bot (queued if busy). Only you create "
+      + "webhooks; the user pauses and deletes them in the Events inspector.",
     parameters: Type.Object({
       name: Type.String({ description: "Short label" }),
       instruction: Type.Optional(

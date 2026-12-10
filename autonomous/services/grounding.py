@@ -180,7 +180,11 @@ def _chat_completions(
             "(Settings → Grounding / grounder.env / AUTONOMOUS_GROUNDER_TOKEN).",
             code="grounder_unconfigured",
         )
-    from autonomous.services.setup_config import assert_safe_outbound_url, urlopen_safe
+    from autonomous.services.setup_config import (
+        OUTBOUND_UA,
+        assert_safe_outbound_url,
+        urlopen_safe,
+    )
 
     url = f"{base_url.rstrip('/')}/chat/completions"
     try:
@@ -196,6 +200,7 @@ def _chat_completions(
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": OUTBOUND_UA,
         },
     )
     try:
@@ -368,12 +373,13 @@ def _remap_point(
     return rx, ry
 
 
-def _verifier_sheet(
+def _marked_desk_frame(
     width: int,
     height: int,
-    rgb: bytearray,
+    rgb: bytes | bytearray,
     points: list[tuple[int, int]],
-) -> tuple[int, int, bytearray]:
+) -> bytearray:
+    """Full-desk RGB with hollow cross (and drag connector) — chat-safe."""
     marked = bytearray(rgb)
     if len(points) >= 2:
         marked = draw_drag_connector(
@@ -390,6 +396,16 @@ def _verifier_sheet(
             radius=14 + i * 2,
             arm=22,
         )
+    return marked
+
+
+def _verifier_sheet(
+    width: int,
+    height: int,
+    rgb: bytearray,
+    points: list[tuple[int, int]],
+) -> tuple[int, int, bytearray]:
+    marked = _marked_desk_frame(width, height, rgb, points)
     sheets: list[tuple[int, int, bytearray]] = [(width, height, marked)]
     for x, y in points:
         sheets.append(zoom_around(width, height, marked, x, y, crop=140, zoom=2))
@@ -680,13 +696,6 @@ def locate(
                 dst_w=orig_w,
                 dst_h=orig_h,
             )
-            # Slide captchas often get a too-short end box from the grounder —
-            # stretch short nearly-horizontal drags toward the slide direction.
-            # Cap stretch: Verification-slider tracks are ~250–320px, NOT 30% of 1920.
-            dx, dy = x2 - x, y2 - y
-            if abs(dx) >= abs(dy) and abs(dx) < 160:
-                stretch = max(240, min(320, abs(dx) + 180))
-                x2 = min(orig_w - 8, x + stretch) if dx >= 0 else max(8, x - stretch)
             points.append((x2, y2))
 
         loop_rec.update({"x": x, "y": y, "action": action})
@@ -730,13 +739,17 @@ def locate(
             return result
 
         sw, sh, sheet = _verifier_sheet(orig_w, orig_h, orig_rgb, points)
+        # Chat: single full-desk frame with the reticle (same coords as click).
+        # Verifier still gets the stacked sheet (desk + zoom inset) — that tall
+        # composite must not be posted to chat (thumbs / CSS % marks mis-align).
+        chat_rgb = _marked_desk_frame(orig_w, orig_h, orig_rgb, points)
         sheet_pub = _chat_image(
             bot,
             home=home,
             caption=f"Grounding · boucle {loop_n}/{max_loops} · croix ({x},{y})",
-            width=sw,
-            height=sh,
-            rgb=sheet,
+            width=orig_w,
+            height=orig_h,
+            rgb=chat_rgb,
             phase="crosshair",
             loop=loop_n,
             x=x,
@@ -815,15 +828,15 @@ def locate(
                 bot,
                 home=home,
                 caption=f"Grounding · boucle {loop_n} · croix après décalage ({nx},{ny})",
-                width=nsw,
-                height=nsh,
-                rgb=nsheet,
+                width=orig_w,
+                height=orig_h,
+                rgb=_marked_desk_frame(orig_w, orig_h, orig_rgb, n_points),
                 phase="crosshair_nudge",
                 loop=loop_n,
                 x=nx,
                 y=ny,
                 enabled=chat,
-            capture_id=shot["id"],
+                capture_id=shot["id"],
             )
             n_verdict = call_verifier(
                 sheet_data_url=data_url_png(nsw, nsh, nsheet),
@@ -964,9 +977,8 @@ _DESCRIBE_PROMPT = (
     "1. Which site / app / page type is in front.\n"
     "2. EXACT visible text of headings, error or warning messages, banners and dialogs "
     "(quote it; do not paraphrase errors).\n"
-    "3. Anything blocking or gating the page: cookie/consent layer, modal, "
-    "verification widget (and its kind: checkbox / slider / puzzle / retry), "
-    "'access denied / restricted / blocked' page, login wall — with the buttons it offers.\n"
+    "3. Anything blocking or gating the page: cookie/consent layer, modal, dialog, "
+    "or a page that says access is denied — quote the visible text and the controls it offers.\n"
     "4. Form fields: label, empty or filled (masked values: say 'filled, hidden'), "
     "validation errors.\n"
     "5. The data the page shows that matters for the task, if any.\n"

@@ -22,7 +22,34 @@
       <button type="button" class="img-lightbox-close" :aria-label="t('chat.closeLightbox')" @click="closeLightbox">
         ×
       </button>
-      <img :src="lightboxSrc" :alt="lightboxAlt" @click.stop />
+      <!-- Frame shrink-wraps the img so % marks / drag SVG land on the pixel (same as thumbs). -->
+      <div class="img-lightbox-frame" @click.stop>
+        <img :src="lightboxSrc" :alt="lightboxAlt" />
+        <span
+          v-if="lightboxMark"
+          class="shot-mark"
+          :class="lightboxMark.cls"
+          :style="lightboxMark.style"
+          aria-hidden="true"
+        />
+        <svg
+          v-else-if="lightboxDrag"
+          class="pointer-drag-svg"
+          :viewBox="lightboxDrag.viewBox"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <line
+            :x1="lightboxDrag.x1"
+            :y1="lightboxDrag.y1"
+            :x2="lightboxDrag.x2"
+            :y2="lightboxDrag.y2"
+            class="pointer-drag-line"
+          />
+          <circle :cx="lightboxDrag.x1" :cy="lightboxDrag.y1" r="14" class="pointer-drag-start" />
+          <circle :cx="lightboxDrag.x2" :cy="lightboxDrag.y2" r="14" class="pointer-drag-end" />
+        </svg>
+      </div>
     </div>
     <input
       ref="fileInput"
@@ -72,7 +99,19 @@
           </article>
           <article v-else-if="waitingHuman" class="msg assistant thinking" aria-live="polite">
             <div class="thinking-stack">
-              <div class="thinking-row waiting">
+              <button
+                v-if="pendingHumanCardId"
+                type="button"
+                class="thinking-row waiting waiting-jump-btn"
+                :title="t('chat.waitingHumanJumpHint')"
+                :aria-label="t('chat.waitingHumanJumpHint')"
+                @click="jumpToPendingHumanCard"
+              >
+                <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
+                <span class="thinking-label">{{ waitingHumanLabel }}</span>
+              </button>
+              <div v-else class="thinking-row waiting waiting-banner">
+                <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
                 <span class="thinking-label">{{ waitingHumanLabel }}</span>
               </div>
             </div>
@@ -200,22 +239,47 @@
             >{{ item.time }}</time>
           </div>
         </article>
-        <article v-else-if="item.kind === 'vault'" class="msg vault" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'vault'"
+          class="msg vault"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <VaultRequestCard :message="item.message" />
         </article>
         <article v-else-if="item.kind === 'memory'" class="msg memory" :data-msg-id="item.message.id">
           <MemoryProposalCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'approval'" class="msg approval" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'approval'"
+          class="msg approval"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <ApprovalCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'bot_delete'" class="msg bot-delete" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'bot_delete'"
+          class="msg bot-delete"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <BotDeleteCard :message="item.message" :bot-name="bot.name" />
         </article>
-        <article v-else-if="item.kind === 'clarify'" class="msg clarify" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'clarify'"
+          class="msg clarify"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <ClarifyCard :message="item.message" />
         </article>
-        <article v-else-if="item.kind === 'desk'" class="msg desk-req" :data-msg-id="item.message.id">
+        <article
+          v-else-if="item.kind === 'desk'"
+          class="msg desk-req"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
           <DeskRequestCard :message="item.message" />
         </article>
         <article v-else-if="item.kind === 'resume'" class="msg agent-resume" :data-msg-id="item.message.id">
@@ -280,50 +344,6 @@
             </time>
             <div class="msg-stack" :class="[item.message.role, { event: isEventTrigger(item.message) }]">
               <div
-                v-if="thumbAtts(item.message).length"
-                class="bubble-atts images"
-                :class="{ many: thumbAtts(item.message).length > 1 }"
-              >
-                <a
-                  v-for="(att, i) in thumbAtts(item.message)"
-                  :key="`${item.id}-thumb-${i}`"
-                  class="bubble-thumb"
-                  :href="thumbHref(att)"
-                  :download="isFileAtt(att) ? fileAttName(att) : undefined"
-                  target="_blank"
-                  rel="noopener"
-                  @click.stop
-                >
-                  <img
-                    :src="thumbSrc(att)"
-                    :alt="isFileAtt(att) ? fileAttName(att) : t('chat.pastedImage')"
-                    loading="lazy"
-                  />
-                </a>
-              </div>
-              <div
-                v-if="docAtts(item.message).length"
-                class="bubble-atts files"
-              >
-                <a
-                  v-for="(att, i) in docAtts(item.message)"
-                  :key="`${item.id}-file-${i}`"
-                  class="bubble-file"
-                  :class="fileKindClass(att)"
-                  :href="fileAttUrl(att)"
-                  :download="fileAttName(att)"
-                  target="_blank"
-                  rel="noopener"
-                  @click.stop
-                >
-                  <span class="bubble-file-ico" aria-hidden="true" v-html="fileKindIcon(att)" />
-                  <span class="bubble-file-meta">
-                    <span class="bubble-file-name">{{ fileAttName(att) }}</span>
-                    <span class="bubble-file-kind">{{ fileKindLabel(att) }}</span>
-                  </span>
-                </a>
-              </div>
-              <div
                 v-if="showBubbleShell(item.message)"
                 class="bubble"
                 :class="[
@@ -342,6 +362,12 @@
                     'botmail-collapsible':
                       !!botmailDirection(item.message) &&
                       botmailCollapsible(item.message),
+                    'atts-only':
+                      !showBubbleText(item.message) &&
+                      !botmailDirection(item.message) &&
+                      !isEventTrigger(item.message) &&
+                      (thumbAtts(item.message).length > 0 ||
+                        docAtts(item.message).length > 0),
                   },
                 ]"
                 :title="bubbleTitle(item.message)"
@@ -352,6 +378,50 @@
                 "
                 @click="onMessageBubbleClick(item.message, $event)"
               >
+                <div
+                  v-if="thumbAtts(item.message).length"
+                  class="bubble-atts images"
+                  :class="{ many: thumbAtts(item.message).length > 1 }"
+                >
+                  <a
+                    v-for="(att, i) in thumbAtts(item.message)"
+                    :key="`${item.id}-thumb-${i}`"
+                    class="bubble-thumb"
+                    :href="thumbHref(att)"
+                    role="button"
+                    :aria-label="t('chat.imageLightbox')"
+                    @click.prevent.stop="openThumbLightbox(att)"
+                  >
+                    <img
+                      :src="thumbSrc(att)"
+                      :alt="isFileAtt(att) ? fileAttName(att) : t('chat.pastedImage')"
+                      loading="lazy"
+                    />
+                  </a>
+                </div>
+                <div
+                  v-if="docAtts(item.message).length"
+                  class="bubble-atts files"
+                  @click.stop
+                >
+                  <a
+                    v-for="(att, i) in docAtts(item.message)"
+                    :key="`${item.id}-file-${i}`"
+                    class="bubble-file"
+                    :class="fileKindClass(att)"
+                    :href="fileAttUrl(att)"
+                    :download="fileAttName(att)"
+                    target="_blank"
+                    rel="noopener"
+                    @click.stop
+                  >
+                    <span class="bubble-file-ico" aria-hidden="true" v-html="fileKindIcon(att)" />
+                    <span class="bubble-file-meta">
+                      <span class="bubble-file-name">{{ fileAttName(att) }}</span>
+                      <span class="bubble-file-kind">{{ fileKindLabel(att) }}</span>
+                    </span>
+                  </a>
+                </div>
                 <div
                   v-if="botmailDirection(item.message)"
                   class="botmail-dir"
@@ -541,7 +611,19 @@
         </article>
         <article v-else-if="waitingHuman" class="msg assistant thinking" aria-live="polite">
           <div class="thinking-stack">
-            <div class="thinking-row waiting">
+            <button
+              v-if="pendingHumanCardId"
+              type="button"
+              class="thinking-row waiting waiting-jump-btn"
+              :title="t('chat.waitingHumanJumpHint')"
+              :aria-label="t('chat.waitingHumanJumpHint')"
+              @click="jumpToPendingHumanCard"
+            >
+              <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
+              <span class="thinking-label">{{ waitingHumanLabel }}</span>
+            </button>
+            <div v-else class="thinking-row waiting waiting-banner">
+              <WorkingOrb state="listening" :size="22" :label="waitingHumanLabel" />
               <span class="thinking-label">{{ waitingHumanLabel }}</span>
             </div>
           </div>
@@ -863,9 +945,8 @@ const tokenStats = computed(() => {
 const busy = computed(() => props.bot.status === "busy");
 /** VM boot in progress — not an agent run yet. */
 const deskCreating = computed(() => props.bot.desk?.state === "creating");
-/** Agent mid-run but blocked on vault/desk user approval. */
-/** Pending vault / desk / approval / clarify / delete card in the thread. */
-const hasPendingHumanCard = computed(() => {
+/** Newest pending vault / desk / approval / clarify / delete card id. */
+const pendingHumanCardId = computed(() => {
   const msgs = state.messages[props.bot.name] || [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
@@ -877,19 +958,28 @@ const hasPendingHumanCard = computed(() => {
         kind === "approval_request" ||
         kind === "clarify_request" ||
         kind === "bot_delete_request") &&
-      st === "pending"
+      st === "pending" &&
+      m?.id
     ) {
-      return true;
+      return String(m.id);
     }
   }
-  return false;
+  return "";
 });
+const hasPendingHumanCard = computed(() => !!pendingHumanCardId.value);
 
 const waitingHuman = computed(
   () =>
     !deskCreating.value &&
     (props.bot.status === "waiting" || hasPendingHumanCard.value)
 );
+
+function jumpToPendingHumanCard() {
+  const id = pendingHumanCardId.value;
+  if (!id) return;
+  stickToBottom.value = false;
+  scrollToMessage(id);
+}
 const runLocked = computed(
   () => busy.value || waitingHuman.value || deskCreating.value
 );
@@ -906,11 +996,8 @@ const waitingForReply = computed(() => {
 /** Left-side orb for the whole run, including tools and streaming text. */
 const showAgentOrb = computed(() => busy.value && !waitingHuman.value);
 
-/** Live phase key while the agent (or a wait) is active. */
-const runTimingPhaseKey = computed(() => {
-  if (deskCreating.value) return "desk";
-  if (waitingHuman.value) return "wait";
-  if (!busy.value) return "";
+/** Messages after the latest visible user turn (current run slice). */
+function runTimingSlice() {
   const msgs = state.messages[props.bot.name] || [];
   let lastUser = -1;
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -919,7 +1006,20 @@ const runTimingPhaseKey = computed(() => {
     lastUser = i;
     break;
   }
-  const slice = lastUser >= 0 ? msgs.slice(lastUser + 1) : msgs;
+  return lastUser >= 0 ? msgs.slice(lastUser + 1) : msgs;
+}
+
+/**
+ * Live phase key while the agent (or a wait) is active.
+ * Only label Réflexion / tool / reply when that step is actually open —
+ * a busy gap without a running tool or llm_turn must not keep ticking as
+ * « Réflexion » (that looked like the whole run duration).
+ */
+const runTimingPhaseKey = computed(() => {
+  if (deskCreating.value) return "desk";
+  if (waitingHuman.value) return "wait";
+  if (!busy.value) return "";
+  const slice = runTimingSlice();
   for (let i = slice.length - 1; i >= 0; i--) {
     const m = slice[i];
     if (m?.meta?.kind === "tool" && m?.meta?.status === "running") {
@@ -927,16 +1027,23 @@ const runTimingPhaseKey = computed(() => {
       return `tool:${name}`;
     }
   }
+  for (let i = slice.length - 1; i >= 0; i--) {
+    const m = slice[i];
+    if (m?.meta?.kind === "llm_turn" && m?.meta?.status === "running") {
+      return "reflect";
+    }
+  }
   if (slice.some((m) => m?.role === "assistant" && m?.meta?.streaming)) {
     return "reply";
   }
-  return "reflect";
+  return "working";
 });
 
 function runTimingPhaseLabel(key) {
   if (!key) return "";
   if (key === "reflect") return t("chat.timing.reflect");
   if (key === "reply") return t("chat.timing.reply");
+  if (key === "working") return t("chat.working");
   if (key === "wait") return t("chat.waitingHuman");
   if (key === "desk") return t("desk.creating");
   if (key.startsWith("tool:")) return key.slice(5) || t("chat.timing.tool");
@@ -947,11 +1054,43 @@ const runTimingNowMs = ref(Date.now());
 const runTimingPhaseStartedAt = ref(Date.now());
 let runTimingTick = 0;
 
+/** Prefer the open tool / llm_turn clock; fall back to phase enter time. */
+function runTimingDurationMs(key) {
+  void runTimingNowMs.value;
+  if (!key || key === "working") return null;
+  const now = runTimingNowMs.value;
+  const slice = runTimingSlice();
+  if (key.startsWith("tool:")) {
+    const want = key.slice(5);
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const m = slice[i];
+      if (m?.meta?.kind !== "tool" || m?.meta?.status !== "running") continue;
+      const name = String(m.meta.tool_name || m.meta.name || "tool").trim() || "tool";
+      if (want && name !== want) continue;
+      const stored = Number(m.meta?.duration_ms);
+      if (Number.isFinite(stored) && stored >= 0) return stored;
+      const start = Date.parse(m.created_at || "");
+      if (Number.isFinite(start)) return Math.max(0, now - start);
+    }
+  }
+  if (key === "reflect") {
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const m = slice[i];
+      if (m?.meta?.kind !== "llm_turn" || m?.meta?.status !== "running") continue;
+      const stored = Number(m.meta?.duration_ms);
+      if (Number.isFinite(stored) && stored >= 0) return stored;
+      const started = Number(m.meta?.started_ms);
+      if (Number.isFinite(started)) return Math.max(0, now - started);
+    }
+  }
+  return Math.max(0, now - runTimingPhaseStartedAt.value);
+}
+
 const runTimingLiveLabel = computed(() => {
   const key = runTimingPhaseKey.value;
   if (!key) return "";
-  const ms = Math.max(0, runTimingNowMs.value - runTimingPhaseStartedAt.value);
-  const dur = formatDurationMs(ms);
+  const ms = runTimingDurationMs(key);
+  const dur = ms == null ? "" : formatDurationMs(ms);
   const label = runTimingPhaseLabel(key);
   return dur ? `${label} · ${dur}` : label;
 });
@@ -1210,6 +1349,14 @@ function thumbHref(att) {
   return isFileAtt(att) ? fileAttUrl(att) : imageAttUrl(att);
 }
 
+/** Thumbs are always images — open lightbox, never trigger a file download. */
+function openThumbLightbox(att) {
+  const src = thumbSrc(att);
+  if (!src) return;
+  const alt = isFileAtt(att) ? fileAttName(att) : t("chat.pastedImage");
+  openLightbox(src, alt);
+}
+
 function fileExt(att) {
   const name = fileAttName(att);
   const i = name.lastIndexOf(".");
@@ -1266,6 +1413,7 @@ function showBubbleShell(message) {
   if (message?.meta?.queued) return true;
   if (isEventTrigger(message)) return true;
   if (message?.meta?.streaming) return true;
+  if (thumbAtts(message).length || docAtts(message).length) return true;
   return showBubbleText(message);
 }
 
@@ -1540,8 +1688,31 @@ function rewriteWorkspaceImages(content, botName) {
     (full, alt, url) => {
       const raw = String(url || "").trim();
       if (!raw) return full;
-      if (raw.includes(`/api/v1/bots/${botName}/files/raw`)) return full;
       if (/^https?:\/\//i.test(raw) || raw.startsWith("data:")) return full;
+      // Absolute Autonomous files URL — possibly with a wrong bot slug from the
+      // model (e.g. b123-b-paint). Never nest that URL as path= under the
+      // current bot; rebuild with this bot + the screenshot path query.
+      const apiRaw = raw.match(
+        /^\/api\/v1\/bots\/[^/]+\/files\/raw(?:\?([^#]*))?/i,
+      );
+      if (apiRaw) {
+        let filePath = "";
+        try {
+          filePath = new URLSearchParams(apiRaw[1] || "").get("path") || "";
+        } catch {
+          filePath = "";
+        }
+        if (
+          filePath &&
+          !filePath.includes("..") &&
+          !filePath.startsWith("/api/")
+        ) {
+          const src = `/api/v1/bots/${encodeURIComponent(botName)}/files/raw?path=${encodeURIComponent(filePath)}`;
+          return `![${alt}](${src})`;
+        }
+        return full;
+      }
+      if (raw.startsWith("/api/")) return full;
       // Local-ish path: renard.svg, files/x.png, shared/x.png, ./foo.jpg
       const path = raw
         .replace(/^\/+/, "")
@@ -1679,16 +1850,65 @@ function scrollToMessage(msgId) {
 
 const lightboxSrc = ref("");
 const lightboxAlt = ref("");
+/** CSS mark cloned from .shot-frame (pointer click/scroll). */
+const lightboxMark = ref(null);
+/** Drag overlay cloned from .pointer-drag-svg. */
+const lightboxDrag = ref(null);
 
-function openLightbox(src, alt = "") {
+function openLightbox(src, alt = "", overlay = null) {
   if (!src) return;
   lightboxSrc.value = src;
   lightboxAlt.value = alt || "";
+  lightboxMark.value = overlay?.mark || null;
+  lightboxDrag.value = overlay?.drag || null;
 }
 
 function closeLightbox() {
   lightboxSrc.value = "";
   lightboxAlt.value = "";
+  lightboxMark.value = null;
+  lightboxDrag.value = null;
+}
+
+/** Copy pointer / mark overlays from a thumb .shot-frame into the lightbox. */
+function overlayFromFrame(img) {
+  const frame = img?.closest?.(".shot-frame");
+  if (!frame) return null;
+  const mark = frame.querySelector(".shot-mark");
+  if (mark) {
+    const cls = [...mark.classList].filter((c) => c && c !== "shot-mark");
+    return {
+      mark: {
+        cls,
+        style: {
+          left: mark.style.left || "",
+          top: mark.style.top || "",
+        },
+      },
+    };
+  }
+  const svg = frame.querySelector("svg.pointer-drag-svg");
+  if (!svg) return null;
+  const line = svg.querySelector("line");
+  if (!line) return null;
+  const num = (el, attr) => {
+    const v = Number(el?.getAttribute?.(attr));
+    return Number.isFinite(v) ? v : null;
+  };
+  const x1 = num(line, "x1");
+  const y1 = num(line, "y1");
+  const x2 = num(line, "x2");
+  const y2 = num(line, "y2");
+  if (x1 == null || y1 == null || x2 == null || y2 == null) return null;
+  return {
+    drag: {
+      viewBox: svg.getAttribute("viewBox") || `0 0 ${Math.max(x1, x2) + 1} ${Math.max(y1, y2) + 1}`,
+      x1,
+      y1,
+      x2,
+      y2,
+    },
+  };
 }
 
 function onChatClick(e) {
@@ -1700,19 +1920,23 @@ function onChatClick(e) {
     return;
   }
   const thumb = e.target?.closest?.(
-    ".bubble img, .shot-card img, a.bubble-thumb, .bubble-thumb img",
+    ".bubble img, .shot-card img, a.bubble-thumb, .bubble-thumb img, .shot-card .shot-mark, .shot-card .pointer-drag-svg",
   );
   if (thumb) {
-    const img = thumb.tagName === "IMG" ? thumb : thumb.querySelector("img");
+    const card = thumb.closest?.(".shot-card") || thumb;
+    const img =
+      thumb.tagName === "IMG"
+        ? thumb
+        : card.querySelector?.("img") || thumb.querySelector?.("img");
     const src =
       img?.currentSrc ||
       img?.getAttribute("src") ||
-      thumb.getAttribute("href") ||
+      thumb.getAttribute?.("href") ||
       "";
     if (src) {
       e.preventDefault();
       e.stopPropagation();
-      openLightbox(src, img?.getAttribute("alt") || "");
+      openLightbox(src, img?.getAttribute("alt") || "", overlayFromFrame(img));
       return;
     }
   }
@@ -2367,9 +2591,8 @@ const thread = computed(() => {
     if (!activityBuf.length) return;
     const entries = sortByCreatedAt(pruneOrphanLlmSeals(activityBuf));
     activityBuf = [];
-    // Keep mid-run asides (run_text) inside the tool group, between tool rows —
-    // not a separate run_progress stack outside (that looked like a final bubble
-    // then shrank).
+    // Mid-run assistant prose is a real bubble (flush happens before the msg),
+    // so tool waves naturally split around user-facing text.
     if (entries.length) {
       items.push({
         kind: "tools",
@@ -2391,42 +2614,6 @@ const thread = computed(() => {
       !(m.content || "").trim() &&
       !m?.meta?.streaming &&
       !(m.attachments && m.attachments.length)
-    );
-  }
-
-  /**
-   * Next thread message after ``fromIdx``, skipping hidden/empty rows and
-   * trailing llm_turn cards. A seal reflection after the final assistant reply
-   * must not force that reply into run_text.
-   */
-  function nextAfterLlmTurns(fromIdx) {
-    for (let j = fromIdx; j < msgs.length; j++) {
-      const n = msgs[j];
-      if (isHiddenTool(n)) continue;
-      if (isEmptyAssistant(n)) continue;
-      if (awaitNotifyAck && isNotifyAck(n)) continue;
-      if (isLlmTurn(n)) continue;
-      return n;
-    }
-    return null;
-  }
-
-  /** Pasteable chat image markdown — must stay a real bubble (not plain run_progress). */
-  function hasChatImageMarkdown(m) {
-    return /!\[[^\]]*\]\([^)\s]+\)/.test(String(m?.content || ""));
-  }
-
-  /** Assistant text mid-run stays with the tool group so order stays chronological. */
-  function isRunContinue(n) {
-    if (!n) return false;
-    // llm_turns alone are not a "run continues" signal — see nextAfterLlmTurns.
-    if (isTool(n) || isGrounding(n) || isScreenshot(n)) return true;
-    return (
-      isVault(n) ||
-      isApproval(n) ||
-      isClarify(n) ||
-      isDeskReq(n) ||
-      isBotDelete(n)
     );
   }
 
@@ -2461,27 +2648,9 @@ const thread = computed(() => {
     if (isEmptyAssistant(m)) {
       continue;
     }
-    // Mid-run asides: stay in the tool group (chronological). Never fold image
-    // markdown (must stay a real bubble) or GUARD:CONTINUE/STOP (centred card).
-    // Look past llm_turns so a seal after the final reply does not mis-classify
-    // it. While the bot is still busy and no later item exists yet, fold too —
-    // otherwise the aside flashes as a full bubble then shrinks when the next
-    // tool arrives.
-    if (
-      m?.role === "assistant" &&
-      activityBuf.length &&
-      !hasChatImageMarkdown(m) &&
-      !guardReply(m)
-    ) {
-      const next = nextAfterLlmTurns(i + 1);
-      if (isRunContinue(next) || (!next && busy.value)) {
-        activityBuf.push({
-          ...m,
-          meta: { ...(m.meta || {}), kind: "run_text" },
-        });
-        continue;
-      }
-    }
+    // User-facing assistant prose mid-run stays a real streaming bubble.
+    // flushActivity() before the msg splits tool groups around it (wave →
+    // bubble → wave). Do not fold into run_text — that hid progress updates.
     if (isActivity(m)) {
       activityBuf.push(m);
       continue;
@@ -2559,8 +2728,9 @@ const thread = computed(() => {
   }
   flushActivity();
   // message_end often seals the final llm_turn *after* the assistant bubble is
-  // written → a lone « 1 réflexion » bar under the reply (same content). Pull
-  // those llm-only groups back into the preceding tools group (above the bubble).
+  // written → a lone llm-only group under the reply (same content as the bubble).
+  // Drop reply-only bars; fold any remaining llm-only group into the tools above.
+  // ToolGroup also hides reply turns from the open list (bubble is enough).
   for (let i = 0; i < items.length; ) {
     const it = items[i];
     if (
@@ -2569,6 +2739,17 @@ const thread = computed(() => {
       !it.entries.every((e) => isLlmTurn(e))
     ) {
       i += 1;
+      continue;
+    }
+    const onlyReply = it.entries.every((e) => {
+      const resp = String(e?.meta?.response || "").trim();
+      if (!resp || /^\[tool\s+/i.test(resp) || /^LLM turn$/i.test(resp)) {
+        return false;
+      }
+      return true;
+    });
+    if (onlyReply) {
+      items.splice(i, 1);
       continue;
     }
     let prevTools = -1;
@@ -2593,14 +2774,15 @@ const thread = computed(() => {
   }
   // Guard cards must not seal tool groups (that collapsed the live panel and
   // jumped the thread). Walking backwards: only the last tools group stays
-  // live; earlier ones seal. Stay unsealed between tools of the active group
-  // (do not toggle on !running — that flashed the live line every call).
+  // live while the bot is busy; earlier ones seal. When idle, seal everything
+  // (a dead run must not keep a forever-« live » strip with no reply).
   let laterContent = false;
+  const sealAllTools = !busy.value;
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === "day" || it.kind === "new" || it.kind === "guard" || it.kind === "notebook") continue;
     if (it.kind === "tools") {
-      it.sealed = laterContent;
+      it.sealed = laterContent || sealAllTools;
       laterContent = true;
     } else {
       laterContent = true;

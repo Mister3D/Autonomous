@@ -321,6 +321,45 @@
       </UiCard>
 
       <UiCard
+        v-if="section === 'agent'"
+        :title="t('settings.zipTitle')"
+        :hint="t('settings.zipHint')"
+      >
+        <template #icon>
+          <UiIcon name="harddrive" :size="18" />
+        </template>
+        <label class="settings-field settings-inline">
+          <span class="settings-inline-copy">
+            <span>{{ t("settings.zipMaxGb") }}</span>
+            <small>{{ t("settings.zipMaxGbHint") }}</small>
+          </span>
+          <input
+            v-model.number="zipLimits.maxGb"
+            type="number"
+            min="0.1"
+            max="100"
+            step="0.1"
+            @change="flushZipLimits"
+          />
+        </label>
+        <label class="settings-field settings-inline">
+          <span class="settings-inline-copy">
+            <span>{{ t("settings.zipMaxEntries") }}</span>
+            <small>{{ t("settings.zipMaxEntriesHint") }}</small>
+          </span>
+          <input
+            v-model.number="zipLimits.maxEntries"
+            type="number"
+            min="1"
+            max="1000000"
+            step="1"
+            @change="flushZipLimits"
+          />
+        </label>
+        <p v-if="zipLimitsError" class="vault-error">{{ zipLimitsError }}</p>
+      </UiCard>
+
+      <UiCard
         v-if="section === 'vault'"
         :title="t('settings.tabVault')"
         :hint="t('vault.settingsHint')"
@@ -674,6 +713,16 @@ const guardReady = ref(false);
 let guardTimer = 0;
 let guardSaveGen = 0;
 let guardLast = "";
+const zipLimits = reactive({
+  maxGb: 2,
+  maxEntries: 50000,
+});
+const zipLimitsError = ref("");
+const zipLimitsReady = ref(false);
+let zipLimitsTimer = 0;
+let zipLimitsSaveGen = 0;
+let zipLimitsLast = "";
+const GB = 1024 * 1024 * 1024;
 const ALL_ZONES =
   typeof Intl !== "undefined" && typeof Intl.supportedValuesOf === "function"
     ? Intl.supportedValuesOf("timeZone")
@@ -884,6 +933,73 @@ function flushGuard() {
     return;
   }
   saveGuard();
+}
+
+watch(
+  () => [zipLimits.maxGb, zipLimits.maxEntries],
+  () => {
+    if (!zipLimitsReady.value) return;
+    window.clearTimeout(zipLimitsTimer);
+    zipLimitsTimer = window.setTimeout(saveZipLimits, 350);
+  },
+);
+
+function zipLimitsBody() {
+  const gb = Number(zipLimits.maxGb);
+  const entries = Number(zipLimits.maxEntries);
+  if (![gb, entries].every((n) => typeof n === "number" && Number.isFinite(n))) {
+    return null;
+  }
+  const bytes = Math.round(Math.max(0.1, Math.min(100, gb)) * GB);
+  return {
+    "files.zip_max_bytes": Math.max(1024 * 1024, bytes),
+    "files.zip_max_entries": Math.max(1, Math.min(1000000, Math.round(entries))),
+  };
+}
+
+function applyZipLimitsBody(body) {
+  const bytes = Number(body["files.zip_max_bytes"]);
+  zipLimits.maxGb = Math.round((bytes / GB) * 10) / 10;
+  zipLimits.maxEntries = Number(body["files.zip_max_entries"]);
+}
+
+async function loadZipLimits() {
+  zipLimitsReady.value = false;
+  const s = await api.settings();
+  const bytes = s["files.zip_max_bytes"];
+  const entries = s["files.zip_max_entries"];
+  if (bytes != null) zipLimits.maxGb = Math.round((Number(bytes) / GB) * 10) / 10;
+  if (entries != null) zipLimits.maxEntries = Number(entries);
+  zipLimitsLast = JSON.stringify(zipLimitsBody());
+  zipLimitsReady.value = true;
+}
+
+async function saveZipLimits() {
+  const body = zipLimitsBody();
+  if (!body) return;
+  const key = JSON.stringify(body);
+  if (key === zipLimitsLast) return;
+  const gen = ++zipLimitsSaveGen;
+  zipLimitsError.value = "";
+  try {
+    await api.putSettings(body);
+    if (gen !== zipLimitsSaveGen) return;
+    zipLimitsLast = key;
+    if (key !== JSON.stringify(zipLimitsBody())) applyZipLimitsBody(body);
+  } catch (e) {
+    if (gen !== zipLimitsSaveGen) return;
+    zipLimitsError.value = e.message;
+  }
+}
+
+function flushZipLimits() {
+  window.clearTimeout(zipLimitsTimer);
+  const body = zipLimitsBody();
+  if (!body) {
+    if (zipLimitsLast) applyZipLimitsBody(JSON.parse(zipLimitsLast));
+    return;
+  }
+  saveZipLimits();
 }
 
 async function loadVault() {
@@ -1296,6 +1412,7 @@ async function saveUpdateRemote() {
 
 onUnmounted(() => {
   window.clearTimeout(guardTimer);
+  window.clearTimeout(zipLimitsTimer);
   window.clearTimeout(companionBuildTimer);
   window.clearInterval(deviceTimer);
 });
@@ -1311,6 +1428,11 @@ onMounted(async () => {
     await loadGuard();
   } catch (e) {
     guardError.value = e.message;
+  }
+  try {
+    await loadZipLimits();
+  } catch (e) {
+    zipLimitsError.value = e.message;
   }
   try {
     await loadVault();

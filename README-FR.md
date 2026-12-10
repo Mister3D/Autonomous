@@ -10,6 +10,27 @@
 
 Interface en anglais par défaut ; traductions françaises incluses.
 
+## Plateforme
+
+Le **hub** (`autonomous serve`, bots, bureaux Docker, auto-update) est **réservé à Linux**.
+
+- Linux natif (Debian/Ubuntu recommandé), ou **Windows via WSL2** avec une vraie distro (**Ubuntu** — pas la distro utilitaire `docker-desktop`).
+- **Ne pas** faire tourner le hub sous Windows natif / PowerShell / cmd. Pas d’install serveur Windows supportée.
+- Sous Windows : installer **Ubuntu dans WSL** (`wsl --install -d Ubuntu`), puis lancer `install.sh` **dans** ce shell Ubuntu. Le dépôt peut vivre sur un disque Windows (ex. `--prefix /mnt/d/Autonomous` → `D:\Autonomous`) ; le process doit rester Linux/WSL.
+- Le **companion** `.exe` est une appli tray Windows séparée ; ce n’est pas le hub.
+
+## Pour les agents IA (dépôt GitHub)
+
+Si vous êtes un agent de code qui ouvre ce dépôt :
+
+1. Lire d’abord [`docs/README.md`](docs/README.md), puis [`docs/AGENT.md`](docs/AGENT.md), et parcourir [`docs/features/vue-components.md`](docs/features/vue-components.md).
+2. Environnement attendu : **Linux ou WSL2 Ubuntu**. Ne pas déboguer une install hub Windows native ; orienter vers WSL + `install.sh`.
+3. Pas de flux hub du type `.venv\Scripts` / PowerShell. Le companion (`.exe`) est à part sous `companion/`.
+4. Préférer `curl …/install.sh` ou un clone existant ; après un changement de comportement, mettre à jour `docs/features/` et tester (`serve` / pytest) comme dans `docs/AGENT.md`.
+5. Parler français à l’humain s’il le demande ; garder sources, tests et `docs/features/` en **anglais**.
+
+Raccourci humain : *« lis le readme dans docs »* → [`docs/README.md`](docs/README.md). Voir aussi [`AGENTS.md`](AGENTS.md).
+
 ## Fonctionnalités
 
 - Créer / gérer des bots (CLI = API = UI)
@@ -50,22 +71,32 @@ Bots d’exemple (**Atlas**, **Nova**, **Pixel**, **Harbor**) dans l’interface
 
 ## Prérequis
 
+- **OS :** Linux, ou Windows **WSL2 + Ubuntu** (hub). Non supporté : Windows natif pour `serve`.
 - Python ≥ 3.11
 - Node.js ≥ 22.19 (build du frontend et agent Pi)
 - Agent de code [Pi](https://pi.dev) (`@earendil-works/pi-coding-agent`)
-- Docker Engine (pour les VM de bureau)
-- Optionnel : Docker compile le companion pour Windows et Linux dans un conteneur jetable (aucun paquet sur l'hôte) ; sans Docker, un Rust local (`rustup`) compile la cible de l'hôte (+ Windows si `mingw-w64` est installé)
+- Docker Engine (VM de bureau ; sous WSL : Docker Desktop avec intégration Ubuntu, ou Engine dans WSL)
+- Optionnel : Docker compile le companion pour Windows et Linux dans un conteneur jetable (aucun paquet sur l'hôte) ; sans Docker, un Rust local (`rustup`) compile la cible de l'hôte (+ cross Windows si `mingw-w64` est installé)
 
 ## Installation
 
-Une seule commande (Debian/Ubuntu ; Fedora au mieux) :
+Une seule commande (**shell Linux** — Debian/Ubuntu ou WSL Ubuntu ; Fedora au mieux). **Ne pas** lancer ça dans PowerShell.
 
 ```bash
 sudo apt-get update && sudo apt-get install -y curl
 curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/main/install.sh | sh
 ```
 
-L'installeur vérifie les prérequis (Python ≥ 3.11 avec venv, git, curl, Node.js ≥ 22.19 + npm, Docker, l'agent [Pi](https://pi.dev), Rust en option) et propose d'installer ce qui manque. Il clone ensuite le dépôt dans `~/autonomous`, crée un virtualenv, compile l'interface web, lance `autonomous init` (saisie masquée du mot de passe), puis propose de construire l'image du bureau et un service systemd. Le relancer met l'installation à jour.
+Exemple WSL (fichiers sur `D:\`, process dans Ubuntu) :
+
+```bash
+# Depuis Windows : wsl -d Ubuntu
+# Vérifier que ce n’est PAS la distro docker-desktop (wsl -l -v).
+curl -fsSL https://raw.githubusercontent.com/Mister3D/Autonomous/dev/install.sh \
+  | sh -s -- --yes --prefix /mnt/d/Autonomous --version dev
+```
+
+L'installeur vérifie les prérequis (Python ≥ 3.11 avec venv, git, curl, Node.js ≥ 22.19 + npm, Docker, l'agent [Pi](https://pi.dev), Rust en option) et propose d'installer ce qui manque. Il clone ensuite le dépôt dans `~/autonomous` (ou `--prefix`), crée un virtualenv, compile l'interface web, lance `autonomous init` (saisie masquée du mot de passe), puis propose de construire l'image du bureau et un service systemd. Le relancer met l'installation à jour.
 
 ### Premier lancement : la page de configuration
 

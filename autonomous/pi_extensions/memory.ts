@@ -171,8 +171,11 @@ export default function (pi: ExtensionAPI) {
       "core = always-important: name/identity, standing rules for how to act " +
       "(e.g. always ask before a command). " +
       "browse = default for situational details: likes, food, address, hobbies. " +
+      "If unsure: browse. A newly approved core fact applies from the next conversation. " +
       "Examples: preferred_name=Alex (core); ask_before_commands=true (core); " +
-      "favourite_food=raclette (browse); address=… (browse).",
+      "favourite_food=raclette (browse); address=… (browse). " +
+      "Household facts only: this bot's own lasting rules, unfinished work, and setup " +
+      "notes go to notebook_remember.",
     parameters: Type.Object({
       action: Type.String({ description: "set | delete" }),
       key: Type.String({
@@ -209,9 +212,26 @@ export default function (pi: ExtensionAPI) {
         );
       }
       if (res.data?.state === "approved") {
+        const key = String(res.data?.key || body.key || "");
+        const already = Boolean(res.data?.result?.already_present);
+        if (already) {
+          return textResult(
+            `Key "${key}" is already saved (setup). Do NOT call memory_propose ` +
+              `for it again. Call ask_clarify once for the next unanswered ` +
+              `preference question and wait for the user — do not invent the answer.`,
+            {
+              proposal_id: res.data.id,
+              state: res.data.state,
+              auto: true,
+              already_present: true,
+            },
+          );
+        }
         return textResult(
           `Saved immediately (setup onboarding — no user card). ` +
-            `Continue to the next question right away; do not wait.`,
+            `Do NOT invent the next answer. Your next tool must be ask_clarify ` +
+            `for the next unanswered question; wait for the user. ` +
+            `Do not call memory_propose again until they answer.`,
           { proposal_id: res.data.id, state: res.data.state, auto: true },
         );
       }

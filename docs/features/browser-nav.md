@@ -2,7 +2,7 @@
 
 **Status**: in place (generic — no site hacks)  
 **Key files**: `autonomous/services/browser.py`, `chrome_cdp_worker.py`, `cdp_client.py`, `desk_input.py` (scroll/key/drag), `pi_extensions/browser.ts` + `vm.ts`, `POST /bots/:name/browser/*`, `POST …/screen/scroll|key|drag|ground`  
-**Last updated**: 2026-11-14 (a CDP frame is read whole, so a short timeout no longer kills the worker)
+**Last updated**: 2026-12-09 (no widget detector: the agent chooses click or drag; stop on a block page)
 
 ## Action loop (enforced order)
 
@@ -17,11 +17,9 @@ The DOM says **where**. The pointer does the **click**. A CDP click (`browser_cl
 
 Do not steer the site with CDP scripts, in-page `fetch`, `curl`, or `wget`. Do not mash Backspace because `[filled N chars]` disagrees with the screen: one `vm_look`, then move on.
 
-**Slider**: a `SLIDE-TO-VERIFY WIDGET` line is one `vm_drag` at the printed coordinates (still a real drag).
-
 **Navigation discipline** (enforced): `browser_navigate` is the **first open** only. If the tab is already an http(s) page, every URL change is refused (`code=url_change`) — including reload and a link that is on the page. The first URL must be one a **user** message wrote, an http(s) **vault origin** the user stored, or that site's homepage (`code=invented_url` otherwise). An assistant sentence that names a path does not make it allowed. After that, take the **shortest path** on screen: click the visible target, do not detour. A Google search is the address bar (query, then Enter), never a site URL. A reload is one click on the refresh icon. Never bypass a browser security warning.
 
-**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a decision about the **session** (cookies/state), not a puzzle: no reload loops, **no curl/wget** to the site from the VM, no home-made CDP/websocket scripts, no package installs. A failed verification widget is one more try on that widget — do **not** `browser_reset_session` (wiping cookies throws the attempt away). Reset only when `vm_look` shows a page with nothing to click that says access is denied, then one click on the refresh icon, **once**, otherwise report to the user. Do not `browser_navigate` to a new URL. See `_VM_SYSTEM_HINT` in `pi_rpc.py`.
+**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a decision about the **session** (cookies/state), not a puzzle: **stop thrashing**. No reload loops, **no curl/wget** (any User-Agent) to the site from the VM, no address-bar URL typing, no grounding the Chrome toolbar, no home-made CDP/websocket scripts, no package installs. A failed verification widget is **one** more try on that widget — do **not** `browser_reset_session` yet (wiping cookies throws the attempt away). Reset only when `vm_look` shows a page with nothing to click that says access is denied, then **one** refresh click, **once**; if still blocked, **report to the user and stop**. Do not `browser_navigate` to a new URL. Policy lives on the `browser_navigate` / `browser_reset_session` / `vm_drag` / `vm_look` / `vm_terminal_exec` tool descriptions (see [pi-agent.md](./pi-agent.md) prompt architecture).
 
 **Typing secrets / fields**: `vm_look` says which field is filled. `vault_type` **refuses** to type if the Chrome window has focus and the active element is not an editable field (iframe / terminal / CDP unavailable: not blocked), and accepts `password` as an alias when the entry has only one secret. The retry is `vm_ground` + `vm_click` on the field you see. `vm_look` must **never** provide coordinates.
 
@@ -29,9 +27,7 @@ Do not steer the site with CDP scripts, in-page `fetch`, `curl`, or `wget`. Do n
 
 **Forms**: `browser_snapshot` `screen=` → `vm_click` (real mouse) → type. A point **rejected** by `vm_ground` must never be clicked (real case: it was a "send a code by e-mail" button instead of the password field → false OTP block). Do not reload the form or mash Backspace because a DOM counter disagreed with the screen.
 
-**Verification widgets** (cross-origin iframe): `browser_frames_snapshot` `screen=` when the control is readable, otherwise one `vm_ground`, then one `vm_drag` or `vm_click` (real pointer). A single careful attempt then check; don't stretch a drag beyond ~320px. **No** instructions specific to a site or captcha vendor in the prompts. The slider line printed by `browser_navigate` / `browser_wait_load` is one `vm_drag`.
-
-**Block page** ("access restricted / denied / unusual traffic", with no usable widget) = a reputation decision, not a puzzle: no reload loops, **no curl/wget** to the site from the VM (same IP), no home-made CDP/websocket scripts, no package installs; one click on the refresh icon, then report to the user if it is still blocked (text seen + what was tried). See `_VM_SYSTEM_HINT` in `pi_rpc.py`.
+**On-page challenges**: the agent reads the controls or the screen and chooses `vm_click` or `vm_drag` itself. There is no detector that names a widget or prints drag coordinates. **No** site-specific or vendor-specific instructions anywhere. Signup / download walls stay on the **tool descriptions** (`vm_terminal_exec` is not that path; `browser_*` + `vm_*` are) — never back into the frozen append-system-prompt.
 
 If `in_viewport=false` on the target → **`vm_scroll`** (VNC wheel) until it is visible, **then** ground. Don't "teleport" the page.
 
@@ -58,9 +54,9 @@ Moving **directly** to an offset without the wheel (jump) is often a bot signal.
 
 ```
 GET  /bots/:name/browser/tabs
-POST /bots/:name/browser/navigate       {url}                      → + slider_hints[] (same as wait_load)
+POST /bots/:name/browser/navigate       {url}
 POST /bots/:name/browser/snapshot       {max_elements?, query?}   → + overlays[] ; elements[].occluded_by
-POST /bots/:name/browser/frames_snapshot {max_elements?, query?}   → + slider_hints[], query_fallback, frames[].box_screen
+POST /bots/:name/browser/frames_snapshot {max_elements?, query?}   → + query_fallback, frames[].box_screen
 POST /bots/:name/browser/switch_tab     {index? | match?}          # brings the tab to the foreground (the other tools follow it)
 POST /bots/:name/browser/close_tab      {index? | match?}          # default: active tab; the last tab is never closed
 POST /bots/:name/browser/text           {max_chars?}
@@ -88,11 +84,11 @@ Chrome CDP `:9222`; profile `$HOME/.autonomous-chrome` (see `chrome-desktop-imag
 - **Ambient drift**: after each successful `browser_navigate`, the cursor drifts 2–4 times (no button) via `desk_input.wander` in a daemon thread — a mouse frozen until the 1st click is a bot signal. Modes that move the pointer (`click`/`drag`/`scroll`/`wander`) are **serialised** by a `flock` (`/tmp/.autonomous-pointer.lock`): a click launched during the drift waits for it to end (~3 s).
 - Pitfall: the old typing at ~125 chars/s (`sleep(0.008)`) and the click without a trajectory were the "speed too regular" signals of anti-bot block pages.
 
-## Verification widgets: generic detection (2026-10-30)
+## No widget recipe (2026-12-09)
 
-- `browser_navigate` / `browser_wait_load` / `browser_frames_snapshot` return `slider_hints[]`: a "slide to verify" widget is detected **without a vendor name** (role `slider`, or classes `slider|handle|thumb|knob|drag…`; destination = `target|goal|end` element, otherwise end of the track). The TS prints `SLIDE-TO-VERIFY WIDGET … vm_drag(x,y,x2,y2)`: the agent does **a single** drag at the exact DOM coordinates, without `vm_ground`/`vm_look` (that was the source of bad drags, hence blocks).
-- LLM-free test bench (reset_session → navigate → frames_snapshot → drag) on a real site's widget: 8/8, ~15 s each.
-- `frames_snapshot`: a `query` with no result **falls back to the full list** (`query_fallback`) — a failed filter must never hide the widget. Each iframe has its **own offset** (`DOM.getFrameOwner` + `getBoxModel`; before: the 1st iframe's offset for all) and a `box_screen`. Iframe with no readable control (drawn widget, e.g. closed checkbox): the TS gives the box + its centre → `vm_ground`/`vm_click` inside that box.
+- Removed: class-name / ARIA detector, `slider_hints`, printed `SLIDE-TO-VERIFY` / `SLIDER WIDGET` lines, grounder prompt that forced a drag, and the post-process that stretched short drags to a fixed track length. The agent sees the page and chooses the gesture.
+- `frames_snapshot` still lists ordinary controls, including `[role="slider"]` when the page exposes that role. It does not match slider class names.
+- `frames_snapshot`: a `query` with no result **falls back to the full list** (`query_fallback`) — a failed filter must never hide the controls. Each iframe has its **own offset** (`DOM.getFrameOwner` + `getBoxModel`; before: the 1st iframe's offset for all) and a `box_screen`. Iframe with no readable control: the TS gives the box → `vm_ground` inside that box.
 - Tabs: a `target=_blank` link opens a tab that **loads** (the spoof daemon set `addScriptToEvaluateOnNewDocument` with `runImmediately` on a tab without a document → hang; now hook first, immediate execution best effort). Tools follow the foreground tab; `browser_switch_tab` / `browser_close_tab` to drive them.
 - Hover: `vm_click button=move` (hover only, no click) for menus that open on hover.
 - Known limit: **image** challenges (reCAPTCHA grid "select the traffic lights") exceed current vision — the agent keeps trying until timeout.
@@ -120,4 +116,4 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 python3 -m pytest tests/test_observe_gate.py tests/test_url_policy.py tests/test_browser_cdp_error.py -q
 ```
 
-Restart the Pi session after changing `browser.ts` / `vm.ts` (`DELETE …/messages` or stop_all) so the new system hint / tool text loads.
+Restart the Pi session after changing `browser.ts` / `vm.ts` (`DELETE …/messages` or stop_all) so the new tool descriptions load.

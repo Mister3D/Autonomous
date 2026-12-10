@@ -140,6 +140,8 @@ def docker_run_argv(src: Path, wd: Path, triple: str, image: str) -> list[str]:
         "-v", f"{wd / 'docker-target'}:/target",
         "-v", f"{wd / 'docker-cargo'}:/usr/local/cargo/registry",
         "-e", "CARGO_TARGET_DIR=/target",
+        # Embedded in the binary (Settings header) — same as the download name.
+        "-e", f"AUTONOMOUS_VERSION={app_version()}",
         "-w", "/src", image, "sh", "-c", script,
     ]
 
@@ -220,7 +222,11 @@ def download_filename(version: str, *, windows: bool) -> str:
 def source_hash(src: Path | None = None) -> str:
     src = src or source_dir()
     h = hashlib.sha256()
-    files = [src / "Cargo.toml", src / "Cargo.lock"]
+    # Version bump alone must invalidate the dist cache (embedded in the binary).
+    h.update(b"autonomous_version\0")
+    h.update(app_version().encode())
+    h.update(b"\0")
+    files = [src / "Cargo.toml", src / "Cargo.lock", src / "build.rs"]
     files += sorted(p for p in (src / "src").rglob("*") if p.is_file())
     for p in files:
         if not p.is_file():
@@ -413,6 +419,7 @@ def _build(home: Path, force: bool = False) -> None:
                          "notes": notes, "started_at": time.time()})
     env = os.environ.copy()
     env["CARGO_TARGET_DIR"] = str(wd / "target")
+    env["AUTONOMOUS_VERSION"] = app_version()
     cargo_bin = str(Path(cargo).parent)
     env["PATH"] = cargo_bin + os.pathsep + env.get("PATH", "")
     linker = _mingw_linker()

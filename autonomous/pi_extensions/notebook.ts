@@ -127,11 +127,13 @@ export default function (pi: ExtensionAPI) {
     name: "notebook_remember",
     label: "Notebook remember",
     description:
-      "Save into THIS bot's notebook immediately. No confirm card. " +
+      "Save into THIS bot's notebook immediately. No confirm card. The notebook is private " +
+      "to this bot and survives compaction; the host appends it to each new message. " +
       "kind=order: a lasting rule the user stated, one short sentence, stable title. " +
       "kind=open: one short line of work still unfinished. Write it before leaving the subject. " +
       "kind=note: a decision or setup to keep (title + body). " +
-      "Reuse the same title to update. Pass id to update that row. Do not store secrets.",
+      "Reuse the same title to update. Pass id to update that row. Do not store secrets. " +
+      "Facts about the household, for every bot (name, tastes, shared rules): memory_propose.",
     parameters: Type.Object({
       kind: Type.String({ description: "order | open | note" }),
       body: Type.String({ description: "The rule, the unfinished line, or the note body" }),

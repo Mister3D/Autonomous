@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/updates.py`, `autonomous/api/setup_routes.py` (`/setup/update*`), `frontend/src/components/SetupPanel.vue`, Settings → General  
-**Last updated**: 2026-11-22 (strip setuptools editable BuildBackendWarning from apply log)
+**Last updated**: 2026-12-04 (Update falls back to sys.executable when .venv is absent)
 
 ## User behaviour
 
@@ -29,10 +29,13 @@
 - Non-git installs (no `.git`) → UI shows unavailable; no fake update path.
 - Do not allow channel / remote_url flips through `set_many` without the migration / confirm guards. Do not treat squashed ints 1–22 as `migrations_ahead` when the target tree contains `001_schema.sql`.
 - After apply, expect the HTTP process to die if systemd restart succeeds — the job log may truncate. The UI must **not** show `NetworkError`: on job `done` (or a fetch drop while applying), poll `/api/v1/health` then `location.reload()`.
-- Frontend build during apply (`npm run build`) must stay quiet: no Vite `api.js` dual static/dynamic import reporter, no chunk-size warning. `i18n.js` / `store.js` import `api` statically (`api.js` has no cycle back); `vite.config.js` sets `chunkSizeWarningLimit: 2000`.
+- Frontend build on install (`install.sh`) and apply (`updates.py`) must **not** hide npm/Vite output: no `--loglevel=error` / `--silent` — deprecation and build warnings belong in the log. Prefer a clean Vite build (no `api.js` dual static/dynamic import reporter; `i18n.js` / `store.js` import `api` statically; `vite.config.js` sets `chunkSizeWarningLimit: 2000`) so a warning in the log is a real signal.
+- `frontend/package.json` uses `vue-i18n` **^11** (Composition API, `legacy: false`) and `allowScripts.esbuild` so npm 11+ does not warn on `esbuild`’s postinstall during `npm ci`.
 - Pip step: `project.license` must be an SPDX string (`AGPL-3.0-only`) with `license-files`, not a TOML table / License classifier. The remaining editable-install `BuildBackendWarning` is emitted inside pip’s isolated build env (so `PYTHONWARNINGS` cannot silence it) — `_SetuptoolsLogFilter` strips that multi-line block from the job log.
 - Branch names are validated (`[A-Za-z0-9._/-]`, no `..`); remote URLs must be `https://` / `ssh://` / `git@…` (`http://` and `git://` rejected).
 - Do not point `update.remote_url` at a repo you do not control.
+- Fetch always uses an explicit refspec (`+refs/heads/<branch>:refs/remotes/<remote>/<branch>`). A plain `git fetch origin dev` does **not** create `origin/dev` on single-branch / shallow clones — that used to surface as « Branch dev is not on the repository » after `git clone --depth 1` / `--single-branch`. `install.sh` clones with `--no-single-branch` and widens `remote.origin.fetch` on re-run.
+- Apply prefers `.venv` (creates it when possible). If the repo has no `.venv` — common when the hub was installed into the system interpreter / another venv — Update uses **`sys.executable`** for `pip install -e .` and does **not** fail with « .venv missing — re-run install.sh ».
 
 ## Quick check
 

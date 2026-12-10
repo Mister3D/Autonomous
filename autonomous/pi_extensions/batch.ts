@@ -32,17 +32,15 @@ export default function (pi: ExtensionAPI) {
     name: "batch_sequential",
     label: "Sequential batch",
     description:
-      "Marker only. Include this once in the same response as other tool calls " +
-      "when those calls must run one after another (they must not overlap) and " +
-      "you already know every argument (install then launch; many known shell " +
-      "commands). Prefer a LARGE sequential batch when the user asked for many " +
-      "separate command-tool invocations (each command its own call — never one " +
-      "shell that runs them all). That is still many tool calls in ONE response, " +
-      "not one tool per model turn. They still finish before the next model call; " +
-      "this does not let a later call read an earlier result. " +
-      "Omit this tool when the calls are independent and may start together. " +
-      "Never call this alone. Never use it for a step that needs a result you " +
-      "do not have yet — send that one tool and wait.",
+      "Marker only: tool calls of THIS response run one after another. Without it, every " +
+      "call starts at the same time — omit for independent calls (two lists/lookups/reads). " +
+      "Include once with the other calls when they must not overlap and every argument " +
+      "is known (install then launch; command N then N+1). The model runs once after all " +
+      "results — this does not let a later call read an earlier result. Need a prior " +
+      "result first → one tool, then wait. « One command per tool call » does NOT mean " +
+      "one tool call per model turn: for many known commands emit a LARGE batch in ONE " +
+      "response (no narration), sized to end just before the next GUARD review " +
+      "(overflow is aborted). Never call this alone.",
     executionMode: "sequential",
     parameters: Type.Object({
       note: Type.Optional(

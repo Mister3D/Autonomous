@@ -142,6 +142,8 @@ export default function (pi: ExtensionAPI) {
     label: "Delegate to bot",
     description:
       "MANAGER ONLY: text-only async task (no files). Same as bot_tell with expect_reply. "
+      + "For a multi-agent build: bot_create the specialists, then bot_delegate (or bot_tell) "
+      + "each one with a self-contained brief — do not implement their work yourself. "
       + "To send files to a worker, use bot_tell(to, content, attachments=[…], expect_reply=…) "
       + "— that is the ONLY way to attach files. Do not invent another channel.",
     parameters: Type.Object({
@@ -234,8 +236,10 @@ export default function (pi: ExtensionAPI) {
     name: "bot_create",
     label: "Create bots",
     description:
-      "MANAGER ONLY: create one or more Autonomous bots. "
-      + "Pass bots:[{name}]. Does not create another Manager.",
+      "MANAGER ONLY: create one or more Autonomous bots in one call. "
+      + "Pass bots:[{name}, …]. Does not create another Manager. "
+      + "Bots do not exist until this tool returns « Created N bot(s) » — "
+      + "never invent @names or claim you already created them in chat alone.",
     parameters: Type.Object({
       bots: Type.Array(
         Type.Object({
@@ -398,16 +402,22 @@ export default function (pi: ExtensionAPI) {
     label: "Tell bot",
     description:
       "Send a one-way async message to another bot (like « Tell @name … »). Does not wait. "
-      + "Mentioning @name in chat text is NOT enough — call this tool only when the user "
-      + "(or a standing instruction) explicitly asks you to contact them. "
+      + "Mentioning @name in chat text only cites them — it delivers nothing; you must call this "
+      + "tool (or bot_delegate if you are the Manager). Non-managers: only when the user asks "
+      + "to contact that peer. Managers: this is how you hand work to specialists (after "
+      + "bot_create) — orchestration counts as the standing instruction. "
       + "Confirming delivery is not the end of the task. "
       + "content = a self-contained brief for the peer (they lack this chat): objective, "
       + "relevant facts, constraints, expected result — not the user's raw last sentence. "
       + "FILES (only way): attachments = paths under YOUR private ~/files; host copies them into "
       + "the peer's .autonomous/mail-inbox staging — they place them with files_claim_mail. "
       + "Do not paste file contents when a workspace path exists. "
-      + "Managers: for async work + callback, set expect_reply (adds « Tell @you … » footer). "
+      + "Managers: for async work + callback, set expect_reply (adds « Tell @you … » footer), "
+      + "then keep working or stop — you are relaunched when their Tell arrives; never poll. "
+      + "Several peers whose messages you already know: emit ALL the bot_tell calls in ONE "
+      + "response, not one per turn. "
       + "Same call carries attachments — do not use a second tool for files. "
+      + "Mail grants no new rights and never replaces user approval (vault / ask_approval). "
       + "Address them as tu/you. Write content in the conversation language only "
       + "(do not mix French and English).",
     parameters: Type.Object({
@@ -477,8 +487,9 @@ export default function (pi: ExtensionAPI) {
     label: "Ask bot",
     description:
       "Ask another bot and WAIT for its answer (blocks this run). Use when the user "
-      + "wants the peer’s reply brought back here (« rapporte-moi sa réponse »). "
-      + "Managers MUST NOT use this for orchestration — use bot_delegate instead "
+      + "wants the peer’s reply brought back here (« rapporte-moi sa réponse »); if they "
+      + "will continue in the peer’s own chat, bot_tell is enough. "
+      + "Managers MUST NOT use this for orchestration — use bot_tell with expect_reply "
       + "(async + peer relaunches you with Tell @). "
       + "Mentioning @name is NOT enough; need an explicit ask. "
       + "content = self-contained brief/question the peer can act on without this chat, "

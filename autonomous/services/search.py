@@ -491,7 +491,11 @@ def _llm_complete(
     if not cfg:
         return None
     # Same SSRF gate as Settings / grounding (metadata & link-local blocked).
-    from autonomous.services.setup_config import assert_safe_outbound_url, urlopen_safe
+    from autonomous.services.setup_config import (
+        OUTBOUND_UA,
+        assert_safe_outbound_url,
+        urlopen_safe,
+    )
 
     base = str(cfg["base_url"] or "").rstrip("/")
     try:
@@ -518,6 +522,7 @@ def _llm_complete(
             "Authorization": f"Bearer {cfg['api_key']}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": OUTBOUND_UA,
         },
     )
     try:

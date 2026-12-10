@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/notebook.py`, `autonomous/api/bots.py`, `autonomous/pi_extensions/notebook.ts`, `autonomous/migrations/026_bot_notebook.sql`, `frontend/src/components/DetailsPane.vue`, `frontend/src/components/ChatPane.vue`  
-**Last updated**: 2026-11-20 (survives chunked compaction; not a substitute for it)
+**Last updated**: 2026-11-30 (notebook procedure on tools; core only points at notebook_*)
 
 ## User behaviour
 
@@ -20,13 +20,13 @@
 - Table `bot_notebook` (`bot` = UUID). Caps: 12 orders, 10 open lines, 30 notes. Order/open body max 240 characters. Note body max 4000. Title max 80. The same title in the same kind updates that row.
 - Vault secrets are refused (`notebook_secret`).
 - `PiAgent.start_run` appends `attach_prompt` to the text sent to Pi. The chat bubble is unchanged. An empty notebook adds nothing. The block is not part of `--append-system-prompt` (that prefix stays frozen for the Pi process).
-- Tools: `notebook_list`, `notebook_get`, `notebook_remember`, `notebook_close`. Hidden in the thread and in the PDF export. The system hint that names them is loaded when the Pi process starts.
+- Tools: `notebook_list`, `notebook_get`, `notebook_remember`, `notebook_close`. Hidden in the thread and in the PDF export. Core only points at `notebook_*`; procedure is on those tool descriptions.
 - API: `GET/POST /bots/:name/notebook`, `GET/DELETE /bots/:name/notebook/:id`.
 - A `system` message `meta.kind=notebook` is the thread line. The UI translates it from `meta.tier` / `meta.action`.
 
 ## Pitfalls
 
-- An already-open Pi session does not see `notebook.ts` or the new hint until that process restarts. The trailer appears on the next `prompt()` as soon as the server process is running this code.
+- An already-open Pi session does not see `notebook.ts` or new tool text until that process restarts. The trailer appears on the next `prompt()` as soon as the server process is running this code.
 - The notebook is durable across Pi compaction, but it does **not** replace compaction. Huge sessions still need a successful summary (chunked with overlap — see [pi-agent.md](./pi-agent.md)); the notebook only keeps standing orders / open lines / note titles so the bot does not lose intent when history is compressed.
 - Do not put the notebook into the system prompt on each message. That rewrites the prefix and busts the KV cache.
 - Do not store per-bot rules in shared `memory_propose`. Household facts (name, tastes, rules for every bot) stay there.
