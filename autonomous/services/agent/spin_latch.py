@@ -41,10 +41,10 @@ _GATE_REFUSAL = (
 
 _KEY_GATE_REFUSAL = (
     "HOST — vm_key is paused: too many keyboard chords without a stroke or "
-    "typed text. Focus the window (wmctrl -a), then one vm_click / vm_drag / "
-    "vm_type on the task surface. If a stroke already ran but nothing appeared, "
-    "focus then drag on the document/canvas (not chrome). Do not call vm_key "
-    "until after that action."
+    "typed text. Focus the window (wmctrl -a), then one vm_drag or vm_type on "
+    "the task surface (a toolbar click alone does not reopen keys). If a "
+    "stroke already ran but nothing appeared, focus then drag on the "
+    "document/canvas (not chrome). Do not call vm_key until after that action."
 )
 
 _HOP_GATE_REFUSAL = (

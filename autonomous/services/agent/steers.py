@@ -105,17 +105,17 @@ _APPROACH_APP_HOP_STEER = (
 _APPROACH_KEY_SPIN_STEER = (
     "APPROACH — keyboard chords ({what}) ran {n} times without a pointer stroke "
     "or typed text.\n"
-    "Stop flooding vm_key. Focus the window (wmctrl -a), then one vm_click / "
-    "vm_drag / vm_type on the task surface — or open a menu once and click the "
-    "item. If a stroke already ran but nothing appeared, focus then drag again "
-    "on the document/canvas (not chrome). Then take ONE vm_look. Do not launch "
-    "another app."
+    "Stop flooding vm_key. Focus the window (wmctrl -a), then one vm_drag or "
+    "vm_type on the task surface — toolbar clicks alone do not count as progress. "
+    "If a stroke already ran but nothing appeared, focus then drag again on the "
+    "document/canvas (not chrome). Then take ONE vm_look. Do not launch another app."
 )
 
 _APPROACH_KEY_SPIN_LAST_STEER = (
     "APPROACH — keyboard chords ({what}) have now run {n} times without progress.\n"
     "Do NOT call vm_key again this turn. Focus (wmctrl -a) if needed, then "
-    "vm_click, vm_drag, or vm_type once. Verify with ONE vm_look. Do not hop apps."
+    "vm_drag or vm_type once (not another toolbar click). Verify with ONE "
+    "vm_look. Do not hop apps."
 )
 
 # Shell spin reuses the look thresholds. Only pointer-synthesis invocations
@@ -531,8 +531,9 @@ _SETSID_LAUNCH_RE = re.compile(r"\bsetsid\b", re.IGNORECASE)
 _GUI_LAUNCH_HOP_AT = 2
 _GUI_LAUNCH_HARD_AT = 3
 
-# A click or stroke/type clears a keyboard flood. Looks and bare keys do not.
-_KEY_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click"}
+# Only a real stroke or typed text clears a keyboard flood. Toolbar clicks
+# and looks must not — otherwise click/key thrash resets the soft-gate forever.
+_KEY_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS
 
 
 def command_has_setsid_launch(command: str) -> bool:

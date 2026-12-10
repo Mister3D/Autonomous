@@ -433,10 +433,14 @@ def test_vm_key_flood_steers_and_soft_gates_without_pointer_progress():
         _turn(state)
     assert last and "Do NOT call vm_key" in last
     assert state.get("spin_key_gated") is True
-    # Click clears the keyboard soft-gate; looks do not.
+    # Looks and toolbar clicks must not clear the keyboard soft-gate.
     assert _look(state) is None
     assert state.get("spin_key_gated") is True
     assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
+    assert state.get("spin_key_gated") is True
+    assert _call(
+        state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}
+    ) is None
     assert state.get("spin_key_gated") is False
     assert state.get("spin_key_count") == 0
 
