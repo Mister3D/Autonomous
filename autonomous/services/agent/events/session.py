@@ -597,13 +597,14 @@ class RunSession:
                 # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
                 _async_steer(self.bot, approach_steer)
             if spin_should_abort(self.ctx) and not self.ctx.get("spin_aborted"):
-                # Look/ground ceiling — stop the run so the bot can idle
-                # instead of vision-looping until the wall clock expires.
+                # Look/ground and pointer-shell share one ceiling — stop the
+                # run so a vision or xdotool loop cannot keep the bot busy.
                 self.ctx["spin_aborted"] = True
                 log.warning(
-                    "spin look ceiling hit for bot=%s total=%s — aborting",
+                    "spin ceiling hit for bot=%s look=%s shell=%s — aborting",
                     self.bot,
                     self.ctx.get("spin_look_total"),
+                    self.ctx.get("spin_shell_total"),
                 )
                 _async_abort_settle(self.bot, self.ctx, reason="spin")
             elif (

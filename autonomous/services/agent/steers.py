@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +42,7 @@ _SPIN_TOOLS = frozenset({"vm_look", "vm_ground"})
 # Only these successes count as real GUI progress (clear the look streak).
 # Shell / click / screenshot between looks must NOT reset — models often
 # interleave `vm_terminal_exec` (xdotool, wmctrl…) and never trip the spin.
+# Ordinary shells (echo, apt, …) do not clear it either.
 _SPIN_PROGRESS_TOOLS = frozenset(
     {
         "vm_type",
@@ -49,10 +52,15 @@ _SPIN_PROGRESS_TOOLS = frozenset(
         "vm_drag",
     }
 )
+# A click is real pointer progress for a shell-pointer streak, not for looks:
+# look/click loops still have to hit the vision ceiling.
+_SHELL_SPIN_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click"}
 _SPIN_SWITCH_AT = 8
 _SPIN_LAST_AT = 16
-# Absolute look/ground count for this run (typing does not clear it). Past
-# this, the host aborts so a look loop cannot keep the bot busy forever.
+# Shared ceiling for this run (typing does not clear it): vm_look/vm_ground
+# plus pointer-synthesis shells. Alternating the two cannot stay under a
+# separate cap forever. Ordinary vm_terminal_exec batches are not included,
+# so a long echo sequence never aborts.
 _SPIN_ABORT_AT = 40
 
 _APPROACH_SPIN_STEER = (
@@ -67,6 +75,23 @@ _APPROACH_SPIN_LAST_STEER = (
     "Do NOT call vm_look or vm_ground again this turn. Prefer keyboard shortcuts or "
     "menus to act, type what you need, then take ONE screenshot and answer the "
     "user. In one sentence say what you change."
+)
+
+# Shell spin reuses the look thresholds. Only pointer-synthesis invocations
+# count — not every vm_terminal_exec streak.
+_APPROACH_SHELL_SPIN_STEER = (
+    "APPROACH — shell pointer synthesis ({what}) ran {n} times without "
+    "vm_type, vm_key, vm_drag, or vm_click.\n"
+    "Stop driving the GUI from the shell (xdotool, wmctrl, xte). "
+    "Use vm_click, vm_type, vm_key, or vm_drag. "
+    "In one sentence, tell the user what you change. Do not ask permission."
+)
+
+_APPROACH_SHELL_SPIN_LAST_STEER = (
+    "APPROACH — shell pointer synthesis ({what}) has now run {n} times.\n"
+    "Do NOT call vm_terminal_exec to move the pointer, send keys, or focus "
+    "windows again this turn. Use vm_click, vm_type, vm_key, or vm_drag once, "
+    "then answer the user. In one sentence say what you change."
 )
 
 # A "failure" of these is a human decision or a marker, not a method to change.
@@ -167,6 +192,291 @@ def onboarding_memory_should_abort(state: dict[str, Any]) -> bool:
     )
 
 
+# Invocations only — ``echo xdotool`` and ``apt-get install xdotool`` do not count.
+_POINTER_BINS = frozenset({"xdotool", "wmctrl", "xte"})
+_POINTER_NAME_RE = re.compile(r"\b(?:xdotool|wmctrl|xte)\b", re.IGNORECASE)
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$", re.IGNORECASE)
+_SHELL_WRAPPERS = frozenset({"sudo", "env", "nice", "nohup", "time"})
+_SHELLS = frozenset({"sh", "bash", "dash", "zsh"})
+_TIMEOUT_VALUE_FLAGS = frozenset({"-k", "-s", "--signal", "--kill-after"})
+_SUBST_RE = re.compile(r"\$\((.*?)\)|`([^`]*)`", re.DOTALL)
+_FALLBACK_POINTER_RE = re.compile(
+    r"(?:^|[;&|(`\n]|&&|\|\|)\s*"
+    r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*"
+    r"(?:(?:sudo|env|nice|nohup|time|timeout|command|eval)\s+)*"
+    r"(?:[\w./+\-]*[/])?"
+    r"(xdotool|wmctrl|xte)\b",
+    re.IGNORECASE,
+)
+_SHELL_SPIN_WHAT = "xdotool/wmctrl/xte"
+
+
+def _bin_name(token: str) -> str:
+    return token.rsplit("/", 1)[-1].lower()
+
+
+def _single_quote_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] != "'":
+            i += 1
+            continue
+        j = text.find("'", i + 1)
+        if j < 0:
+            spans.append((i, n))
+            break
+        spans.append((i, j + 1))
+        i = j + 1
+    return spans
+
+
+def _index_in_spans(index: int, spans: list[tuple[int, int]]) -> bool:
+    return any(start <= index < end for start, end in spans)
+
+
+def _strip_unquoted_comment(segment: str) -> str:
+    quote: str | None = None
+    out: list[str] = []
+    i = 0
+    n = len(segment)
+    while i < n:
+        char = segment[i]
+        if quote:
+            out.append(char)
+            if char == quote and not (
+                quote == '"' and i > 0 and segment[i - 1] == "\\"
+            ):
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            out.append(char)
+            i += 1
+            continue
+        if char == "#":
+            break
+        out.append(char)
+        i += 1
+    return "".join(out).strip()
+
+
+def _split_shell_segments(command: str) -> list[str]:
+    """Split on unquoted ``&&``, ``||``, ``;``, ``|``, ``&``, and newlines."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(command)
+    while i < n:
+        char = command[i]
+        if quote:
+            buf.append(char)
+            if char == quote and not (
+                quote == '"' and i > 0 and command[i - 1] == "\\"
+            ):
+                quote = None
+            i += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            buf.append(char)
+            i += 1
+            continue
+        if char in {"\n", ";"}:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        if char == "|" and i + 1 < n and command[i + 1] == "|":
+            parts.append("".join(buf))
+            buf = []
+            i += 2
+            continue
+        if char == "&" and i + 1 < n and command[i + 1] == "&":
+            parts.append("".join(buf))
+            buf = []
+            i += 2
+            continue
+        if char == "&" and i > 0 and command[i - 1] == ">":
+            buf.append(char)
+            i += 1
+            continue
+        if char in {"|", "&"}:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(char)
+        i += 1
+    parts.append("".join(buf))
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _consume_timeout(tokens: list[str], index: int) -> int:
+    n = len(tokens)
+    while index < n and tokens[index].startswith("-"):
+        flag = tokens[index]
+        index += 1
+        if flag in _TIMEOUT_VALUE_FLAGS and index < n:
+            index += 1
+    if index < n and _DURATION_RE.match(tokens[index]):
+        index += 1
+    return index
+
+
+def _shell_args_invoke(args: list[str], depth: int) -> bool:
+    index = 0
+    n = len(args)
+    while index < n:
+        arg = args[index]
+        if arg == "--":
+            index += 1
+            continue
+        if arg == "-c":
+            script = args[index + 1] if index + 1 < n else ""
+            return _command_invokes_pointer_synth(script, depth + 1)
+        if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
+            script = args[index + 1] if index + 1 < n else ""
+            return _command_invokes_pointer_synth(script, depth + 1)
+        if arg.startswith("-"):
+            index += 1
+            continue
+        return _bin_name(arg) in _POINTER_BINS
+    return False
+
+
+def _substitutions_invoke(segment: str, depth: int) -> bool:
+    spans = _single_quote_spans(segment)
+    for match in _SUBST_RE.finditer(segment):
+        if _index_in_spans(match.start(), spans):
+            continue
+        inner = match.group(1) if match.group(1) is not None else match.group(2) or ""
+        if _command_invokes_pointer_synth(inner, depth + 1):
+            return True
+    return False
+
+
+def _tokens_invoke_pointer(tokens: list[str], depth: int) -> bool:
+    index = 0
+    n = len(tokens)
+    while index < n:
+        token = tokens[index]
+        if _ENV_ASSIGN_RE.match(token):
+            index += 1
+            continue
+        base = _bin_name(token)
+        if base == "command":
+            index += 1
+            query = False
+            while index < n and tokens[index].startswith("-"):
+                if tokens[index] in ("-v", "-V"):
+                    query = True
+                index += 1
+            if query:
+                return False
+            continue
+        if base == "eval":
+            index += 1
+            if index < n and _command_invokes_pointer_synth(tokens[index], depth + 1):
+                return True
+            continue
+        if base == "timeout":
+            index = _consume_timeout(tokens, index + 1)
+            continue
+        if base in _SHELL_WRAPPERS:
+            index += 1
+            while index < n and (
+                tokens[index].startswith("-") or _ENV_ASSIGN_RE.match(tokens[index])
+            ):
+                flag = tokens[index]
+                index += 1
+                if (
+                    flag in ("-u", "-g", "-p")
+                    and index < n
+                    and not tokens[index].startswith("-")
+                ):
+                    index += 1
+                elif base == "nice" and flag == "-n" and index < n:
+                    index += 1
+            continue
+        if base in _SHELLS:
+            return _shell_args_invoke(tokens[index + 1 :], depth)
+        return base in _POINTER_BINS
+    return False
+
+
+def _segment_invokes_pointer(segment: str, depth: int) -> bool:
+    segment = _strip_unquoted_comment(segment)
+    if not segment or not _POINTER_NAME_RE.search(segment):
+        return False
+    if _substitutions_invoke(segment, depth):
+        return True
+    try:
+        tokens = shlex.split(segment, posix=True)
+    except ValueError:
+        return _FALLBACK_POINTER_RE.search(segment) is not None
+    return _tokens_invoke_pointer(tokens, depth)
+
+
+def _command_invokes_pointer_synth(command: str, depth: int = 0) -> bool:
+    """True when a shell string runs xdotool, wmctrl, or xte.
+
+    ``echo`` / ``printf`` / ``apt-get`` arguments and ``command -v`` checks do
+    not count. ``bash -c``, ``sudo``, ``env``, ``timeout``, and ``$(…)`` do.
+    """
+    if depth > 4:
+        return False
+    text = str(command or "").strip()
+    if not text or not _POINTER_NAME_RE.search(text):
+        return False
+    try:
+        return any(
+            _segment_invokes_pointer(segment, depth)
+            for segment in _split_shell_segments(text)
+        )
+    except Exception:
+        log.debug("pointer-synth parse failed: %r", text[:200], exc_info=True)
+        return _FALLBACK_POINTER_RE.search(text) is not None
+
+
+def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> None:
+    """Reset the steer streak only. The abort total stays."""
+    state["spin_shell_count"] = 0
+    sent.pop("spin:shell", None)
+
+
+def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
+    command = str((args or {}).get("command") or "")
+    if not _command_invokes_pointer_synth(command):
+        return False
+    state["spin_shell_count"] = int(state.get("spin_shell_count") or 0) + 1
+    state["spin_shell_total"] = int(state.get("spin_shell_total") or 0) + 1
+    return True
+
+
+def _shell_spin_steer(state: dict[str, Any], sent: dict[str, int]) -> str | None:
+    if state.get("approach_steered_turn"):
+        return None
+    streak = int(state.get("spin_shell_count") or 0)
+    last_sent = int(sent.get("spin:shell", 0) or 0)
+    text: str | None = None
+    if streak >= _SPIN_LAST_AT and last_sent < 2:
+        sent["spin:shell"] = 2
+        text = _APPROACH_SHELL_SPIN_LAST_STEER.format(
+            what=_SHELL_SPIN_WHAT, n=streak
+        )
+    elif streak >= _SPIN_SWITCH_AT and last_sent < 1:
+        sent["spin:shell"] = 1
+        text = _APPROACH_SHELL_SPIN_STEER.format(what=_SHELL_SPIN_WHAT, n=streak)
+    if text:
+        state["approach_steered_turn"] = True
+    return text
+
+
 def _approach_steer_for(
     state: dict[str, Any],
     tool_name: str,
@@ -187,6 +497,12 @@ def _approach_steer_for(
     A method is a tool. The shell is the exception: a non-zero exit is often
     an answer (``command -v``, ``grep``), so only the *same command* failing
     again counts as repeating a method.
+
+    Pointer-synthesis shells (xdotool, wmctrl, xte — success, non-zero exit,
+    or tool error) are a spin even when each command string differs. They
+    steer at the look thresholds. Together with vm_look / vm_ground they
+    share ``_SPIN_ABORT_AT``. Ordinary commands (echo, apt, …) do not count
+    and do not clear the look streak.
     """
     onboard = _onboarding_memory_steer(
         state, tool_name, args, is_error=is_error
@@ -246,13 +562,24 @@ def _approach_steer_for(
         if tool_name in _SPIN_PROGRESS_TOOLS:
             state["spin_look_count"] = 0
             sent.pop("spin:look", None)
+        # vm_click clears a shell-pointer streak only. Looks stay counted.
+        if tool_name in _SHELL_SPIN_PROGRESS_TOOLS:
+            _clear_shell_spin_streak(state, sent)
+        if tool_name == "vm_terminal_exec" and _note_pointer_shell(state, args):
+            shell_steer = _shell_spin_steer(state, sent)
+            if shell_steer:
+                return shell_steer
         return None
     # Failures of look/ground still advance the spin streak (failed reads
     # are the same loop). Other tool failures keep the look count.
+    # A shell between looks must not clear either total.
     if tool_name in _SPIN_TOOLS:
         spin_n = int(state.get("spin_look_count") or 0) + 1
         state["spin_look_count"] = spin_n
         state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
+    noted_shell = tool_name == "vm_terminal_exec" and _note_pointer_shell(
+        state, args
+    )
     count = streaks.get(key, 0) + 1
     streaks[key] = count
     if count >= _APPROACH_LAST_AT:
@@ -265,6 +592,8 @@ def _approach_steer_for(
     # One steer per wave of tools (a parallel batch that fails five times is
     # one attempt, not five), and one level at a time.
     if due <= level or state.get("approach_steered_turn"):
+        if noted_shell:
+            return _shell_spin_steer(state, sent)
         return None
     sent[key] = level + 1
     state["approach_steered_turn"] = True
@@ -273,8 +602,13 @@ def _approach_steer_for(
 
 
 def spin_should_abort(state: dict[str, Any]) -> bool:
-    """True when look/ground total for this run exceeds the hard ceiling."""
-    return int(state.get("spin_look_total") or 0) >= _SPIN_ABORT_AT
+    """True when look/ground plus pointer-shell calls reach the hard ceiling.
+
+    Ordinary shells are not included. Typing does not clear either total.
+    """
+    look = int(state.get("spin_look_total") or 0)
+    shell = int(state.get("spin_shell_total") or 0)
+    return (look + shell) >= _SPIN_ABORT_AT
 
 
 _MID_RUN_STEER_PREFIX = (

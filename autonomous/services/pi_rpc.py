@@ -62,8 +62,9 @@ _PI_EXTENSIONS = (
 #   (``agent/``), desk / approval resume (``chat.py``), peer-mail envelopes
 #   (``botmail.py``), the notebook trailer on each ``prompt()``
 #   (``notebook.attach_prompt``). No host harness for specific manual-test
-#   prompts, and no throughput steer on short shell streaks — batching is
-#   on tool / system hints only.
+#   prompts, and no throughput steer on ordinary shell batches — batching is
+#   on tool / system hints only. Pointer-synthesis shells (xdotool / wmctrl /
+#   xte) are a spin in ``agent/steers.py``, not a batching nudge.
 #
 # Before adding a sentence below: if it names one tool, put it on that tool.
 # If it depends on the situation, make it a steer. ``APPEND_STATIC_BUDGET``

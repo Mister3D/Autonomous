@@ -2,7 +2,7 @@
 
 **Status**: in place (one-shot exec; interactive PTY = UI tab only)  
 **Key files**: `autonomous/services/terminal.py`, `autonomous/pi_extensions/vm.ts`, `autonomous/services/pi_rpc.py`, `POST /bots/:name/terminal/exec`  
-**Last updated**: 2026-12-10 (canvas and spreadsheet cells stay on GUI tools, not a shell pointer)
+**Last updated**: 2026-12-10 (pointer-shell spin aborts xdotool/wmctrl/xte floods; echo batches do not)
 
 ## User behaviour
 
@@ -31,9 +31,10 @@
 - A `timeout` of 300s must end the tool around that mark. Killing only the `docker exec` client leaves the command alive in the VM and the chat on "en cours". The tool result then says `[timeout after Ns] The timeout stopped this command.` A click on **Arrêter l’outil** says `[user stopped] The user stopped this command.`
 - Don't make `vm_request_desk` return immediately after the card: the agent would carry on for nothing.
 - Restart the Pi session after changing `vm.ts`.
+- A long streak of shells that **invoke** `xdotool`, `wmctrl`, or `xte` (including `sudo`, `timeout`, `bash -c`, and `$(…)`, whether the tool succeeds or errors) is a spin: steer at 8 and 16, then abort together with `vm_look` / `vm_ground` at 40. `echo` batches, `apt-get`, and `command -v xdotool` are not that spin — do not abort them. See [pi-agent.md](./pi-agent.md).
 
 ## Quick check
 
 ```bash
-python3 -m pytest tests/test_terminal_exec.py -q
+python3 -m pytest tests/test_terminal_exec.py tests/test_steers_spin.py -q
 ```
