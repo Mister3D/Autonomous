@@ -47,6 +47,7 @@
 - Don’t leave the agent silent after a non-FR/EN language: phase 2 must still fire (any non-empty language answer while pending).
 - Don’t put French (or any non-English) tour/clarify copy in the prefs scripts: English is the single source; `setup.firstChatScriptOther` only instructs the LLM to translate, including every bold heading.
 - Don’t wait forever for idle after the language answer without stopping first: if the model invents another clarify, `waiting` blocks phase 2 and the strict prefs script never arrives.
+- Don’t let setup `memory_propose` auto-save replies say only « continue »: weak models invent every preference and loop. Tool text must require `ask_clarify` next; host steers then aborts invent-loops (see [memory.md](./memory.md)).
 - Don’t show the prefs follow-up as a queued bubble. A visible « En file » exposes Send now, which stops the agent. Use `hold` so the row stays hidden until the drain.
 - Don’t load onboarding scripts through `t()` when they contain `|` (clarify choices) — use `rawMessage` / `getLocaleMessage`.
 - A literal `@` in i18n must be written `{'@'}`.

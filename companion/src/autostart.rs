@@ -10,13 +10,16 @@ const WINDOWS_VBS: &str = "Autonomous Companion.vbs";
 /// Previous Startup helper — removed when writing the VBS so upgrades stay silent.
 const WINDOWS_CMD_LEGACY: &str = "Autonomous Companion.cmd";
 
+/// Flag passed by sign-in autostart so the companion opens in the tray only.
+pub const TRAY_FLAG: &str = "--tray";
+
 pub fn linux_desktop(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=Autonomous Companion\n\
          Comment=Start Autonomous Companion when you sign in\n\
-         Exec={}\n\
+         Exec={} {TRAY_FLAG}\n\
          X-GNOME-Autostart-enabled=true\n\
          StartupNotify=false\n",
         desktop_exec(exe),
@@ -35,6 +38,7 @@ pub fn macos_plist(exe: &Path) -> String {
          \t<key>ProgramArguments</key>\n\
          \t<array>\n\
          \t\t<string>{}</string>\n\
+         \t\t<string>{TRAY_FLAG}</string>\n\
          \t</array>\n\
          \t<key>RunAtLoad</key>\n\
          \t<true/>\n\
@@ -44,12 +48,12 @@ pub fn macos_plist(exe: &Path) -> String {
     )
 }
 
-/// Silent Startup entry (WScript.Run style 0 — no cmd window).
+/// Silent Startup entry (WScript.Run style 0 — no cmd window; --tray = systray only).
 pub fn windows_startup_script(exe: &Path) -> String {
     let shown = exe.display().to_string().replace('"', "\"\"");
     format!(
         "Set sh = CreateObject(\"WScript.Shell\")\r\n\
-         sh.Run \"\"\"{shown}\"\"\", 0, False\r\n"
+         sh.Run \"\"\"{shown}\"\" {TRAY_FLAG}\", 0, False\r\n"
     )
 }
 
@@ -139,7 +143,9 @@ mod tests {
     #[test]
     fn linux_desktop_quotes_a_path_with_spaces() {
         let text = linux_desktop(Path::new("/opt/my app/autonomous-companion-0.1.20"));
-        assert!(text.contains("Exec=\"/opt/my app/autonomous-companion-0.1.20\""));
+        assert!(text.contains(&format!(
+            "Exec=\"/opt/my app/autonomous-companion-0.1.20\" {TRAY_FLAG}"
+        )));
         assert!(text.contains("X-GNOME-Autostart-enabled=true"));
     }
 
@@ -149,9 +155,12 @@ mod tests {
             r"C:\Users\me\autonomous-companion-0.1.20.exe",
         ));
         assert!(text.contains("WScript.Shell"));
-        assert!(text.contains("sh.Run \"\"\"C:\\Users\\me\\autonomous-companion-0.1.20.exe\"\"\", 0, False"));
+        assert!(text.contains(&format!(
+            "sh.Run \"\"\"C:\\Users\\me\\autonomous-companion-0.1.20.exe\"\" {TRAY_FLAG}\", 0, False"
+        )));
         let odd = windows_startup_script(Path::new(r#"C:\Temp\say "hi"\app.exe"#));
         assert!(odd.contains(r#"say ""hi"""#));
+        assert!(odd.contains(TRAY_FLAG));
     }
 
     #[test]
@@ -159,6 +168,7 @@ mod tests {
         let text = macos_plist(Path::new("/Users/me/autonomous-companion&0.1.20"));
         assert!(text.contains("<key>RunAtLoad</key>"));
         assert!(text.contains("autonomous-companion&amp;0.1.20"));
+        assert!(text.contains(&format!("<string>{TRAY_FLAG}</string>")));
         assert!(text.contains(MACOS_LABEL));
     }
 }

@@ -50,10 +50,46 @@ from autonomous.services.pi_status import status as pi_status
 
 log = logging.getLogger("autonomous.agent")
 
+# Shown when the run settles with no assistant text after an aborted LLM turn.
+_EMPTY_ABORT_CLOSING = (
+    "Le modèle a été interrompu sans produire de réponse. "
+    "Reprise automatique…"
+)
+
+
 def _is_already_processing_error(err: str | None) -> bool:
     if not err:
         return False
     return "already processing" in str(err).lower()
+
+
+def _ensure_empty_settle_error(state: dict[str, Any]) -> bool:
+    """If settle has no reply after abort/error, set ``state['error']`` for a bubble.
+
+    Returns True when a closing error was (or already was) set for an empty settle.
+    """
+    has_reply = bool(
+        (state.get("content") or "").strip() or state.get("assistant_replied")
+    )
+    if has_reply:
+        return False
+    if state.get("error"):
+        return True
+    abort_n = int(state.get("llm_abort_count") or 0)
+    if abort_n <= 0 and not state.get("aborted") and not state.get(
+        "last_llm_abort_error"
+    ):
+        return False
+    detail = str(
+        state.get("last_llm_abort_error") or "This operation was aborted"
+    ).strip()
+    # Keep the provider detail in meta via state["error"]; user-facing text is
+    # the French closing line (create_message / close_assistant prefix ⚠️).
+    state["error"] = _EMPTY_ABORT_CLOSING
+    state["aborted"] = True
+    state["empty_settle_abort_detail"] = detail
+    return True
+
 
 class AgentBackend(Protocol):
     def start_run(
@@ -321,12 +357,24 @@ class PiAgent:
                     # Intentional abort (secret scrub): no « ⚠️ aborted » bubble.
                     state["error"] = None
                     state["aborted"] = True
+                # Empty settle after aborted LLM (or other error): always leave a
+                # visible closing bubble — never a silent tool strip with no reply.
+                if not soft_busy and not silent_abort:
+                    _ensure_empty_settle_error(state)
                 if state["error"] and not state["msg_id"] and not state["content"]:
+                    meta_err = {
+                        **state["meta_base"],
+                        "error": state["error"],
+                        "aborted": bool(state.get("aborted")),
+                    }
+                    detail = state.get("empty_settle_abort_detail")
+                    if detail:
+                        meta_err["abort_detail"] = detail
                     chat_svc.create_message(
                         bot,
                         f"⚠️ {state['error']}",
                         role="assistant",
-                        meta={**state["meta_base"], "error": state["error"]},
+                        meta=meta_err,
                         home=home,
                     )
                 else:

@@ -235,15 +235,12 @@ def test_ensure_venv_recreates_missing(tmp_path, monkeypatch):
     root = tmp_path / "repo"
     root.mkdir()
     py_bin = root / ".venv" / "bin" / "python"
-    pip_bin = root / ".venv" / "bin" / "pip"
     logs: list[str] = []
 
     def fake_run(argv, **kwargs):
         py_bin.parent.mkdir(parents=True, exist_ok=True)
         py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
         py_bin.chmod(0o755)
-        pip_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-        pip_bin.chmod(0o755)
         return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
     monkeypatch.setattr(updates_svc.subprocess, "run", fake_run)
@@ -254,6 +251,32 @@ def test_ensure_venv_recreates_missing(tmp_path, monkeypatch):
     again = updates_svc._ensure_venv(root, logs.append)
     assert again == py_bin
     assert sum(1 for line in logs if "Creating missing .venv" in line) == 1
+
+
+def test_resolve_apply_python_falls_back_to_sys(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    logs: list[str] = []
+
+    def boom(*a, **k):
+        raise RuntimeError("ensurepip missing")
+
+    monkeypatch.setattr(updates_svc, "_ensure_venv", boom)
+    monkeypatch.setattr(updates_svc.sys, "executable", "/usr/bin/python3")
+    py = updates_svc._resolve_apply_python(root, logs.append)
+    assert py == "/usr/bin/python3"
+    assert any("current interpreter" in line for line in logs)
+
+
+def test_resolve_apply_python_prefers_existing_venv(tmp_path):
+    root = tmp_path / "repo"
+    py_bin = root / ".venv" / "bin" / "python"
+    py_bin.parent.mkdir(parents=True)
+    py_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    py_bin.chmod(0o755)
+    logs: list[str] = []
+    assert updates_svc._resolve_apply_python(root, logs.append) == str(py_bin)
+    assert logs == []
 
 
 def test_apply_force_accepts_dirty(auth_client, monkeypatch):

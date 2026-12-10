@@ -2,7 +2,7 @@
 
 **Status**: in place (localisation only — no click)  
 **Key files**: `autonomous/services/grounding{,_image,_parse}.py`, `POST /bots/:name/screen/ground`, `vm_ground` (`pi_extensions/vm.ts`), `grounding.md`  
-**Last updated**: 2026-12-02 (chat crosshair = full-desk frame only; no CSS mark on baked target)
+**Last updated**: 2026-12-09 (grounder follows the instruction; no drag stretch, no widget classification)
 
 ## User behaviour
 
@@ -73,7 +73,7 @@ POST /bots/:name/screen/ground
 - After `ok`: Pi tools `vm_click` / `vm_drag` / `vm_type` / `vm_scroll` depending on `action`.
 - Pi often omits `args` on `tool_execution_end`: Autonomous **keeps** those from the start + parses the result text → `meta.pointer` / `x,y,x2,y2` for the UI.
 - Web nav: see [`browser-nav.md`](./browser-nav.md) — a control listed by `browser_snapshot` is clicked at `screen=` with `vm_click`. `vm_ground` is for what that read does not list.
-- Slide drag: stretch only if `|dx|<160` and capped at ~240–320px (not 30% of the screen). Handle and target on the **same** Y row; `chrome_h` (~87) to map iframe→screen.
+- The grounder prompt follows the instruction's verb. It does not classify a widget or rewrite the drag length. `action_hint=drag` is not answered from a single `screen=` point (`observe_gate.shortcut_ground` returns `None`).
 
 ## Quick check
 

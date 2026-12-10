@@ -30,6 +30,7 @@ from autonomous.services.agent.slot import touch_run_progress
 from autonomous.services.agent.steers import (
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
+    onboarding_memory_should_abort,
     spin_should_abort,
 )
 from autonomous.services.agent.tools_ui import (
@@ -225,8 +226,10 @@ class RunSession:
     def close_assistant(self, *, error: str | None = None) -> None:
         msg_id = self.ctx["msg_id"]
         if not msg_id:
-            # Still drop pending images into a new bubble if we only shared files.
-            if self.ctx.get("pending_images_md"):
+            # Mid-run prose (or file shares) with no open bubble yet — open one
+            # so user-facing text is not dropped when tools start.
+            has_text = bool((self.ctx.get("content") or "").strip())
+            if self.ctx.get("pending_images_md") or has_text:
                 self.ensure_assistant()
                 msg_id = self.ctx["msg_id"]
             else:
@@ -604,6 +607,20 @@ class RunSession:
                 )
                 _async_abort_settle(self.bot, self.ctx, reason="spin")
             elif (
+                onboarding_memory_should_abort(self.ctx)
+                and not self.ctx.get("spin_aborted")
+            ):
+                # Setup invent-loop: memory_propose without ask_clarify.
+                self.ctx["spin_aborted"] = True
+                log.warning(
+                    "onboarding memory loop for bot=%s streak=%s — aborting",
+                    self.bot,
+                    self.ctx.get("onboarding_mem_streak"),
+                )
+                _async_abort_settle(
+                    self.bot, self.ctx, reason="onboarding_memory_loop"
+                )
+            elif (
                 self.ctx.get("last_shot_id")
                 and not self.ctx.get("assistant_replied")
                 and int(self.ctx.get("action_count") or 0)
@@ -687,17 +704,21 @@ class RunSession:
             # already closed it — or files_attach opened a streaming orphan via
             # HTTP — reuse/create one so the final reply is not dropped.
             #
-            # Critical: when this same assistant message still has tool calls,
-            # do NOT create/persist the user-facing bubble yet. Tools would get
-            # a later created_at and appear *under* the answer (orphan tool
-            # group + premature "done" claim while the desktop is still wrong).
-            # Keep the draft in ctx; close_assistant / a later text-only
-            # message_end writes the bubble after the tools.
+            # Mid-run text + tool calls: persist the user-facing bubble *before*
+            # tools land so the thread reads wave → bubble → wave (streamed live).
+            # assistant_replied stays False — settle still needs a final reply.
             if (text or "").strip():
                 if _message_has_tool_calls(message_obj):
-                    # Draft only — bubble would sit above later tool cards.
                     self.ctx["assistant_replied"] = False
                     self.ctx["content"] = text
+                    if not self.ctx["msg_id"]:
+                        self.ensure_assistant()
+                    try:
+                        self.close_assistant()
+                    except Exception:
+                        log.exception(
+                            "finalize mid-run assistant failed for %s", self.bot
+                        )
                 else:
                     self.ctx["assistant_replied"] = True
                     if not self.ctx["msg_id"]:
@@ -747,7 +768,8 @@ class RunSession:
                     pass
                 self.ctx["settled"].set()
             err = message_obj.get("errorMessage")
-            if err and message_obj.get("stopReason") == "error":
+            stop_raw = str(message_obj.get("stopReason") or "").lower()
+            if err and stop_raw == "error":
                 self.ctx["error"] = str(err)
                 from autonomous.services import chat_attachments as attach_svc
 
@@ -761,6 +783,19 @@ class RunSession:
                         log.exception(
                             "remember vision limit failed for %s", self.bot
                         )
+            # Empty aborted LLM turns (common after long tools) must not leave
+            # the chat without a closing bubble. Count them; settle posts + retries.
+            # Do not set state["error"] here — Pi often continues after one abort.
+            if stop_raw == "aborted" and not (text or "").strip():
+                self.ctx["llm_abort_count"] = int(
+                    self.ctx.get("llm_abort_count") or 0
+                ) + 1
+                self.ctx["last_llm_abort_error"] = str(
+                    err or "This operation was aborted"
+                )
+            elif (text or "").strip() or _message_has_tool_calls(message_obj):
+                self.ctx["llm_abort_count"] = 0
+                self.ctx.pop("last_llm_abort_error", None)
             usage = message_obj.get("usage")
             tokens_in = 0
             tokens_out = 0

@@ -1,8 +1,8 @@
 use crate::api::{self, PairStart, PendingItem};
 use crate::autostart;
 use crate::config::{self, Config, McpServer};
-use crate::update;
 use crate::tunnel::{self, Command, Status};
+use crate::update::{self, CheckResult};
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -91,6 +91,18 @@ struct Texts {
     notify_persist_help: &'static str,
     launch_at_login: &'static str,
     launch_at_login_help: &'static str,
+    update_title: &'static str,
+    update_checking: &'static str,
+    update_current: &'static str,
+    update_ready: &'static str,
+    update_latest: &'static str,
+    update_building: &'static str,
+    update_installing: &'static str,
+    update_btn_check: &'static str,
+    update_btn_install: &'static str,
+    update_dev: &'static str,
+    update_offline: &'static str,
+    update_server_older: &'static str,
     toast_open: &'static str,
     toast_dismiss: &'static str,
     pending_title: &'static str,
@@ -142,7 +154,19 @@ fn texts() -> Texts {
             notify_persist: "Garder les notifications à l'écran",
             notify_persist_help: "Elles restent jusqu'à un clic : sur la notification pour l'ouvrir, ou sur X pour la fermer.",
             launch_at_login: "Lancer à l'ouverture de session",
-            launch_at_login_help: "Démarre avec ta session Windows, Linux ou macOS. Le compagnon a besoin du bureau, donc pas avant la connexion.",
+            launch_at_login_help: "Démarre avec ta session Windows, Linux ou macOS, seulement dans la zone de notification (pas de fenêtre). Le compagnon a besoin du bureau, donc pas avant la connexion.",
+            update_title: "Mise à jour",
+            update_checking: "Vérification…",
+            update_current: "Version installée",
+            update_ready: "Une mise à jour est disponible",
+            update_latest: "À jour",
+            update_building: "L'instance compile encore le compagnon…",
+            update_installing: "Téléchargement et installation…",
+            update_btn_check: "Vérifier",
+            update_btn_install: "Mettre à jour",
+            update_dev: "Build de développement — pas de mise à jour automatique.",
+            update_offline: "Relie le compagnon pour vérifier les mises à jour.",
+            update_server_older: "L'instance sert un binaire plus ancien",
             toast_open: "Ouvrir",
             toast_dismiss: "Fermer",
             pending_title: "Notifications",
@@ -191,7 +215,19 @@ fn texts() -> Texts {
             notify_persist: "Keep notifications on screen",
             notify_persist_help: "They stay until you click them to open, or click X to dismiss.",
             launch_at_login: "Start when you sign in",
-            launch_at_login_help: "Starts with your Windows, Linux, or macOS session. The companion needs the desktop, so it does not run before you sign in.",
+            launch_at_login_help: "Starts with your Windows, Linux, or macOS session in the notification area only (no window). The companion needs the desktop, so it does not run before you sign in.",
+            update_title: "Update",
+            update_checking: "Checking…",
+            update_current: "Installed version",
+            update_ready: "An update is available",
+            update_latest: "Up to date",
+            update_building: "The instance is still compiling the companion…",
+            update_installing: "Downloading and installing…",
+            update_btn_check: "Check",
+            update_btn_install: "Update now",
+            update_dev: "Development build — automatic updates are skipped.",
+            update_offline: "Connect the companion to check for updates.",
+            update_server_older: "The instance is serving an older binary",
             toast_open: "Open",
             toast_dismiss: "Dismiss",
             pending_title: "Notifications",
@@ -298,6 +334,8 @@ pub struct CompanionApp {
     tray_rx: Option<Receiver<TrayCmd>>,
     quit: bool,
     update_started: bool,
+    /// When true (sign-in `--tray`), install on tunnel connect without asking.
+    update_auto_install: bool,
     update_tx: Option<Sender<()>>,
     alert: bool,
     alert_url: String,
@@ -318,10 +356,35 @@ pub struct CompanionApp {
     window_mode: WindowMode,
     /// Set when a flyout inbox click should tuck the window away after open_url.
     hide_to_tray: bool,
+    /// Sign-in `--tray`: keep calling SW_HIDE until HWND exists (or user opens UI).
+    tray_hide_left: u8,
+    /// Manual / Settings update card (auto-update on tunnel connect still runs).
+    update_ui: UpdateUi,
+    update_ui_rx: Option<Receiver<UpdateUiEvent>>,
+    update_busy: bool,
+    last_update_check: Instant,
+}
+
+#[derive(Clone)]
+enum UpdateUi {
+    Idle,
+    Checking,
+    UpToDate { remote: String },
+    Available { remote: String },
+    ServerOlder { remote: String },
+    Building { remote: String },
+    Installing,
+    Error(String),
+    DevSkipped,
+}
+
+enum UpdateUiEvent {
+    Checked(Result<CheckResult, String>),
+    Installed(Result<bool, String>),
 }
 
 impl CompanionApp {
-    fn new(ctx: egui::Context) -> Self {
+    fn new(ctx: egui::Context, start_hidden: bool) -> Self {
         let config = config::load();
         let paired = !config.device_token.is_empty();
         let (click_tx, click_rx) = mpsc::channel();
@@ -342,6 +405,9 @@ impl CompanionApp {
             tray_rx: None,
             quit: false,
             update_started: false,
+            // Only silent-install when started for the tray — not when the user
+            // opened the window (that was killing the UI right after launch).
+            update_auto_install: start_hidden,
             update_tx: None,
             alert: false,
             alert_url: String::new(),
@@ -356,14 +422,26 @@ impl CompanionApp {
             blink_on: false,
             last_blink: Instant::now(),
             window_mode: WindowMode::Settings,
-            hide_to_tray: false,
+            // Autostart (--tray): tuck away as soon as the HWND exists.
+            hide_to_tray: start_hidden,
+            // ~30 × 200 ms — HWND is often missing on the very first frame.
+            tray_hide_left: if start_hidden { 30 } else { 0 },
+            update_ui: UpdateUi::Idle,
+            update_ui_rx: None,
+            update_busy: false,
+            // Force a check soon after pairing / open.
+            last_update_check: Instant::now()
+                .checked_sub(Duration::from_secs(10_000))
+                .unwrap_or_else(Instant::now),
         };
         app.install_tray(ctx);
         if app.config.launch_at_login {
+            // Rewrite Startup entry so upgrades pick up --tray.
             app.apply_launch(true);
         }
         if paired {
             app.start_tunnel();
+            app.request_update_check();
         }
         app
     }
@@ -794,6 +872,7 @@ impl CompanionApp {
             self.step = Step::Run;
         }
         self.window_mode = WindowMode::Flyout;
+        self.tray_hide_left = 0;
         // Show first — SW_RESTORE can stomp size/pos — then measure & pin.
         #[cfg(windows)]
         win_show_main_window();
@@ -809,6 +888,7 @@ impl CompanionApp {
             self.step = Step::Run;
         }
         self.window_mode = WindowMode::Settings;
+        self.tray_hide_left = 0;
         #[cfg(windows)]
         win_show_main_window();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -895,7 +975,194 @@ impl CompanionApp {
         let (tx, rx) = mpsc::channel();
         self.update_tx = Some(tx);
         let config = self.config.clone();
-        thread::spawn(move || update::watch(config, rx));
+        let auto_install = self.update_auto_install;
+        thread::spawn(move || update::watch(config, rx, auto_install));
+    }
+
+    fn request_update_check(&mut self) {
+        if self.update_busy || self.config.device_token.is_empty() {
+            return;
+        }
+        self.update_busy = true;
+        self.update_ui = UpdateUi::Checking;
+        self.last_update_check = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        self.update_ui_rx = Some(rx);
+        let config = self.config.clone();
+        thread::spawn(move || {
+            let _ = tx.send(UpdateUiEvent::Checked(update::check(&config)));
+        });
+    }
+
+    fn request_update_install(&mut self) {
+        if self.update_busy || self.config.device_token.is_empty() {
+            return;
+        }
+        self.update_busy = true;
+        self.update_ui = UpdateUi::Installing;
+        let (tx, rx) = mpsc::channel();
+        self.update_ui_rx = Some(rx);
+        let config = self.config.clone();
+        thread::spawn(move || {
+            let _ = tx.send(UpdateUiEvent::Installed(update::install(&config)));
+        });
+    }
+
+    fn drain_update_ui(&mut self) {
+        let Some(rx) = self.update_ui_rx.as_ref() else {
+            return;
+        };
+        let mut last = None;
+        while let Ok(ev) = rx.try_recv() {
+            last = Some(ev);
+        }
+        let Some(ev) = last else {
+            return;
+        };
+        self.update_busy = false;
+        self.update_ui_rx = None;
+        match ev {
+            UpdateUiEvent::Checked(Ok(result)) => {
+                self.update_ui = match result {
+                    CheckResult::UpToDate { version } => UpdateUi::UpToDate { remote: version },
+                    CheckResult::Available { version } => UpdateUi::Available { remote: version },
+                    CheckResult::ServerOlder { version } => {
+                        UpdateUi::ServerOlder { remote: version }
+                    }
+                    CheckResult::Building { version } => UpdateUi::Building { remote: version },
+                    CheckResult::NotInstallable => UpdateUi::DevSkipped,
+                    CheckResult::Unavailable { detail } => UpdateUi::Error(detail),
+                };
+            }
+            UpdateUiEvent::Checked(Err(err)) => {
+                self.update_ui = UpdateUi::Error(err);
+            }
+            UpdateUiEvent::Installed(Ok(true)) => {
+                // New process already spawned by update::install — leave this one.
+                std::process::exit(0);
+            }
+            UpdateUiEvent::Installed(Ok(false)) => {
+                self.update_ui = UpdateUi::UpToDate {
+                    remote: crate::version::autonomous_version().into(),
+                };
+            }
+            UpdateUiEvent::Installed(Err(err)) => {
+                self.update_ui = UpdateUi::Error(err);
+            }
+        }
+    }
+
+    fn maybe_auto_check_update(&mut self) {
+        if self.config.device_token.is_empty() || self.update_busy {
+            return;
+        }
+        if !matches!(self.window_mode, WindowMode::Settings) || self.step != Step::Run {
+            return;
+        }
+        if self.last_update_check.elapsed() < Duration::from_secs(120) {
+            return;
+        }
+        self.request_update_check();
+    }
+
+    fn ui_update_card(&mut self, ui: &mut egui::Ui) {
+        show_card(ui, |ui| {
+            ui.label(egui::RichText::new(self.texts.update_title).strong().color(INK));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} v{}",
+                    self.texts.update_current,
+                    crate::version::autonomous_version()
+                ))
+                .color(MUTED)
+                .size(13.0),
+            );
+            ui.add_space(6.0);
+            if self.config.device_token.is_empty() {
+                ui.label(
+                    egui::RichText::new(self.texts.update_offline)
+                        .color(MUTED)
+                        .size(13.0),
+                );
+                return;
+            }
+            let status_line = match &self.update_ui {
+                UpdateUi::Idle => None,
+                UpdateUi::Checking => Some((self.texts.update_checking.to_string(), MUTED)),
+                UpdateUi::UpToDate { remote } => {
+                    let msg = if remote.is_empty() {
+                        self.texts.update_latest.to_string()
+                    } else {
+                        format!("{} (v{remote})", self.texts.update_latest)
+                    };
+                    Some((msg, OK))
+                }
+                UpdateUi::Available { remote } => {
+                    let msg = if remote.is_empty() {
+                        self.texts.update_ready.to_string()
+                    } else {
+                        format!("{} : v{remote}", self.texts.update_ready)
+                    };
+                    Some((msg, ACCENT))
+                }
+                UpdateUi::ServerOlder { remote } => {
+                    let msg = if remote.is_empty() {
+                        self.texts.update_server_older.to_string()
+                    } else {
+                        format!("{} (v{remote}).", self.texts.update_server_older)
+                    };
+                    Some((msg, MUTED))
+                }
+                UpdateUi::Building { remote } => {
+                    let msg = if remote.is_empty() {
+                        self.texts.update_building.to_string()
+                    } else {
+                        format!("{} (v{remote})", self.texts.update_building)
+                    };
+                    Some((msg, MUTED))
+                }
+                UpdateUi::Installing => Some((self.texts.update_installing.to_string(), ACCENT)),
+                UpdateUi::DevSkipped => Some((self.texts.update_dev.to_string(), MUTED)),
+                UpdateUi::Error(err) => Some((err.clone(), DANGER)),
+            };
+            if let Some((text, color)) = status_line {
+                ui.label(egui::RichText::new(text).color(color).size(13.0));
+                ui.add_space(8.0);
+            }
+            let can_install = matches!(self.update_ui, UpdateUi::Available { .. })
+                && !self.update_busy;
+            let can_check = !self.update_busy
+                && !matches!(
+                    self.update_ui,
+                    UpdateUi::DevSkipped | UpdateUi::Installing
+                );
+            if can_install {
+                if self
+                    .primary(ui, self.texts.update_btn_install)
+                    .clicked()
+                {
+                    self.request_update_install();
+                }
+                ui.add_space(6.0);
+            }
+            if can_check {
+                let label = if matches!(self.update_ui, UpdateUi::Available { .. }) {
+                    self.texts.update_btn_check
+                } else if matches!(self.update_ui, UpdateUi::Checking) {
+                    self.texts.update_checking
+                } else {
+                    self.texts.update_btn_check
+                };
+                let enabled = !matches!(self.update_ui, UpdateUi::Checking);
+                ui.add_enabled_ui(enabled, |ui| {
+                    if web_button(ui, label, Btn::Normal, Some(ui.available_width())).clicked()
+                    {
+                        self.request_update_check();
+                    }
+                });
+            }
+        });
     }
 
     fn begin_pair(&mut self) {
@@ -1026,6 +1293,9 @@ impl CompanionApp {
                     if let Some(tx) = &self.update_tx {
                         let _ = tx.send(());
                     }
+                    // Refresh the Update card (interactive launches no longer
+                    // auto-install here — that was closing the window instantly).
+                    self.request_update_check();
                     self.spawn_pending_poll();
                 }
                 Status::Disconnected(message) => {
@@ -1147,18 +1417,20 @@ fn win_find_main_hwnd() -> *mut std::ffi::c_void {
 
 /// Hide without egui `Visible(false)` — that stops the event loop on Windows so tray Open never runs.
 #[cfg(windows)]
-fn win_hide_main_window() {
+fn win_hide_main_window() -> bool {
     #[link(name = "user32")]
     extern "system" {
         fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
     }
     const SW_HIDE: i32 = 0;
     let hwnd = win_find_main_hwnd();
-    if !hwnd.is_null() {
-        unsafe {
-            ShowWindow(hwnd, SW_HIDE);
-        }
+    if hwnd.is_null() {
+        return false;
     }
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    true
 }
 
 /// Nudge the hidden main window's message loop without showing it (so egui can drain alerts).
@@ -1901,12 +2173,23 @@ impl eframe::App for CompanionApp {
         self.drain_clicks();
         self.tick_blink();
         self.drain_tray(ctx);
-        if self.hide_to_tray {
+        self.drain_update_ui();
+        self.maybe_auto_check_update();
+        if self.hide_to_tray || self.tray_hide_left > 0 {
             self.hide_to_tray = false;
             #[cfg(windows)]
-            win_hide_main_window();
+            {
+                if win_hide_main_window() {
+                    self.tray_hide_left = 0;
+                } else if self.tray_hide_left > 0 {
+                    self.tray_hide_left = self.tray_hide_left.saturating_sub(1);
+                }
+            }
             #[cfg(not(windows))]
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.tray_hide_left = 0;
+            }
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.quit {
@@ -1989,6 +2272,14 @@ impl CompanionApp {
                         .strong(),
                 );
                 ui.label(egui::RichText::new(self.texts.title).size(22.0).strong().color(INK));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "v{}",
+                        crate::version::autonomous_version()
+                    ))
+                    .size(13.0)
+                    .color(MUTED),
+                );
             });
         });
         ui.add_space(14.0);
@@ -2235,6 +2526,8 @@ impl CompanionApp {
                 let _ = config::save(&self.config);
             }
         });
+        ui.add_space(12.0);
+        self.ui_update_card(ui);
         self.launch_row(ui);
         ui.add_space(12.0);
         self.mcp_editor(ui);
@@ -2288,24 +2581,40 @@ impl CompanionApp {
     }
 }
 
+fn start_hidden_from_args() -> bool {
+    std::env::args().skip(1).any(|a| {
+        a == autostart::TRAY_FLAG || a == "--hidden" || a == "-tray"
+    })
+}
+
 pub fn run() {
+    let start_hidden = start_hidden_from_args();
+    // Off-screen until the first-frame SW_HIDE / Visible(false) — avoids a
+    // settings flash when launched from sign-in Startup.
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([480.0, 680.0])
+        .with_min_inner_size([420.0, 560.0])
+        .with_icon(std::sync::Arc::new(egui::IconData {
+            rgba: mark_pixels(WINDOW_ICON, false),
+            width: WINDOW_ICON,
+            height: WINDOW_ICON,
+        }));
+    if start_hidden {
+        viewport = viewport.with_position([-32000.0, -32000.0]);
+    }
     let native = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([480.0, 680.0])
-            .with_min_inner_size([420.0, 560.0])
-            .with_icon(std::sync::Arc::new(egui::IconData {
-                rgba: mark_pixels(WINDOW_ICON, false),
-                width: WINDOW_ICON,
-                height: WINDOW_ICON,
-            })),
+        viewport,
         ..Default::default()
     };
     let _ = eframe::run_native(
         WINDOW_TITLE,
         native,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             apply_theme(&cc.egui_ctx);
-            Ok(Box::new(CompanionApp::new(cc.egui_ctx.clone())))
+            Ok(Box::new(CompanionApp::new(
+                cc.egui_ctx.clone(),
+                start_hidden,
+            )))
         }),
     );
 }

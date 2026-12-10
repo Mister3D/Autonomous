@@ -111,6 +111,7 @@
   "chat.llmTurnLoadError": "Could not load the JSON.",
   "chat.waitingHuman": "Waiting for your reply…",
   "chat.waitingHumanHint": "The agent is waiting for your approval (vault / desk). Click to stop.",
+  "chat.waitingHumanJumpHint": "Jump to the pending card",
   "chat.retry": "Retry",
   "chat.retrying": "Retrying…",
   "chat.retryHint": "Relaunch unfinished work (queue, LLM failure) without clearing the conversation.",

@@ -9,6 +9,9 @@ mod update;
 mod mcp;
 mod proto;
 mod tunnel;
+mod version;
+
+pub use version::autonomous_version;
 
 pub use api::{forget, pair, poll, put_mcp, set_options, PairStart};
 pub use config::{load, save, Config, McpServer};

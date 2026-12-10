@@ -390,6 +390,19 @@ function runTextBody(m) {
   return String(m?.content || "").trim();
 }
 
+/**
+ * Final prose reply that becomes the assistant bubble (not a `[tool …]` stub).
+ * Hidden from the tool list — the bubble is enough.
+ */
+function isLlmReplyTurn(m) {
+  if (!isLlmTurn(m)) return false;
+  const resp = String(m?.meta?.response || "").trim();
+  if (!resp) return false;
+  if (/^\[tool\s+/i.test(resp)) return false;
+  if (/^LLM turn$/i.test(resp)) return false;
+  return true;
+}
+
 function llmTurnLabel(m) {
   const status = String(m?.meta?.status || "done");
   if (status === "running") return t("chat.llmTurnRunning");
@@ -687,9 +700,11 @@ const detailEntries = computed(() => {
       if (hasTools) return false;
       return !targetIdSet.has(m.id);
     }
+    // Final prose llm_turn duplicates the assistant bubble — skip the row.
+    if (isLlmReplyTurn(m)) return false;
     // Loop notes stay in the open list (« Grounding · boucle… »).
     // Captures stay nested under the vm_ground row.
-    // LLM turns stay as normal rows in this list.
+    // Tool-call LLM turns stay as Réflexion rows.
     return true;
   });
 });
@@ -1053,7 +1068,9 @@ const title = computed(() => {
     return t("chat.groundingGroup");
   }
   const nTools = tools.value.length;
-  const nLlm = (props.entries || []).filter(isLlmTurn).length;
+  const nLlm = (props.entries || []).filter(
+    (m) => isLlmTurn(m) && !isLlmReplyTurn(m)
+  ).length;
   const bits = [];
   if (nTools === 1) bits.push(t("chat.toolOne"));
   else if (nTools > 1) bits.push(t("chat.toolMany", { count: nTools }));

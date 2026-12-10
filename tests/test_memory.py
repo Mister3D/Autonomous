@@ -5,6 +5,7 @@ from __future__ import annotations
 from autonomous.services import bots as bots_svc
 from autonomous.services import chat as chat_svc
 from autonomous.services import memory as memory_svc
+from autonomous.services import settings as settings_svc
 from autonomous.services.errors import ValidationError
 
 
@@ -158,3 +159,30 @@ def test_api_crud_and_create_bot_flag(home, auth_client):
     )
     assert patched.status_code == 200
     assert patched.get_json()["memory_access"] is True
+
+
+def test_setup_onboarding_marks_already_present(home):
+    settings_svc.set_value("first_chat_onboarding", True, home=home)
+    bots_svc.create_bot("assistant", label="Assistant", home=home)
+    first = memory_svc.propose(
+        "assistant",
+        action="set",
+        key="preferred_language",
+        value="Français",
+        tier="core",
+        home=home,
+    )
+    assert first["state"] == "approved"
+    assert first["result"].get("already_present") is False
+    again = memory_svc.propose(
+        "assistant",
+        action="set",
+        key="preferred_language",
+        value="Français",
+        tier="core",
+        home=home,
+    )
+    assert again["state"] == "approved"
+    assert again["result"].get("already_present") is True
+    entry = memory_svc.get_entry("preferred_language", home=home)
+    assert entry["value"] == "Français"

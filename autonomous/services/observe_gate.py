@@ -254,8 +254,8 @@ def shortcut_ground(
 ) -> dict[str, Any] | None:
     """Answer ``vm_ground`` from the last read, or None to run vision.
 
-    A drag hint is never shortcut: a slider needs a track, which vision or
-    the snapshot's own slider line provides.
+    A drag hint is never shortcut: a drag needs a start and an end, which one
+    screen= point does not give.
     """
     hint = (action_hint or "").strip().lower()
     if hint in ("drag",):

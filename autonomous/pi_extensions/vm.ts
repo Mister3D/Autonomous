@@ -354,10 +354,11 @@ export default function (pi: ExtensionAPI) {
       "Your EYES (expensive): fresh desk screenshot → multimodal model → text " +
       "(page, visible errors/dialogs, blockers, form state). Not first and not before " +
       "every click — refused while the latest snapshot lists controls (vm_click those " +
-      "screen= points). Use when that read is empty/inconclusive, after an unverified " +
-      "gesture, or before reporting failure. No two calls with no gesture between. " +
-      "Optional `question` answered first. NEVER click coordinates it states (guesses) — " +
-      "use snapshot screen= or vm_ground.",
+      "screen= points). " +
+      "Use when that read is empty/inconclusive, after an unverified gesture, or before " +
+      "reporting failure. No two calls with no gesture between. On a block page: one look " +
+      "to confirm, then stop or one reset — do not thrash. Optional `question` answered " +
+      "first. NEVER click coordinates it states (guesses) — use snapshot screen= or vm_ground.",
     parameters: Type.Object({
       question: Type.Optional(
         Type.String({
@@ -408,7 +409,7 @@ export default function (pi: ExtensionAPI) {
       "browser_snapshot / browser_frames_snapshot lack the control; else vm_click screen=. " +
       "Never xdotool or guessed coords. Do not ground digits one-by-one — focus once, " +
       "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
-      "click or invent coords. Then click→vm_click, drag→vm_drag (never click a slider).",
+      "click or invent coords. Then click→vm_click, drag→vm_drag.",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -694,10 +695,9 @@ export default function (pi: ExtensionAPI) {
     label: "VM drag",
     description:
       "Drag with the left mouse button from (x,y) to (x2,y2) via VNC. " +
-      "Coordinates from browser_frames_snapshot (handle center → end of track) or vm_ground " +
-      "(action=drag). For slide-to-verify widgets: ONE drag at the coordinates the " +
-      "« SLIDE-TO-VERIFY » / « SLIDER WIDGET » line printed; at most 2 attempts on one " +
-      "widget, then step back and report. Do not invent coordinates. " +
+      "You decide when a drag is the gesture. Coordinates from a snapshot / frames " +
+      "read or vm_ground (action=drag). Do not invent coordinates. If the page then " +
+      "says access is denied, stop and report (no curl, no address-bar thrashing). " +
       "The result includes the new page. Do not snapshot again unless it is empty.",
     parameters: Type.Object({
       x: Type.Number({ description: "Start X" }),
@@ -749,10 +749,11 @@ export default function (pi: ExtensionAPI) {
       "Install+launch with known args: one response + batch_sequential. Shell installs/" +
       "launches/checks only — operate with vm_ground → vm_click/type/key, never xdotool. " +
       "Graphical tasks stay in the GUI (empty `libreoffice --calc`, never a hand-built .ods). " +
-      "NOT for signup/login/download walls or verification widgets (reCAPTCHA / Turnstile / " +
-      "slide-to-verify): use browser_* + vm_* (browser_frames_snapshot) — never claim a " +
-      "captcha cannot be done after only curl / CLI. No curl/wget/CDP scrape of a site you " +
-      "browse; Chrome starts on first browser_* — never bot-chrome. No `sleep N` for pages. " +
+      "NOT for signup/login/download walls or on-page challenges: use browser_* + vm_* — " +
+      "never claim it cannot be done after only curl / CLI. No curl/wget (any User-Agent) " +
+      "/ CDP scrape of a site you browse " +
+      "or of a block/challenge page — that thrashing makes blocks worse. Chrome starts on " +
+      "first browser_* — never bot-chrome. No `sleep N` for pages. " +
       "No interactive TUIs (nano/vim/top). Prefer files_* for file I/O without a desk.",
     parameters: Type.Object({
       command: Type.String({

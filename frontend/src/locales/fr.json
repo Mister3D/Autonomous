@@ -111,6 +111,7 @@
   "chat.llmTurnLoadError": "Impossible de charger le JSON.",
   "chat.waitingHuman": "En attente de votre réponse…",
   "chat.waitingHumanHint": "L’agent attend votre approbation (coffre / bureau). Cliquer pour arrêter.",
+  "chat.waitingHumanJumpHint": "Remonter à la carte en attente",
   "chat.retry": "Relancer",
   "chat.retrying": "Relance…",
   "chat.retryHint": "Relancer le travail non traité (file, échec LLM) sans effacer la conversation.",

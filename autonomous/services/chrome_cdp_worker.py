@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from typing import Any
 
@@ -61,21 +60,6 @@ def cmd_tabs(_: argparse.Namespace) -> int:
         if t.get("type") == "page"
     ]
     return _out({"ok": True, "pages": pages})
-
-
-def _page_widgets() -> list[dict[str, Any]]:
-    """Slide-to-verify widgets currently on screen (best effort, never raises).
-
-    Only looked for when the page embeds iframes (that is where verification
-    widgets live), so ordinary pages pay one cheap target listing.
-    """
-    try:
-        if not any(t.get("type") == "iframe" for t in list_targets()):
-            return []
-        res = _frames_collect("", 60)
-        return _slider_hints(res.get("frames") or [])
-    except Exception:
-        return []
 
 
 def _pages() -> list[dict[str, Any]]:
@@ -183,7 +167,6 @@ def cmd_navigate(ns: argparse.Namespace) -> int:
                 "url": cur.get("url") or ns.url,
                 "title": cur.get("title"),
                 "from": {"title": target.get("title"), "url": target.get("url")},
-                "slider_hints": _page_widgets(),
             }
         )
     finally:
@@ -254,7 +237,6 @@ def cmd_wait_load(ns: argparse.Namespace) -> int:
             "waited_s": round(time.time() - t0, 1),
             "url": cur.get("url"),
             "title": cur.get("title"),
-            "slider_hints": _page_widgets(),
         }
     )
 
@@ -571,92 +553,6 @@ def cmd_snapshot(ns: argparse.Namespace) -> int:
         sess.close()
 
 
-_SLIDER_HANDLE_RE = re.compile(r"(?:^|[\s_-])(slider|handle|thumb|knob|puzzle-?piece|drag(?:ger|gable)?)(?:$|[\s_-])", re.I)
-_SLIDER_TRACK_RE = re.compile(r"(container|track|rail|bar|wrapper)", re.I)
-_SLIDER_TARGET_RE = re.compile(r"(target|goal|end|dest)", re.I)
-
-
-def _center(el: dict[str, Any]) -> tuple[int, int]:
-    c = el.get("center_screen") or {}
-    return int(c.get("x") or 0), int(c.get("y") or 0)
-
-
-def _slider_hints(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Generic « slide to verify » detection from class names / ARIA roles.
-
-    Per frame: handle = role=slider or a slider/handle/thumb/knob element;
-    destination = a target/goal element, else the right end of the track.
-    """
-    hints: list[dict[str, Any]] = []
-    for fr in frames:
-        els = fr.get("elements") or []
-        sliderish = [
-            e for e in els
-            if e.get("role") == "slider"
-            or _SLIDER_HANDLE_RE.search(str(e.get("className") or ""))
-            or "slider" in str(e.get("className") or "").lower()
-        ]
-        if not sliderish:
-            continue
-        handles = [
-            e for e in sliderish
-            if (e.get("role") == "slider"
-                or _SLIDER_HANDLE_RE.search(str(e.get("className") or "")))
-            and not _SLIDER_TRACK_RE.search(str(e.get("className") or ""))
-            and not _SLIDER_TARGET_RE.search(str(e.get("className") or ""))
-            and "text" not in str(e.get("className") or "").lower()
-            and e.get("tag") != "i"
-        ]
-        if not handles:
-            continue
-        # The real handle is the left-most, largest one.
-        handle = sorted(
-            handles,
-            key=lambda e: (-(e["bbox_screen"]["w"] * e["bbox_screen"]["h"]), e["bbox_screen"]["x"]),
-        )[0]
-        hx, hy = _center(handle)
-        hb = handle["bbox_screen"]
-        track = None
-        for e in els:
-            b = e["bbox_screen"]
-            if (e is not handle and _SLIDER_TRACK_RE.search(str(e.get("className") or ""))
-                    and b["w"] > hb["w"] * 2 and b["h"] <= hb["h"] * 2
-                    and b["x"] <= hb["x"] + hb["w"] and b["x"] + b["w"] > hb["x"] + hb["w"]
-                    and abs((b["y"] + b["h"] // 2) - hy) <= max(b["h"], hb["h"])):
-                if track is None or b["w"] > track["bbox_screen"]["w"]:
-                    track = e
-        target = next(
-            (
-                e for e in sliderish
-                if e is not handle and e.get("tag") != "i"
-                and _SLIDER_TARGET_RE.search(str(e.get("className") or ""))
-                and e["bbox_screen"]["x"] > hb["x"]
-            ),
-            None,
-        )
-        if target is not None:
-            x2, y2 = _center(target)
-            basis = "target element"
-        elif track is not None:
-            tb = track["bbox_screen"]
-            x2, y2 = tb["x"] + tb["w"] - hb["w"] // 2, hy
-            basis = "track right end"
-        else:
-            continue
-        if x2 - hx < 20:
-            continue
-        hints.append(
-            {
-                "frame": fr.get("type"),
-                "frame_url": (fr.get("url") or "")[:120],
-                "handle": {"x": hx, "y": hy},
-                "to": {"x": x2, "y": y2},
-                "basis": basis,
-            }
-        )
-    return hints
-
-
 def cmd_frames_snapshot(ns: argparse.Namespace) -> int:
     """Interactive controls in the page AND cross-origin iframes, with screen boxes.
 
@@ -672,7 +568,6 @@ def cmd_frames_snapshot(ns: argparse.Namespace) -> int:
     if query and not res.get("count"):
         res = _frames_collect("", max_n)
         res["query_fallback"] = True
-    res["slider_hints"] = _slider_hints(res.get("frames") or [])
     return _out(res)
 
 
@@ -724,9 +619,7 @@ def _frames_collect(query: str, max_n: int) -> dict[str, Any]:
           const sels = [
             'a[href]', 'button', 'input', 'textarea', 'select',
             '[role="button"]', '[role="link"]', '[role="checkbox"]',
-            '[role="slider"]', '[role="textbox"]',
-            '[class*="slider"]', '[class*="Slider"]',
-            '.slider', '.sliderTarget', '.sliderContainer', '.retryLink'
+            '[role="slider"]', '[role="textbox"]'
           ].join(',');
           const out = [];
           const seen = new Set();
