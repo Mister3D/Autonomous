@@ -68,6 +68,8 @@ export function connectEvents({ force = false } = {}) {
     "pi.status",
     "desk.updated",
     "job.updated",
+    "terminal.started",
+    "terminal.partial",
     "terminal.created",
     "notification",
     "schedule.updated",

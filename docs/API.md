@@ -213,7 +213,7 @@ event: bot.created | bot.updated | bot.deleted
 event: message.created | message.delta | message.updated | message.deleted | message.cleared
 event: desk.updated
 event: job.updated
-event: terminal.created
+event: terminal.started | terminal.partial | terminal.created
 event: notification
 event: vault.updated | vault.deleted | vault.grant | vault.revoke | vault.request
 event: files.changed                 # ~/files write/mkdir/upload/delete → Files tab refresh

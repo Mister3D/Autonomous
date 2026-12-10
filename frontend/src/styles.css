@@ -7260,6 +7260,52 @@ a.bot-mention:hover,
   overflow: hidden;
 }
 
+.term-hint {
+  margin: 0 0 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.term-agent-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0 0 0.45rem;
+  min-height: var(--control-h-sm);
+}
+
+.term-agent-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.term-agent-label {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.term-agent-cmd {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.82rem;
+  color: var(--fg);
+  background: transparent;
+}
+
+.term-agent-stop {
+  flex-shrink: 0;
+}
+
 .term-host {
   flex: 1;
   min-height: 280px;

@@ -1,8 +1,8 @@
 # Agent → VM terminal (server)
 
-**Status**: in place (one-shot exec; interactive PTY = UI tab only)  
-**Key files**: `autonomous/services/terminal.py`, `autonomous/services/gui_input.py`, `autonomous/services/agent_runtime/tools.py`, `autonomous/pi_extensions/vm.ts`, `POST /bots/:name/terminal/exec`  
-**Last updated**: 2026-12-10 (shell soft-gate = pointer injectors only; apt/which stay free)
+**Status**: in place (one-shot exec; interactive PTY = UI tab; Terminal tab mirrors live exec)  
+**Key files**: `autonomous/services/terminal.py`, `autonomous/services/gui_input.py`, `autonomous/services/agent_runtime/tools.py`, `autonomous/pi_extensions/vm.ts`, `POST /bots/:name/terminal/exec`, `frontend/src/components/TerminalPane.vue`  
+**Last updated**: 2026-12-10 (soft-gate = pointer injectors only; Terminal tab live + take-over)
 
 ## User behaviour
 
@@ -41,5 +41,5 @@
 ## Quick check
 
 ```bash
-python3 -m pytest tests/test_diy_desktop.py tests/test_gui_input_refusal.py tests/test_terminal_exec.py tests/test_steers_spin.py tests/test_spin_latch.py tests/test_prompt_architecture.py tests/test_agent_runtime.py -q
+python3 -m pytest tests/test_diy_desktop.py tests/test_gui_input_refusal.py tests/test_terminal_exec.py tests/test_terminal_live_events.py tests/test_steers_spin.py tests/test_spin_latch.py tests/test_prompt_architecture.py tests/test_agent_runtime.py -q
 ```

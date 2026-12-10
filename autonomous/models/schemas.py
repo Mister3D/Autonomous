@@ -313,6 +313,7 @@ class TerminalLogSchema(Schema):
     exit_code = fields.Integer(allow_none=True)
     output = fields.Str()
     created_at = fields.Str()
+    run_id = fields.Str(load_default=None)
 
 
 class JobSchema(Schema):

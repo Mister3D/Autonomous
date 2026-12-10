@@ -20,6 +20,8 @@ export const state = reactive({
   /** botName → true when assistant activity arrived while not selected */
   unread: {},
   terminal: {},
+  /** bot → live agent exec { run_id, command, output, timeout } or null */
+  terminalLive: {},
   jobs: {},
   notifications: [],
   humanControl: false,
@@ -364,11 +366,37 @@ export function applyEvent(envelope, { fromBroadcast = false } = {}) {
   if (type === "job.updated" && data.job) {
     state.jobs[data.job.id] = data.job;
   }
+  if (type === "terminal.started" && data.bot && data.command) {
+    const bot = data.bot;
+    state.terminalLive[bot] = {
+      run_id: data.run_id || null,
+      command: data.command,
+      output: "",
+      timeout: data.timeout ?? null,
+    };
+  }
+  if (type === "terminal.partial" && data.bot) {
+    const bot = data.bot;
+    const prev = state.terminalLive[bot] || {};
+    state.terminalLive[bot] = {
+      run_id: data.run_id || prev.run_id || null,
+      command: data.command || prev.command || "",
+      output: data.output ?? prev.output ?? "",
+      timeout: prev.timeout ?? null,
+    };
+  }
   if (type === "terminal.created" && data.entry) {
     const bot = data.entry.bot;
     if (!state.terminal[bot]) state.terminal[bot] = [];
     if (!state.terminal[bot].some((e) => e.id === data.entry.id)) {
       state.terminal[bot].push(data.entry);
+    }
+    const live = state.terminalLive[bot];
+    if (
+      live &&
+      (!data.entry.run_id || !live.run_id || data.entry.run_id === live.run_id)
+    ) {
+      state.terminalLive[bot] = null;
     }
   }
   if (

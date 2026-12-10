@@ -100,6 +100,7 @@ def append_log(
     exit_code: int | None,
     output: str,
     home: Path | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     entry_id = str(uuid.uuid4())
     now = _now()
@@ -112,7 +113,7 @@ def append_log(
             """,
             (entry_id, bot, command, exit_code, output, now),
         )
-    entry = {
+    entry: dict[str, Any] = {
         "id": entry_id,
         "bot": bot,
         "command": command,
@@ -120,6 +121,8 @@ def append_log(
         "output": output,
         "created_at": now,
     }
+    if run_id:
+        entry["run_id"] = run_id
     BUS.publish("terminal.created", {"entry": entry}, bot=bot)
     return entry
 
@@ -184,8 +187,16 @@ _PARTIAL_LOCK = threading.Lock()
 _PARTIAL_LAST: dict[str, float] = {}
 
 
-def _emit_partial(bot: str, output: str, *, home: Path | None, force: bool = False) -> None:
-    """Push so-far stdout/stderr to the running tool card (throttled)."""
+def _emit_partial(
+    bot: str,
+    output: str,
+    *,
+    home: Path | None,
+    force: bool = False,
+    run_id: str | None = None,
+    command: str | None = None,
+) -> None:
+    """Push so-far stdout/stderr to the tool card and Terminal tab (throttled)."""
     now = time.monotonic()
     with _PARTIAL_LOCK:
         last = _PARTIAL_LAST.get(bot, 0.0)
@@ -193,7 +204,12 @@ def _emit_partial(bot: str, output: str, *, home: Path | None, force: bool = Fal
             return
         _PARTIAL_LAST[bot] = now
     text = _clip(output or "")
-    BUS.publish("terminal.partial", {"output": text}, bot=bot)
+    payload: dict[str, Any] = {"output": text}
+    if run_id:
+        payload["run_id"] = run_id
+    if command is not None:
+        payload["command"] = command
+    BUS.publish("terminal.partial", payload, bot=bot)
     try:
         from autonomous.services.agent.tools_ui import patch_running_terminal_output
 
@@ -208,6 +224,8 @@ def _collect_output(
     *,
     bot: str | None = None,
     home: Path | None = None,
+    run_id: str | None = None,
+    command: str | None = None,
 ) -> tuple[int, str, bool]:
     """Read stdout/stderr until the process exits or the deadline passes.
 
@@ -216,8 +234,8 @@ def _collect_output(
     tool "running" long after the timeout. Reads here are non-blocking, and a
     second thread closes the pipes so the wait cannot outlive the deadline.
 
-    When ``bot`` is set, decoded output is pushed to the chat tool card as it
-    arrives (throttled) so the UI can show the command live.
+    When ``bot`` is set, decoded output is pushed to the chat tool card and the
+    Terminal tab as it arrives (throttled) so the UI can show the command live.
     """
     deadline = time.monotonic() + timeout_s + _TIMEOUT_GRACE_S
     stop = threading.Event()
@@ -268,7 +286,13 @@ def _collect_output(
             chunks.append(take)
             total += len(take)
             if bot is not None:
-                _emit_partial(bot, _so_far(), home=home)
+                _emit_partial(
+                    bot,
+                    _so_far(),
+                    home=home,
+                    run_id=run_id,
+                    command=command,
+                )
         return True
 
     try:
@@ -299,7 +323,14 @@ def _collect_output(
         stop.set()
     output = b"".join(chunks).decode("utf-8", errors="replace")
     if bot is not None and output:
-        _emit_partial(bot, output, home=home, force=True)
+        _emit_partial(
+            bot,
+            output,
+            home=home,
+            force=True,
+            run_id=run_id,
+            command=command,
+        )
     code = proc.returncode
     if code is None:
         forced = True
@@ -372,6 +403,12 @@ def exec_command(
     timeout_s = max(1, min(timeout_s, _MAX_TIMEOUT))
 
     name = desk_svc.container_name(bot, home=home)
+    run_id = str(uuid.uuid4())
+    BUS.publish(
+        "terminal.started",
+        {"run_id": run_id, "command": command, "timeout": timeout_s},
+        bot=bot,
+    )
     # `timeout -k` kills the process inside the VM. Killing only the docker
     # client leaves that process running and the tool waiting on its pipe.
     cmd = [
@@ -411,7 +448,12 @@ def exec_command(
         _EXEC_PROCS[bot] = proc
     try:
         exit_code, output, forced = _collect_output(
-            proc, timeout_s, bot=bot, home=home
+            proc,
+            timeout_s,
+            bot=bot,
+            home=home,
+            run_id=run_id,
+            command=command,
         )
         with _EXEC_LOCK:
             stopped = bot in _EXEC_CANCELLED
@@ -433,4 +475,11 @@ def exec_command(
             _PARTIAL_LAST.pop(bot, None)
 
     output = output + _utc_date_note(command, home)
-    return append_log(bot, command, exit_code=exit_code, output=output, home=home)
+    return append_log(
+        bot,
+        command,
+        exit_code=exit_code,
+        output=output,
+        home=home,
+        run_id=run_id,
+    )
