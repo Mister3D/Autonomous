@@ -19,6 +19,10 @@ _SPIN_KEYS = (
     "spin_shell_total",
     "spin_aborted",
     "spin_vision_gated",
+    "spin_key_count",
+    "spin_key_gated",
+    "gui_launch_count",
+    "spin_hop_gated",
 )
 
 _VISION_TOOLS = frozenset({"vm_look", "vm_ground"})
@@ -33,6 +37,21 @@ _GATE_REFUSAL = (
     "finishing the task. Use this app's menus or keyboard (vm_key / vm_type), "
     "or vm_drag / vm_click once — or switch packaged app of the same kind. "
     "Do not call vm_look or vm_ground until after that action."
+)
+
+_KEY_GATE_REFUSAL = (
+    "HOST — vm_key is paused: too many keyboard chords without a stroke or "
+    "typed text. Focus the window (wmctrl -a), then one vm_click / vm_drag / "
+    "vm_type on the task surface. If a stroke already ran but nothing appeared, "
+    "focus then drag on the document/canvas (not chrome). Do not call vm_key "
+    "until after that action."
+)
+
+_HOP_GATE_REFUSAL = (
+    "HOST — desktop app launch (setsid) is blocked: you already hopped apps "
+    "for this task. Focus one open window (wmctrl -a), finish with menus / "
+    "vm_key / vm_drag / vm_click, then ONE vm_look. Do not install or "
+    "setsid-launch another desktop app of the same kind."
 )
 
 _HOST_KEEP_PREFIXES = (
@@ -125,6 +144,54 @@ def refuse_latched_vision(bot: str, tool_name: str) -> tuple[str | None, bool]:
     return None, False
 
 
+def refuse_latched_key(bot: str, tool_name: str) -> tuple[str | None, bool]:
+    """Soft-gate further ``vm_key`` after a keyboard flood without progress."""
+    if tool_name != "vm_key":
+        return None, False
+    with _lock:
+        slot = _latches.get(bot)
+        if not slot or not slot.get("spin_key_gated"):
+            return None, False
+        return _KEY_GATE_REFUSAL, False
+
+
+def refuse_latched_hop(
+    bot: str, tool_name: str, args: dict[str, Any] | None = None
+) -> tuple[str | None, bool]:
+    """Hard-refuse a 3rd ``setsid`` desktop launch after the anti-hop steer."""
+    if tool_name != "vm_terminal_exec":
+        return None, False
+    from autonomous.services.agent.steers import command_has_setsid_launch
+
+    command = str((args or {}).get("command") or "")
+    if not command_has_setsid_launch(command):
+        return None, False
+    with _lock:
+        slot = _latches.get(bot)
+        if not slot:
+            return None, False
+        # Gate after the 2nd launch (steer). Count alone covers a restored latch
+        # where the flag was set before this code existed.
+        gated = bool(slot.get("spin_hop_gated"))
+        launches = int(slot.get("gui_launch_count") or 0)
+        if not gated and launches < 2:
+            return None, False
+        return _HOP_GATE_REFUSAL, False
+
+
+def refuse_latched_tool(
+    bot: str, tool_name: str, args: dict[str, Any] | None = None
+) -> tuple[str | None, bool]:
+    """Refuse vision / key / hop tools when the matching latch gate is set."""
+    refusal, stop = refuse_latched_vision(bot, tool_name)
+    if refusal:
+        return refusal, stop
+    refusal, stop = refuse_latched_key(bot, tool_name)
+    if refusal:
+        return refusal, stop
+    return refuse_latched_hop(bot, tool_name, args)
+
+
 def note_vision_gate(bot: str, gated: bool) -> None:
     """Pause or reopen look/ground after the last spin steer / real progress."""
     with _lock:
@@ -133,3 +200,27 @@ def note_vision_gate(bot: str, gated: bool) -> None:
             slot["spin_vision_gated"] = True
         else:
             slot.pop("spin_vision_gated", None)
+
+
+def note_key_gate(bot: str, gated: bool) -> None:
+    """Pause or reopen vm_key after the last key-spin steer / real progress."""
+    with _lock:
+        slot = _latches.setdefault(bot, {})
+        if gated:
+            slot["spin_key_gated"] = True
+        else:
+            slot.pop("spin_key_gated", None)
+
+
+def note_hop_gate(bot: str, gated: bool, *, launches: int | None = None) -> None:
+    """Latch anti-hop so a GUARD resume cannot setsid-launch a third app."""
+    with _lock:
+        slot = _latches.setdefault(bot, {})
+        if launches is not None:
+            slot["gui_launch_count"] = int(launches)
+        if gated:
+            slot["spin_hop_gated"] = True
+        else:
+            slot.pop("spin_hop_gated", None)
+            if launches is None:
+                slot.pop("gui_launch_count", None)

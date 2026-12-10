@@ -2,7 +2,7 @@
 
 **Status**: in place (one-shot exec; interactive PTY = UI tab only)  
 **Key files**: `autonomous/services/terminal.py`, `autonomous/services/gui_input.py`, `autonomous/services/agent_runtime/tools.py`, `autonomous/pi_extensions/vm.ts`, `POST /bots/:name/terminal/exec`  
-**Last updated**: 2026-12-10 (`vm_key` chords Ctrl/Alt/Shift; anti-hop after second `setsid`; DIY mini-apps refused; verify strokes with vm_look)
+**Last updated**: 2026-12-10 (`vm_key` soft-gate without pointer progress; hard-refuse 3rd `setsid`; chords Ctrl/Alt/Shift; focus hint when strokes miss)
 
 ## User behaviour
 
@@ -35,7 +35,7 @@
 - Restart the Pi session after changing `vm.ts`. The refusal is in Python, so a description-only edit is not what blocks `xdotool`.
 - Do not treat every mention of `xdotool` as injection. `command -v xdotool`, `pgrep`, and `ps` must still reach the VM. `sudo apt-get install -y xdotool` must not: that install is how a run then flooded the desktop with `mousemove`. Unrelated installs (`curl`, a real application) still run.
 - A long streak of shells that **invoke** `xdotool`, `xte`, or `wmctrl` other than `-a` (including `sudo`, `timeout`, `bash -c`, and `$(…)`, whether the tool succeeds or errors) is a spin: steer at 4 and 6, then abort together with `vm_look` / `vm_ground` at 40. After the last look-spin steer, further looks are soft-gated until type/drag. `wmctrl -a` (focus a window) is not that spin. `echo` batches, `apt-get`, and `command -v xdotool` are not either. The look-loop steer names only `vm_key` / `vm_type` / `vm_drag` / `vm_click` and one screenshot — never « a different tool » or the shell. See [pi-agent.md](./pi-agent.md).
-- Failed `vm_ground` results nudge: menus / `vm_key` chords (`Ctrl+N`, `Alt+F`) — stay on the current app until one `vm_look` shows it cannot finish; then kill and switch once. A second successful `setsid` desktop launch in the same task gets an anti-hop APPROACH steer.
+- Failed `vm_ground` results nudge: menus / `vm_key` chords (`Ctrl+N`, `Alt+F`) — stay on the current app until one `vm_look` shows it cannot finish; then kill and switch once. A second successful `setsid` desktop launch in the same task gets an anti-hop APPROACH steer; a third `setsid` is refused (including after GUARD resume). A streak of `vm_key` without click/type/drag soft-gates further keys (same 4 / 6 family as look spin). `vm_drag` results remind to `wmctrl -a` + drag on the document/canvas if the stroke did not appear.
 
 ## Quick check
 

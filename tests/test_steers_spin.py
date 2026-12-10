@@ -408,7 +408,57 @@ def test_second_setsid_launch_steers_against_app_hop():
     text = _shell(state, "DISPLAY=:1 setsid gimp & sleep 2", code=0)
     assert text and "Stop hopping" in text
     assert state["gui_launch_count"] == 2
+    assert state.get("spin_hop_gated") is True
     _turn(state)
     # A real stroke clears the hop counter.
     assert _call(state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}) is None
     assert state.get("gui_launch_count") == 0
+    assert state.get("spin_hop_gated") is False
+
+
+def test_vm_key_flood_steers_and_soft_gates_without_pointer_progress():
+    state: dict = {}
+    switch = None
+    for i in range(4):
+        switch = _call(
+            state, "vm_key", {"key": "Alt+F"}, details={"ok": True}
+        )
+        _turn(state)
+    assert switch and "keyboard chords" in switch
+    assert "wmctrl -a" in switch
+    assert state["spin_key_count"] == 4
+    last = None
+    for _ in range(2):
+        last = _call(state, "vm_key", {"key": "Down"}, details={"ok": True})
+        _turn(state)
+    assert last and "Do NOT call vm_key" in last
+    assert state.get("spin_key_gated") is True
+    # Click clears the keyboard soft-gate; looks do not.
+    assert _look(state) is None
+    assert state.get("spin_key_gated") is True
+    assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
+    assert state.get("spin_key_gated") is False
+    assert state.get("spin_key_count") == 0
+
+
+def test_failed_vm_key_counts_toward_key_spin():
+    state: dict = {}
+    for _ in range(3):
+        # Fail-streak may steer early; key flood still increments.
+        _call(
+            state,
+            "vm_key",
+            {"key": "Alt+F"},
+            details={"ok": False},
+            is_error=True,
+        )
+        _turn(state)
+    text = _call(
+        state,
+        "vm_key",
+        {"key": "Alt+F"},
+        details={"ok": False},
+        is_error=True,
+    )
+    assert text and "keyboard chords" in text
+    assert state["spin_key_count"] == 4

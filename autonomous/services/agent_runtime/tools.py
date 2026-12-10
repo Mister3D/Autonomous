@@ -662,7 +662,9 @@ class ToolRunner:
         return text_result(
             f"Dragged ({data.get('x')},{data.get('y')}) → ({data.get('x2')},{data.get('y2')})."
             "\nNEXT: if this stroke was the task goal, call vm_look once to verify "
-            "colour and shape before claiming success."
+            "colour and shape before claiming success. "
+            "If the stroke did not appear, focus the target window (wmctrl -a) "
+            "and drag on the document/canvas area — not toolbar chrome."
             + page,
             {"ok": True, "x": data.get("x"), "y": data.get("y"), "x2": data.get("x2"), "y2": data.get("y2")},
         )

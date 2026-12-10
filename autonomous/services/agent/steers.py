@@ -94,10 +94,28 @@ _APPROACH_KEY_SWITCH_STEER = (
 
 _APPROACH_APP_HOP_STEER = (
     "APPROACH — you already launched more than one desktop app for this task.\n"
-    "Stop hopping. Kill overlapping windows of the same kind, focus one app, "
-    "finish the task there with menus/keyboard chords / vm_drag, then ONE "
-    "vm_look to verify before any further launch. Do not install/launch another "
-    "app of the same kind this turn."
+    "Stop hopping. Kill overlapping windows of the same kind, focus one app "
+    "(wmctrl -a), finish the task there with menus/keyboard chords / vm_drag, "
+    "then ONE vm_look to verify before any further launch. Do not install/launch "
+    "another app of the same kind this turn. A third setsid launch is refused."
+)
+
+# Keyboard flood without a stroke/type/click — same 4 / 6 family as look spin.
+# Bare chords (Alt+F loops, Escape thrash) burn the tool budget; soft-gate at LAST.
+_APPROACH_KEY_SPIN_STEER = (
+    "APPROACH — keyboard chords ({what}) ran {n} times without a pointer stroke "
+    "or typed text.\n"
+    "Stop flooding vm_key. Focus the window (wmctrl -a), then one vm_click / "
+    "vm_drag / vm_type on the task surface — or open a menu once and click the "
+    "item. If a stroke already ran but nothing appeared, focus then drag again "
+    "on the document/canvas (not chrome). Then take ONE vm_look. Do not launch "
+    "another app."
+)
+
+_APPROACH_KEY_SPIN_LAST_STEER = (
+    "APPROACH — keyboard chords ({what}) have now run {n} times without progress.\n"
+    "Do NOT call vm_key again this turn. Focus (wmctrl -a) if needed, then "
+    "vm_click, vm_drag, or vm_type once. Verify with ONE vm_look. Do not hop apps."
 )
 
 # Shell spin reuses the look thresholds. Only pointer-synthesis invocations
@@ -508,9 +526,18 @@ def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> Non
 
 # Desktop launches via ``setsid`` (tool text's standard GUI start). Counting
 # them is generic — any desk app — and caps thrashy app-hop without naming
-# paint/calc/… packages.
+# paint/calc/… packages. Steer at the 2nd launch; hard-refuse the 3rd.
 _SETSID_LAUNCH_RE = re.compile(r"\bsetsid\b", re.IGNORECASE)
 _GUI_LAUNCH_HOP_AT = 2
+_GUI_LAUNCH_HARD_AT = 3
+
+# A click or stroke/type clears a keyboard flood. Looks and bare keys do not.
+_KEY_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click"}
+
+
+def command_has_setsid_launch(command: str) -> bool:
+    """True when the shell string starts a desktop app via ``setsid``."""
+    return bool(_SETSID_LAUNCH_RE.search(str(command or "")))
 
 
 def _note_gui_app_launch(
@@ -519,9 +546,13 @@ def _note_gui_app_launch(
     *,
     details: dict[str, Any] | None,
 ) -> bool:
-    """Count successful ``setsid`` desktop launches; True when hop budget hits."""
+    """Count successful ``setsid`` desktop launches; True when hop steer is due.
+
+    Sets ``spin_hop_gated`` from the 2nd launch so a 3rd ``setsid`` is refused
+    (including after GUARD resume — the latch keeps the count).
+    """
     command = str((args or {}).get("command") or "")
-    if not _SETSID_LAUNCH_RE.search(command):
+    if not command_has_setsid_launch(command):
         return False
     try:
         exit_code = int((details or {}).get("exit_code") or 0)
@@ -531,7 +562,40 @@ def _note_gui_app_launch(
         return False
     n = int(state.get("gui_launch_count") or 0) + 1
     state["gui_launch_count"] = n
+    if n >= _GUI_LAUNCH_HOP_AT:
+        state["spin_hop_gated"] = True
     return n >= _GUI_LAUNCH_HOP_AT
+
+
+def _clear_key_spin(state: dict[str, Any], sent: dict[str, int]) -> None:
+    state["spin_key_count"] = 0
+    sent.pop("spin:key", None)
+    state["spin_key_gated"] = False
+
+
+def _note_key_spin(state: dict[str, Any], sent: dict[str, int]) -> str | None:
+    """Advance the keyboard flood streak; soft-gate further keys at LAST."""
+    spin_n = int(state.get("spin_key_count") or 0) + 1
+    state["spin_key_count"] = spin_n
+    if state.get("approach_steered_turn"):
+        return None
+    last_sent = int(sent.get("spin:key", 0) or 0)
+    if spin_n >= _SPIN_LAST_AT and last_sent < 2:
+        sent["spin:key"] = 2
+        state["approach_steered_turn"] = True
+        state["spin_key_gated"] = True
+        return _APPROACH_KEY_SPIN_LAST_STEER.format(what="vm_key", n=spin_n)
+    if spin_n >= _SPIN_SWITCH_AT and last_sent < 1:
+        sent["spin:key"] = 1
+        state["approach_steered_turn"] = True
+        return _APPROACH_KEY_SPIN_STEER.format(what="vm_key", n=spin_n)
+    return None
+
+
+def _clear_hop_budget(state: dict[str, Any], sent: dict[str, int]) -> None:
+    state["gui_launch_count"] = 0
+    state["spin_hop_gated"] = False
+    sent.pop("spin:hop", None)
 
 
 def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
@@ -652,11 +716,15 @@ def _approach_steer_for(
             sent.pop("spin:look", None)
             state["spin_vision_gated"] = False
             # A real stroke/type means the current app is workable — reset hop.
-            state["gui_launch_count"] = 0
-            sent.pop("spin:hop", None)
+            _clear_hop_budget(state, sent)
+        # Click / stroke / type clears a keyboard flood; looks do not.
+        if tool_name in _KEY_PROGRESS_TOOLS:
+            _clear_key_spin(state, sent)
         # vm_click clears a shell-pointer streak only. Looks stay counted.
         if tool_name in _SHELL_SPIN_PROGRESS_TOOLS:
             _clear_shell_spin_streak(state, sent)
+        if tool_name == "vm_key":
+            return _note_key_spin(state, sent)
         if tool_name == "vm_terminal_exec":
             if _note_pointer_shell(state, args):
                 shell_steer = _shell_spin_steer(state, sent)
@@ -678,6 +746,11 @@ def _approach_steer_for(
         spin_n = int(state.get("spin_look_count") or 0) + 1
         state["spin_look_count"] = spin_n
         state["spin_look_total"] = int(state.get("spin_look_total") or 0) + 1
+    # Failed chords still count toward the keyboard flood soft-gate.
+    if tool_name == "vm_key":
+        key_steer = _note_key_spin(state, sent)
+        if key_steer:
+            return key_steer
     noted_shell = tool_name == "vm_terminal_exec" and _note_pointer_shell(
         state, args
     )

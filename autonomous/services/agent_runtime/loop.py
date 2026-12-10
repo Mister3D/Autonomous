@@ -510,9 +510,9 @@ class AgentRuntime:
                     0,
                     True,
                 )
-            from autonomous.services.agent.spin_latch import refuse_latched_vision
+            from autonomous.services.agent.spin_latch import refuse_latched_tool
 
-            refusal, stop_run = refuse_latched_vision(self.bot, name)
+            refusal, stop_run = refuse_latched_tool(self.bot, name, args)
             if refusal:
                 if stop_run:
                     self.abort_event.set()

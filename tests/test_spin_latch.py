@@ -10,6 +10,11 @@ from autonomous.services.agent.events.session import RunSession
 from autonomous.services.agent.spin_latch import (
     apply_spin_latch_for_prompt,
     clear_spin_latch,
+    note_hop_gate,
+    note_key_gate,
+    refuse_latched_hop,
+    refuse_latched_key,
+    refuse_latched_tool,
     refuse_latched_vision,
     remember_spin_latch,
 )
@@ -187,6 +192,56 @@ def test_latched_vision_is_refused_before_execute(home, monkeypatch):
     assert "screen-reading ceiling" in blob
     text, stop = refuse_latched_vision(bot, "vm_click")
     assert text is None and stop is False
+    clear_spin_latch(bot)
+
+
+def test_latched_key_and_hop_are_refused(home):
+    bot = "spinkeyhop"
+    clear_spin_latch(bot)
+    note_key_gate(bot, True)
+    text, stop = refuse_latched_key(bot, "vm_key")
+    assert text and "vm_key is paused" in text and stop is False
+    assert refuse_latched_key(bot, "vm_click") == (None, False)
+    note_key_gate(bot, False)
+    assert refuse_latched_key(bot, "vm_key") == (None, False)
+
+    note_hop_gate(bot, True, launches=2)
+    text, stop = refuse_latched_hop(
+        bot, "vm_terminal_exec", {"command": "DISPLAY=:1 setsid gimp &"}
+    )
+    assert text and "setsid" in text.lower() and stop is False
+    # Focus and non-setsid shells stay allowed.
+    assert refuse_latched_hop(
+        bot, "vm_terminal_exec", {"command": "wmctrl -a GIMP"}
+    ) == (None, False)
+    assert refuse_latched_hop(
+        bot, "vm_terminal_exec", {"command": "echo hi"}
+    ) == (None, False)
+    # Combined helper covers both gates.
+    note_key_gate(bot, True)
+    key_text, _ = refuse_latched_tool(bot, "vm_key", {})
+    assert key_text and "vm_key is paused" in key_text
+    clear_spin_latch(bot)
+
+
+def test_hop_gate_survives_guard_resume(home):
+    bot = "spinhopguard"
+    clear_spin_latch(bot)
+    remember_spin_latch(
+        bot, {"gui_launch_count": 2, "spin_hop_gated": True, "spin_key_gated": True}
+    )
+    follow: dict = {}
+    apply_spin_latch_for_prompt(bot, "GUARD:CONTINUE", follow)
+    assert follow.get("spin_hop_gated") is True
+    assert follow.get("gui_launch_count") == 2
+    assert follow.get("spin_key_gated") is True
+    text, _ = refuse_latched_hop(
+        bot, "vm_terminal_exec", {"command": "setsid drawing &"}
+    )
+    assert text and "hopped" in text.lower()
+    fresh: dict = {}
+    apply_spin_latch_for_prompt(bot, "Draw a blue circle", fresh)
+    assert "spin_hop_gated" not in fresh
     clear_spin_latch(bot)
 
 
