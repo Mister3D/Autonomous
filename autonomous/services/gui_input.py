@@ -2,8 +2,8 @@
 
 Tool text already says not to drive the desktop from the shell. This is the
 execution check: ``xdotool``, ``ydotool``, and ``xte``, including common
-wrappers. Package installs and process checks that only mention those names
-still run.
+wrappers. Installing those injectors (and ``xvkbd``) with apt, dnf, yum,
+pacman, or pip is refused too. Process checks and unrelated installs still run.
 """
 
 from __future__ import annotations
@@ -11,12 +11,20 @@ from __future__ import annotations
 import re
 
 GUI_INPUT_BINS = frozenset({"xdotool", "ydotool", "xte"})
+# Package names a package manager must not install. ``xvkbd`` is not a shell
+# driver we execute-check; installing it is still a pointer/key injector.
+_INJECTOR_PKGS = frozenset({"xdotool", "ydotool", "xte", "xvkbd"})
+_PKG_INSTALLERS = frozenset(
+    {"apt", "apt-get", "dnf", "yum", "pacman", "pip", "pip3"}
+)
+_PACMAN_INSTALL = re.compile(r"^(?:-(?:S(?:y|u)*|U)|--sync|--upgrade)$")
 
 GUI_INPUT_REFUSAL = (
-    "Refused: this command drives the GUI with xdotool, ydotool, or xte "
-    "(including wrappers). Use vm_ground → vm_click / vm_drag / vm_type / vm_key. "
-    "vm_terminal_exec may install, launch, and check processes, but it must not "
-    "inject pointer or key events."
+    "Refused: this command drives the GUI with xdotool, ydotool, or xte, "
+    "or installs xdotool, ydotool, xte, or xvkbd (including wrappers). "
+    "Use vm_ground → vm_click / vm_drag / vm_type / vm_key. "
+    "Other package installs, launches, and process checks are fine. "
+    "Do not install or run a pointer or key injector."
 )
 
 _MENTION = re.compile(
@@ -180,6 +188,42 @@ def _statements_drive(
     return bool(statement) and _statement_drives(statement, subs, heredocs, depth)
 
 
+def _pkg_base(tok: str) -> str:
+    """Package name without path, version, or Debian architecture."""
+    name = tok.rsplit("/", 1)[-1]
+    name = name.split("=", 1)[0]
+    head, sep, tail = name.partition(":")
+    if sep and tail and re.fullmatch(r"[A-Za-z0-9_]+", tail):
+        name = head
+    return name.lower()
+
+
+def _args_install_injector(args: list[str], kind: str) -> bool:
+    """True when this package-manager argv installs a pointer injector."""
+    if kind == "pacman":
+        if not any(_PACMAN_INSTALL.fullmatch(a) for a in args):
+            return False
+    elif "install" not in args:
+        return False
+    for tok in args:
+        if tok.startswith("-") or tok in {"install"}:
+            continue
+        if _pkg_base(tok) in _INJECTOR_PKGS:
+            return True
+    return False
+
+
+def _module_pip_installs(tokens: list[str], i: int) -> bool:
+    """``python -m pip install xdotool`` is the same installer as ``pip``."""
+    rest = tokens[i + 1 :]
+    if "-m" not in rest:
+        return False
+    tail = rest[rest.index("-m") + 1 :]
+    if not tail or _bin_name(tail[0]) not in {"pip", "pip3"}:
+        return False
+    return _args_install_injector(tail[1:], "pip")
+
+
 def _statement_drives(
     tokens: list[str],
     subs: dict[str, str],
@@ -237,7 +281,11 @@ def _statement_drives(
             )
             continue
         if _is_interpreter(base):
+            if _PY.match(base) and _module_pip_installs(tokens, i):
+                return True
             return _interpreter_drives(tokens, i, subs, heredocs, depth)
+        if base in _PKG_INSTALLERS and _args_install_injector(tokens[i + 1 :], base):
+            return True
         return False
     return False
 

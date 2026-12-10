@@ -58,13 +58,36 @@ REFUSED = [
     "busybox sh -c 'xdotool click 1'",
     "bash -s <<< 'xdotool click 1'",
     "python3 - <<'PY'\nimport os\nos.system('xdotool click 1')\nPY",
+    "apt-get install xdotool",
+    "apt install -y xdotool",
+    "sudo apt-get install -y xdotool",
+    "sudo apt-get install -y xdotool ydotool xautomation",
+    "sudo apt-get install -y curl xdotool",
+    "apt-get -y install xvkbd",
+    "apt-get install xdotool:amd64",
+    "apt-get install xdotool=1:3",
+    "DEBIAN_FRONTEND=noninteractive apt-get install -y xdotool",
+    "dnf install -y ydotool",
+    "yum install xte",
+    "pacman -S xdotool",
+    "pacman -Syu xvkbd",
+    "pip install xdotool",
+    "pip3 install --user ydotool",
+    "python3 -m pip install xdotool",
+    "command -v xdotool || sudo apt-get install -y xdotool",
+    "bash -lc 'sudo apt-get install -y xdotool'",
 ]
 
 ALLOWED = [
     "sudo apt-get update",
-    "sudo apt-get install -y xdotool",
-    "sudo apt-get install -y xdotool ydotool xautomation",
+    "sudo apt-get install -y curl",
+    "sudo apt-get install -y libreoffice",
+    "apt-get remove xdotool",
+    "apt search xdotool",
     "apt-cache search xdotool",
+    "dnf search xdotool",
+    "pacman -Ss xdotool",
+    "pip show xdotool",
     "command -v xdotool",
     "command -V xdotool",
     "which xdotool",
@@ -81,12 +104,11 @@ ALLOWED = [
     'echo "do not use xdotool"',
     "DISPLAY=:1 setsid libreoffice --calc",
     "wmctrl -a Calculator",
-    "command -v xdotool || sudo apt-get install -y xdotool",
     "date",
     "uname -a",
     """python3 -c 'print("xdotool")'""",
     """python3 -c 'print("xdotool click 1")'""",
-    "bash -lc 'sudo apt-get install -y xdotool'",
+    "bash -lc 'sudo apt-get install -y curl'",
     "echo $(command -v xdotool)",
     "cat <<EOF\nxdotool click 1\nEOF",
     "ls /usr/bin/xdotool",
@@ -120,7 +142,8 @@ def test_catalogue_states_the_server_refusal():
     assert "ydotool" in desc
     assert "xte" in desc
     param = load_catalogue()["vm_terminal_exec"]["parameters"]["properties"]["command"]
-    assert "xte are refused" in param["description"]
+    assert "xvkbd are refused" in param["description"]
+    assert "apt/pip installs" in param["description"]
 
 
 def test_tool_refuses_without_calling_the_api():
@@ -140,7 +163,7 @@ def test_tool_refuses_without_calling_the_api():
     assert "vm_click" in text
 
 
-def test_tool_still_runs_an_install_that_names_xdotool():
+def test_tool_still_runs_an_unrelated_install():
     api = ToolApi(base="http://127.0.0.1:9", token="t", bot="b")
     seen: dict = {}
 
@@ -151,9 +174,9 @@ def test_tool_still_runs_an_install_that_names_xdotool():
 
     api.call = fake  # type: ignore[method-assign]
     out = ToolRunner(api).tool_vm_terminal_exec(
-        {"command": "sudo apt-get install -y xdotool"}
+        {"command": "sudo apt-get install -y curl"}
     )
-    assert seen["body"]["command"] == "sudo apt-get install -y xdotool"
+    assert seen["body"]["command"] == "sudo apt-get install -y curl"
     assert not out["details"].get("error")
     assert "exit_code=0" in out["content"][0]["text"]
 
@@ -176,10 +199,27 @@ def test_exec_refuses_xdotool_before_the_desk_wakes(home, monkeypatch):
     assert called == []
 
 
-def test_exec_install_naming_xdotool_is_not_refused(home):
+def test_exec_refuses_installing_xdotool_before_the_desk_wakes(home, monkeypatch):
+    from autonomous.services import desk as desk_svc
+
     bots_svc.create_bot("GuiApt", slug="guiapt", home=home)
+    called: list[str] = []
+
+    def boom(*_a, **_k):
+        called.append("wake")
+        raise AssertionError("desk should not wake")
+
+    monkeypatch.setattr(desk_svc, "ensure_awake_for_tool", boom)
     with pytest.raises(AutonomousError) as exc:
         term_svc.exec_command(
             "guiapt", "sudo apt-get install -y xdotool", home=home
         )
+    assert exc.value.code == "gui_input_refused"
+    assert called == []
+
+
+def test_exec_unrelated_install_still_reaches_the_desk(home):
+    bots_svc.create_bot("GuiCurl", slug="guicurl", home=home)
+    with pytest.raises(AutonomousError) as exc:
+        term_svc.exec_command("guicurl", "sudo apt-get install -y curl", home=home)
     assert exc.value.code == "no_capability"
