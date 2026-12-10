@@ -744,6 +744,11 @@ def write_text(
         content = ""
     if not isinstance(content, str):
         raise AutonomousError("content must be a string", code="validation_error")
+    from autonomous.services.diy_desktop import diy_desktop_refusal_for_content
+
+    diy = diy_desktop_refusal_for_content(content)
+    if diy:
+        raise AutonomousError(diy, code="diy_desktop_refused")
     encoded = content.encode("utf-8")
     if len(encoded) > MAX_TEXT_BYTES:
         raise AutonomousError(

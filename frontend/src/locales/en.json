@@ -182,6 +182,7 @@
   "chat.tokenUsageTip": "Tokens for this conversation\n↑ sent to the model (context): {in}\n↓ received (replies): {out}\nResets when you clear the chat.",
   "chat.toolArgs": "Arguments",
   "chat.toolResult": "Result",
+  "chat.toolResultLive": "Output (live)",
   "chat.toolNoDetail": "No details yet.",
   "chat.copyCode": "Copy code",
   "chat.copied": "Copied",

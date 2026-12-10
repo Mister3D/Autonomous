@@ -40,23 +40,24 @@ _APPROACH_LAST_AT = 4
 # Vision/read loops that "succeed" forever without progressing the task.
 _SPIN_TOOLS = frozenset({"vm_look", "vm_ground"})
 # Only these successes count as real GUI progress (clear the look streak).
-# Shell / click / screenshot between looks must NOT reset — models often
-# interleave `vm_terminal_exec` (xdotool, wmctrl…) and never trip the spin.
-# Ordinary shells (echo, apt, …) do not clear it either.
+# Shell / click / screenshot / lone Escape-Return between looks must NOT
+# reset — models often interleave keys (dismiss dialog) or xdotool and never
+# trip the spin. Typing text or a drag is real progress; a bare vm_key is not.
 _SPIN_PROGRESS_TOOLS = frozenset(
     {
         "vm_type",
-        "vm_key",
         "vm_hotkey",
         "vm_clipboard_paste",
         "vm_drag",
     }
 )
-# A click is real pointer progress for a shell-pointer streak, not for looks:
-# look/click loops still have to hit the vision ceiling.
-_SHELL_SPIN_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click"}
-_SPIN_SWITCH_AT = 8
-_SPIN_LAST_AT = 16
+# A click or named key is real pointer progress for a shell-pointer streak,
+# not for looks: look/click/Escape loops still have to hit the vision ceiling.
+_SHELL_SPIN_PROGRESS_TOOLS = _SPIN_PROGRESS_TOOLS | {"vm_click", "vm_key"}
+# Steer early: GUI palette hunts burn the MCT tool budget before a late
+# app switch. Soft-gate further looks at LAST. Abort stays at 40.
+_SPIN_SWITCH_AT = 4
+_SPIN_LAST_AT = 6
 # Shared ceiling for this run (typing does not clear it): vm_look/vm_ground
 # plus pointer-synthesis shells. Alternating the two cannot stay under a
 # separate cap forever. Ordinary vm_terminal_exec batches are not included,
@@ -66,17 +67,37 @@ _SPIN_ABORT_AT = 40
 _APPROACH_SPIN_STEER = (
     "APPROACH — screen reading ({what}) ran {n} times without finishing the task.\n"
     "Stop another vm_look or vm_ground. "
-    "Use vm_key, vm_type, vm_drag, or vm_click, "
-    "then take ONE screenshot and answer the user. "
+    "Prefer this app's menus or keyboard chords (vm_key Ctrl+… / Alt+…, or "
+    "vm_type), or one vm_drag / vm_click on a control you already located. "
+    "Do not launch another desktop app yet — finish or verify on the current one. "
+    "Then take ONE screenshot and continue the task (do not stop early). "
     "In one sentence, tell the user what you change. Do not ask permission."
 )
 
 _APPROACH_SPIN_LAST_STEER = (
     "APPROACH — screen reading ({what}) has now run {n} times.\n"
     "Do NOT call vm_look or vm_ground again this turn. "
-    "Use vm_key, vm_type, vm_drag, or vm_click once, "
-    "then take ONE screenshot and answer the user. "
+    "One menu/keyboard chord or pointer action on the current app. Only if a "
+    "vm_look already showed that UI cannot finish the task, kill it and switch "
+    "once to another packaged desktop app of the same kind — then take ONE "
+    "screenshot and continue (do not stop early; do not hop again). "
     "In one sentence say what you change."
+)
+
+_APPROACH_KEY_SWITCH_STEER = (
+    "APPROACH — {what} failed {n} times in a row. Stop repeating that exact key.\n"
+    "Use a different chord (Ctrl+N, Alt+F, …), click the menu with vm_ground → "
+    "vm_click, or type with vm_type — stay on the current desktop app. "
+    "Do not launch another app of the same kind yet. In one sentence, tell the "
+    "user what failed and what you try next."
+)
+
+_APPROACH_APP_HOP_STEER = (
+    "APPROACH — you already launched more than one desktop app for this task.\n"
+    "Stop hopping. Kill overlapping windows of the same kind, focus one app, "
+    "finish the task there with menus/keyboard chords / vm_drag, then ONE "
+    "vm_look to verify before any further launch. Do not install/launch another "
+    "app of the same kind this turn."
 )
 
 # Shell spin reuses the look thresholds. Only pointer-synthesis invocations
@@ -485,6 +506,34 @@ def _clear_shell_spin_streak(state: dict[str, Any], sent: dict[str, int]) -> Non
     sent.pop("spin:shell", None)
 
 
+# Desktop launches via ``setsid`` (tool text's standard GUI start). Counting
+# them is generic — any desk app — and caps thrashy app-hop without naming
+# paint/calc/… packages.
+_SETSID_LAUNCH_RE = re.compile(r"\bsetsid\b", re.IGNORECASE)
+_GUI_LAUNCH_HOP_AT = 2
+
+
+def _note_gui_app_launch(
+    state: dict[str, Any],
+    args: dict[str, Any] | None,
+    *,
+    details: dict[str, Any] | None,
+) -> bool:
+    """Count successful ``setsid`` desktop launches; True when hop budget hits."""
+    command = str((args or {}).get("command") or "")
+    if not _SETSID_LAUNCH_RE.search(command):
+        return False
+    try:
+        exit_code = int((details or {}).get("exit_code") or 0)
+    except (TypeError, ValueError):
+        exit_code = 0
+    if exit_code != 0:
+        return False
+    n = int(state.get("gui_launch_count") or 0) + 1
+    state["gui_launch_count"] = n
+    return n >= _GUI_LAUNCH_HOP_AT
+
+
 def _note_pointer_shell(state: dict[str, Any], args: dict[str, Any] | None) -> bool:
     command = str((args or {}).get("command") or "")
     if not _command_invokes_pointer_synth(command):
@@ -585,6 +634,9 @@ def _approach_steer_for(
             if spin_n >= _SPIN_LAST_AT and last_sent < 2:
                 sent["spin:look"] = 2
                 state["approach_steered_turn"] = True
+                # Pause further looks until type/drag — Escape/look loops
+                # otherwise burn the tool budget past the soft gate.
+                state["spin_vision_gated"] = True
                 return _APPROACH_SPIN_LAST_STEER.format(
                     what="vm_look/vm_ground", n=spin_n
                 )
@@ -598,13 +650,26 @@ def _approach_steer_for(
         if tool_name in _SPIN_PROGRESS_TOOLS:
             state["spin_look_count"] = 0
             sent.pop("spin:look", None)
+            state["spin_vision_gated"] = False
+            # A real stroke/type means the current app is workable — reset hop.
+            state["gui_launch_count"] = 0
+            sent.pop("spin:hop", None)
         # vm_click clears a shell-pointer streak only. Looks stay counted.
         if tool_name in _SHELL_SPIN_PROGRESS_TOOLS:
             _clear_shell_spin_streak(state, sent)
-        if tool_name == "vm_terminal_exec" and _note_pointer_shell(state, args):
-            shell_steer = _shell_spin_steer(state, sent)
-            if shell_steer:
-                return shell_steer
+        if tool_name == "vm_terminal_exec":
+            if _note_pointer_shell(state, args):
+                shell_steer = _shell_spin_steer(state, sent)
+                if shell_steer:
+                    return shell_steer
+            if (
+                _note_gui_app_launch(state, args, details=details)
+                and int(sent.get("spin:hop", 0) or 0) < 1
+                and not state.get("approach_steered_turn")
+            ):
+                sent["spin:hop"] = 1
+                state["approach_steered_turn"] = True
+                return _APPROACH_APP_HOP_STEER
         return None
     # Failures of look/ground still advance the spin streak (failed reads
     # are the same loop). Other tool failures keep the look count.

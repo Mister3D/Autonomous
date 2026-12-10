@@ -9,7 +9,7 @@
 - `autonomous/wsproxy.py` (WS → websockify)
 - `docker/desktop/*`
 
-**Last updated**: 2026-11-16 (desk authorization waits indefinitely and blocks the composer)
+**Last updated**: 2026-12-10 (`vm_key` / desk RFB worker accepts Ctrl/Alt/Shift chords)
 
 ## User behaviour
 

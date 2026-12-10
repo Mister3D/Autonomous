@@ -18,6 +18,7 @@ _SPIN_KEYS = (
     "spin_shell_count",
     "spin_shell_total",
     "spin_aborted",
+    "spin_vision_gated",
 )
 
 _VISION_TOOLS = frozenset({"vm_look", "vm_ground"})
@@ -25,6 +26,14 @@ _VISION_TOOLS = frozenset({"vm_look", "vm_ground"})
 # enough for the model to answer; more than that aborts without another
 # finish-after-abort run.
 _BLOCK_ABORT_AT = 3
+# After the last look-spin steer, further looks are refused until a real
+# progress tool runs — otherwise Escape/look loops burn the tool budget.
+_GATE_REFUSAL = (
+    "HOST — vm_look and vm_ground are paused: too many screen reads without "
+    "finishing the task. Use this app's menus or keyboard (vm_key / vm_type), "
+    "or vm_drag / vm_click once — or switch packaged app of the same kind. "
+    "Do not call vm_look or vm_ground until after that action."
+)
 
 _HOST_KEEP_PREFIXES = (
     "HOST —",
@@ -89,23 +98,38 @@ def note_spin_finish_kicked(bot: str) -> None:
 
 
 def refuse_latched_vision(bot: str, tool_name: str) -> tuple[str | None, bool]:
-    """Block ``vm_look`` / ``vm_ground`` after the ceiling.
+    """Block ``vm_look`` / ``vm_ground`` after the ceiling or the soft gate.
 
     Returns ``(error_text, abort_run)``. ``abort_run`` is set only after
     repeated blocked calls so the model can still answer once it sees the error.
+    Soft gate (``spin_vision_gated``) refuses looks without aborting the run.
     """
     if tool_name not in _VISION_TOOLS:
         return None, False
     with _lock:
         slot = _latches.get(bot)
-        if not slot or not slot.get("spin_aborted"):
+        if not slot:
             return None, False
-        count = int(slot.get("blocked_vision") or 0) + 1
-        slot["blocked_vision"] = count
-    text = (
-        "HOST — vm_look and vm_ground are blocked for the rest of this task: "
-        "the screen-reading ceiling was already reached. Answer the user now. "
-        "You may use vm_type, vm_key, vm_click, vm_drag, or one vm_screenshot. "
-        "Do not call vm_look or vm_ground again."
-    )
-    return text, count >= _BLOCK_ABORT_AT
+        if slot.get("spin_aborted"):
+            count = int(slot.get("blocked_vision") or 0) + 1
+            slot["blocked_vision"] = count
+            text = (
+                "HOST — vm_look and vm_ground are blocked for the rest of this task: "
+                "the screen-reading ceiling was already reached. Answer the user now. "
+                "You may use vm_type, vm_key, vm_click, vm_drag, or one vm_screenshot. "
+                "Do not call vm_look or vm_ground again."
+            )
+            return text, count >= _BLOCK_ABORT_AT
+        if slot.get("spin_vision_gated"):
+            return _GATE_REFUSAL, False
+    return None, False
+
+
+def note_vision_gate(bot: str, gated: bool) -> None:
+    """Pause or reopen look/ground after the last spin steer / real progress."""
+    with _lock:
+        slot = _latches.setdefault(bot, {})
+        if gated:
+            slot["spin_vision_gated"] = True
+        else:
+            slot.pop("spin_vision_gated", None)

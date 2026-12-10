@@ -152,8 +152,25 @@ def _parse_file(text: str) -> list[dict[str, Any]]:
     return tools
 
 
-@lru_cache(maxsize=1)
-def load_catalogue() -> dict[str, dict[str, Any]]:
+def _catalogue_stamp() -> tuple[tuple[str, int, int], ...]:
+    """Mtimes of extension sources — busts the cache when ``*.ts`` change."""
+    if not _EXT_DIR.is_dir():
+        return ()
+    stamp: list[tuple[str, int, int]] = []
+    for path in sorted(_EXT_DIR.glob("*.ts")):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        stamp.append((path.name, int(st.st_mtime_ns), int(st.st_size)))
+    return tuple(stamp)
+
+
+@lru_cache(maxsize=4)
+def _load_catalogue_cached(
+    stamp: tuple[tuple[str, int, int], ...],
+) -> dict[str, dict[str, Any]]:
+    del stamp  # key only — always read current files
     found: dict[str, dict[str, Any]] = {}
     if not _EXT_DIR.is_dir():
         return found
@@ -165,6 +182,15 @@ def load_catalogue() -> dict[str, dict[str, Any]]:
         for tool in _parse_file(text):
             found[tool["name"]] = tool
     return found
+
+
+def load_catalogue() -> dict[str, dict[str, Any]]:
+    """Tool name → description/schema from ``pi_extensions/*.ts``.
+
+    Re-reads when any extension file changes (mtime/size). Without that, a
+    long-lived ``serve --dev`` kept stale tool text after editing ``*.ts``.
+    """
+    return _load_catalogue_cached(_catalogue_stamp())
 
 
 def openai_tools(extra: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:

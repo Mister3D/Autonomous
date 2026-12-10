@@ -182,6 +182,7 @@
   "chat.tokenUsageTip": "Tokens de cette conversation\n↑ envoyés au modèle (contexte) : {in}\n↓ reçus (réponses) : {out}\nRemis à zéro si tu effaces le chat.",
   "chat.toolArgs": "Arguments",
   "chat.toolResult": "Résultat",
+  "chat.toolResultLive": "Sortie (en direct)",
   "chat.toolNoDetail": "Pas encore de détail.",
   "chat.copyCode": "Copier le code",
   "chat.copied": "Copié",

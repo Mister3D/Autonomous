@@ -2,7 +2,7 @@
 
 Procedure for a **Cursor session** that replays (or archives) a battery of manual / MCT scenarios against a local instance.
 
-Product docs entry: [`docs/README.md`](../docs/README.md). Scenario catalogue: [`docs/manual-chat-tests.md`](../docs/manual-chat-tests.md). PDF export: [`docs/features/chat-export-pdf.md`](../docs/features/chat-export-pdf.md).
+Product docs entry: [`docs/README.md`](../docs/README.md). Scenario catalogue: [`docs/manual-chat-tests.md`](../docs/manual-chat-tests.md). **Standard MCT launcher** (fix-loop / streak / hard-stop): [`docs/manual-chat-tests-runner.md`](../docs/manual-chat-tests-runner.md). PDF export: [`docs/features/chat-export-pdf.md`](../docs/features/chat-export-pdf.md).
 
 Campaign folders under `bench/` are **local only** (gitignored). Tracked: this README, [`soft_pass.py`](./soft_pass.py) (hard Pass checks), [`run_campaign.py`](./run_campaign.py), and [`mct_support.py`](./mct_support.py) (prompts from the manual + desk auto-allow).
 
@@ -27,11 +27,12 @@ bench/
 
 ### 1. One bot at a time
 
-Run scenarios **sequentially** (one bot / one scenario, wait for idle or timeout, then the next).
+Run scenarios **sequentially** (one bot / one scenario, wait for idle **or** hard-stop, then the next).
 
 - No parallelism across bots: desks, LLM gate, steers and VMs interfere otherwise.
 - **Wall times** are only reliable / comparable across campaigns when a single bot runs: otherwise LLM / CPU / desk contention skews durations.
-- Create the bot → grant desk / vault if needed → post the prompt → wait until done → **only then** start the next scenario.
+- Create the bot → grant desk / vault if needed → post the prompt → poll live (~3 s) wall + tool count → **only then** start the next scenario.
+- Hard-stop (same gravity): `max_wall_s` **or** `max_tool_calls` from `mct_support.limits_for` → `POST /bots/:name/stop` + FAIL (`notes`/`stop_reason` = `timeout` | `max_tools`). See [`docs/manual-chat-tests-runner.md`](../docs/manual-chat-tests-runner.md).
 - Do not destroy bots at the end of the campaign (see §3).
 
 ### 2. PDF export per bot

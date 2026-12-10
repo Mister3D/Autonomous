@@ -67,6 +67,11 @@
         </button>
         <span v-if="livePreview.hint" class="tool-live-hint">{{ livePreview.hint }}</span>
       </div>
+      <pre
+        v-if="livePreview.output"
+        class="tool-live-out"
+        aria-live="polite"
+      >{{ livePreview.output }}</pre>
     </div>
 
     <!-- Desk captures: live folded preview only. Once the group is sealed the
@@ -241,13 +246,23 @@
               />
             </svg>
           </div>
+          <!-- Live shell stdout while the command is still running (no need to expand). -->
+          <pre
+            v-if="isRunning(m) && isTerminalTool(m) && resultText(m) && !expanded[m.id]"
+            class="tool-row-live-out"
+            aria-live="polite"
+          >{{ resultText(m) }}</pre>
           <div v-if="expanded[m.id]" class="tool-row-body">
             <div v-if="argsText(m)" class="tool-section">
               <span class="tool-section-label">{{ t("chat.toolArgs") }}</span>
               <pre>{{ argsText(m) }}</pre>
             </div>
             <div v-if="resultText(m)" class="tool-section">
-              <span class="tool-section-label">{{ t("chat.toolResult") }}</span>
+              <span class="tool-section-label">{{
+                isRunning(m) && isTerminalTool(m)
+                  ? t("chat.toolResultLive")
+                  : t("chat.toolResult")
+              }}</span>
               <pre>{{ resultText(m) }}</pre>
             </div>
             <!-- vm_ground : capture + croix sous l’outil déplié.
@@ -888,6 +903,8 @@ const livePreview = computed(() => {
   const active = isRunning(m);
   if (props.sealed && !active) return null;
   void nowMs.value;
+  const out =
+    active && isTerminalTool(m) ? tailLiveOutput(resultText(m)) : "";
   return {
     name: m.meta?.tool_name || t("chat.tool"),
     status: statusLabel(m),
@@ -895,8 +912,25 @@ const livePreview = computed(() => {
     duration: toolDurationLabel(m),
     timedOut: isTimedOut(m),
     running: active,
+    output: out,
   };
 });
+
+function isTerminalTool(m) {
+  return m?.meta?.tool_name === "vm_terminal_exec";
+}
+
+/** Last lines of a still-running shell, for the folded live strip. */
+function tailLiveOutput(text, maxLines = 12, maxChars = 2400) {
+  const raw = String(text || "").replace(/\s+$/, "");
+  if (!raw) return "";
+  const lines = raw.split("\n");
+  const sliced = lines.length > maxLines ? lines.slice(-maxLines) : lines;
+  let out = sliced.join("\n");
+  if (out.length > maxChars) out = "…\n" + out.slice(-maxChars);
+  else if (lines.length > maxLines) out = "…\n" + out;
+  return out;
+}
 
 function clearExpanded() {
   for (const key of Object.keys(expanded)) delete expanded[key];

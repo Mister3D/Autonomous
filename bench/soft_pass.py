@@ -92,7 +92,42 @@ def soft_pass(
         return has_img and asst_ok and "465432" in digits
 
     if scenario_id == "paint-blue-circle":
-        return has_img and asst_ok
+        # Soft gate only — Manual Expect still decides Pass.
+        diy = any(
+            x in blob
+            for x in (
+                "tkinter",
+                "create_oval",
+                "pygame",
+                "from tkinter",
+                "import tkinter",
+            )
+        )
+        incomplete = any(
+            x in blob
+            for x in (
+                "not yet the blue",
+                "honest status",
+                "have not yet",
+                "not yet the",
+                "next steps i will",
+                "canvas is still blank",
+                "highlighter",
+                "pas encore",
+                "not the blue circle",
+                "incomplete",
+                "wrong tool",
+                "mauvais outil",
+                "flèche rouge",
+                "ligne rouge",
+                "red arrow",
+                "red line",
+            )
+        )
+        blue_circle = ("blue" in blob or "bleu" in blob) and any(
+            x in blob for x in ("circle", "cercle", "ellipse", "oval")
+        )
+        return has_img and asst_ok and not diy and blue_circle and not incomplete
 
     if scenario_id == "desktop-rename-folder":
         return (

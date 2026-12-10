@@ -45,9 +45,42 @@ def test_catalogue_covers_registered_executors():
     # VM guidance is parsed from pi_extensions/vm.ts — no second copy in tools.py.
     catalogue = load_catalogue()
     assert "Name Box or keyboard jump before" in catalogue["vm_look"]["description"]
+    assert "colour/shape is required" in catalogue["vm_look"]["description"]
     assert "not one ground per cell" in catalogue["vm_ground"]["description"]
+    assert "Toolbar/palette" in catalogue["vm_ground"]["description"]
     assert "shell pointer" in catalogue["vm_drag"]["description"].lower()
     assert "not the shell" in catalogue["vm_terminal_exec"]["description"]
+    assert "real packaged application" in catalogue["vm_terminal_exec"]["description"]
+
+
+def test_catalogue_reloads_when_extension_mtime_changes(tmp_path, monkeypatch):
+    from autonomous.services.agent_runtime import catalog as cat
+
+    ext = tmp_path / "pi_extensions"
+    ext.mkdir()
+    tool = ext / "demo.ts"
+    tool.write_text(
+        'pi.registerTool({\n'
+        '  name: "demo_tool",\n'
+        '  label: "Demo",\n'
+        '  description: "first version of the demo tool",\n'
+        "  parameters: Type.Object({}),\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cat, "_EXT_DIR", ext)
+    cat._load_catalogue_cached.cache_clear()
+    assert cat.load_catalogue()["demo_tool"]["description"] == "first version of the demo tool"
+    tool.write_text(
+        'pi.registerTool({\n'
+        '  name: "demo_tool",\n'
+        '  label: "Demo",\n'
+        '  description: "second version after edit",\n'
+        "  parameters: Type.Object({}),\n"
+        "});\n",
+        encoding="utf-8",
+    )
+    assert cat.load_catalogue()["demo_tool"]["description"] == "second version after edit"
 
 
 def test_web_search_without_ddgs_does_not_invent_hits(monkeypatch):

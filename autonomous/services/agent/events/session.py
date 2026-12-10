@@ -27,7 +27,7 @@ from autonomous.services.agent.guard.gate import (
 )
 from autonomous.services.agent.guard.phase import RunPhase
 from autonomous.services.agent.slot import touch_run_progress
-from autonomous.services.agent.spin_latch import remember_spin_latch
+from autonomous.services.agent.spin_latch import note_vision_gate, remember_spin_latch
 from autonomous.services.agent.steers import (
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
@@ -96,13 +96,26 @@ _VISION_FAIL_LAST = (
 
 
 def _rewrite_vision_failure_steer(tool_name: str, steer: str | None) -> str | None:
-    """Keep a failed look/ground on GUI tools.
+    """Keep a failed look/ground/key on GUI tools.
 
     The generic switch steer says « less conventional method », which models
-    read as a shell pointer. Spin steers (the success-path look loop) are left
-    unchanged.
+    read as a shell pointer or an app hop. Spin steers (the success-path look
+    loop) are left unchanged. Failed ``vm_key`` stays on chords/menus.
     """
-    if not steer or tool_name not in ("vm_look", "vm_ground"):
+    if not steer:
+        return steer
+    if tool_name == "vm_key" and "less conventional" in steer:
+        from autonomous.services.agent.steers import _APPROACH_KEY_SWITCH_STEER
+
+        marker = "failed "
+        start = steer.find(marker)
+        if start < 0:
+            return steer
+        n = steer[start + len(marker) :].split(" ", 1)[0]
+        if not n.isdigit():
+            return steer
+        return _APPROACH_KEY_SWITCH_STEER.format(what=tool_name, n=n)
+    if tool_name not in ("vm_look", "vm_ground"):
         return steer
     last = "ONE inventive attempt" in steer
     switch = "less conventional" in steer
@@ -654,6 +667,8 @@ class RunSession:
             if approach_steer:
                 # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
                 _async_steer(self.bot, approach_steer)
+            # Soft look-gate after the last spin steer; cleared on type/drag.
+            note_vision_gate(self.bot, bool(self.ctx.get("spin_vision_gated")))
             if spin_should_abort(self.ctx) and not self.ctx.get("spin_aborted"):
                 # Look/ground and pointer-shell share one ceiling — stop the
                 # run so a vision or xdotool loop cannot keep the bot busy.

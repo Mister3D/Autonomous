@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming, tools, sessions, compaction — no Pi process)  
 **Key files**: `autonomous/services/agent_runtime/` (loop, tools, session JSONL, compaction, web search), `autonomous/services/pi_rpc.py` (session table the rest of the host still calls), `autonomous/services/agent/` (run lifecycle, guard, steers), `autonomous/pi_extensions/*.ts` (tool **descriptions** only — not executed)  
-**Last updated**: 2026-12-10 (spin ceiling survives host follow-ups; `vm_terminal_exec` refuses xdotool, ydotool, and xte)
+**Last updated**: 2026-12-10 (tool catalogue reloads when `pi_extensions/*.ts` change; DIY desktop mini-apps refused)
 
 The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`. Product behaviour of the thread (bubbles, tool groups, guard, steers, thinking, stop, queue) is unchanged and still described in detail in [pi-agent.md](./pi-agent.md) where that note talks about the UI. This note is the runtime.
 
@@ -20,7 +20,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 
 - `PiRpcSession` is the same object `MANAGER` already drives (`prompt`, `steer`, `abort`, `set_model`, `set_thinking_level`). `prompt()` still returns an ACK immediately (`timeout` default `None`); the turn then emits the existing events (`message_update`, `message_end`, `tool_execution_*`, `compaction_*`, `agent_settled`).
 - LLM: `POST {baseUrl}/chat/completions` with `stream: true`, tools, and `parallel_tool_calls: true`. Base URL, key, context window, and max tokens come from `~/.pi/agent/models.json` (Settings → LLM). No `pi --list-models`. `GET /pi/status` is ready when that file lists at least one model (`version: builtin`).
-- Tools call the same HTTP API the TypeScript extensions called (`Authorization: Bearer abt_…`, `AUTONOMOUS_API_BASE`). Descriptions are parsed from `pi_extensions/*.ts` (`load_catalogue`) so the model and the prompt-architecture tests see the same sentences. There is no second copy in `tools.py`. Execute functions are Python (`agent_runtime/tools.py`). `batch_sequential` forces that response to run one tool after another.
+- Tools call the same HTTP API the TypeScript extensions called (`Authorization: Bearer abt_…`, `AUTONOMOUS_API_BASE`). Descriptions are parsed from `pi_extensions/*.ts` (`load_catalogue`) so the model and the prompt-architecture tests see the same sentences. There is no second copy in `tools.py`. Execute functions are Python (`agent_runtime/tools.py`). `batch_sequential` forces that response to run one tool after another. `load_catalogue` keys on extension mtime/size so a long-lived `serve --dev` picks up `*.ts` edits without a full restart (the old `lru_cache(maxsize=1)` kept stale tool text).
 - Before each provider call: vision cap (newest N images), llm-turn trace file + `open_turn`, heavy/parallel gate (fail open after 20 s).
 - System prompt is frozen on the first session start (`_BASE_SYSTEM_PROMPT` + `build_append_system_prompt`) and stored in the JSONL meta line.
 

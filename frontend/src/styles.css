@@ -5554,13 +5554,41 @@ button.msg-queued-action:disabled {
   gap: 0.35rem;
 }
 
-/* Compact live line — fixed height so rapid tool spam does not reflow the thread. */
+/* Compact live line — fixed height so rapid tool spam does not reflow the thread.
+   When a shell streams stdout, the strip grows enough to show the live pre. */
 .tool-group.live .tool-group-live-compact {
   min-height: 2.6rem;
   max-height: 2.6rem;
   overflow: hidden;
   contain: layout paint;
   box-sizing: border-box;
+}
+
+.tool-group.live .tool-group-live-compact:has(.tool-live-out) {
+  max-height: 14rem;
+  overflow: auto;
+  contain: none;
+}
+
+.tool-live-out,
+.tool-row-live-out {
+  margin: 0.15rem 0 0;
+  padding: 0.45rem 0.55rem;
+  max-height: 11rem;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, #2f6fed 22%, var(--line, #e5e5ea));
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.tool-row-live-out {
+  margin: 0.35rem 0.55rem 0.45rem;
 }
 
 .tool-group-live.grounding {

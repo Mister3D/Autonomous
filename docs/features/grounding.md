@@ -2,7 +2,7 @@
 
 **Status**: in place (localisation only — no click)  
 **Key files**: `autonomous/services/grounding{,_image,_parse}.py`, `POST /bots/:name/screen/ground`, `vm_ground` (`pi_extensions/vm.ts`), `grounding.md`  
-**Last updated**: 2026-12-10 (spreadsheet Name Box before look loops; canvas is vm_ground + vm_drag, never a shell pointer)
+**Last updated**: 2026-12-10 (toolbar: after two uncertain grounds, menus/vm_key chords; hop only after verifying look; verify strokes with one vm_look)
 
 ## User behaviour
 

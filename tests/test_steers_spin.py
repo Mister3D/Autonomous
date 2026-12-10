@@ -113,11 +113,11 @@ def test_varying_successful_xdotool_steers_then_aborts():
         if text:
             seen.append((i, text))
         _turn(state)
-    assert [n for n, _ in seen] == [8, 16]
+    assert [n for n, _ in seen] == [4, 6]
     assert "pointer synthesis" in seen[0][1]
-    assert "ran 8 times" in seen[0][1]
+    assert "ran 4 times" in seen[0][1]
     assert "Do not ask permission" in seen[0][1]
-    assert "has now run 16 times" in seen[1][1]
+    assert "has now run 6 times" in seen[1][1]
     assert "Do NOT call vm_terminal_exec" in seen[1][1]
     assert all("failed" not in text for _, text in seen)
     assert spin_should_abort(state)
@@ -146,7 +146,9 @@ def test_identical_failing_xdotool_steers_on_the_command_then_aborts():
         _turn(state)
     assert steers[0][0] == 2
     assert "failed 2 times" in steers[0][1]
-    assert any("pointer synthesis" in text and n == 8 for n, text in steers)
+    # Fail steers own turns 2 and 4; shell-spin last lands on 6 once approach
+    # levels are exhausted for that identical command.
+    assert any("pointer synthesis" in text and n == 6 for n, text in steers)
     assert spin_should_abort(state)
 
 
@@ -197,14 +199,14 @@ def test_non_invocations_do_not_abort_when_repeated(command):
 
 def test_echo_between_xdotool_does_not_reset_the_shell_streak():
     state: dict = {}
-    for i in range(7):
+    for i in range(3):
         assert _shell(state, f"xdotool mousemove {i} 1", code=0) is None
         _turn(state)
     assert _shell(state, "echo 4", code=0) is None
     _turn(state)
     text = _shell(state, "xdotool mousemove 8 1", code=0)
-    assert text and "ran 8 times" in text
-    assert state["spin_shell_count"] == 8
+    assert text and "ran 4 times" in text
+    assert state["spin_shell_count"] == 4
 
 
 def test_wmctrl_activate_does_not_spin():
@@ -219,36 +221,38 @@ def test_wmctrl_activate_does_not_spin():
 def test_look_spin_steer_names_pointer_tools_only():
     state: dict = {}
     switch = None
-    for _ in range(8):
+    for _ in range(4):
         switch = _look(state)
         _turn(state)
     assert switch
     for name in ("vm_key", "vm_type", "vm_drag", "vm_click"):
         assert name in switch
     assert "ONE screenshot" in switch
-    assert "answer the user" in switch
+    assert "continue the task" in switch
+    assert "menus or keyboard" in switch.lower() or "keyboard chord" in switch.lower()
+    assert "do not launch another desktop app" in switch.lower()
     lowered = switch.lower()
     assert "different tool" not in lowered
     assert "shell" not in lowered
     assert "xdotool" not in lowered
-    assert "keyboard" not in lowered
     last = None
-    for _ in range(8):
+    for _ in range(2):
         last = _look(state)
         _turn(state)
     assert last
     assert "ONE screenshot" in last
-    assert "vm_key" in last and "vm_click" in last
+    assert "vm_key" in last or "keyboard" in last.lower()
     assert "Do NOT call vm_look" in last
+    assert "switch once" in last.lower() or "packaged" in last.lower()
     last_l = last.lower()
     assert "different tool" not in last_l
     assert "shell" not in last_l
-    assert "keyboard" not in last_l
+    assert "xdotool" not in last_l
 
 
 def test_looks_between_xdotool_do_not_reset_the_shell_streak():
     state: dict = {}
-    for i in range(7):
+    for i in range(3):
         assert _shell(state, f"xdotool mousemove {i} 4", code=0) is None
         _turn(state)
     for _ in range(3):
@@ -256,20 +260,20 @@ def test_looks_between_xdotool_do_not_reset_the_shell_streak():
         _turn(state)
     text = _shell(state, "xte 'mousemove 1 2'", code=0)
     assert text and "pointer synthesis" in text
-    assert state["spin_shell_count"] == 8
+    assert state["spin_shell_count"] == 4
     assert state["spin_look_count"] == 3
 
 
 def test_xdotool_between_looks_does_not_reset_the_look_streak():
     state: dict = {}
-    for _ in range(7):
+    for _ in range(3):
         assert _look(state) is None
         _turn(state)
     assert _shell(state, "xdotool click 1", is_error=True) is None
     _turn(state)
     text = _look(state)
     assert text and "screen reading" in text
-    assert state["spin_look_count"] == 8
+    assert state["spin_look_count"] == 4
     assert state["spin_shell_total"] == 1
 
 
@@ -312,26 +316,26 @@ def test_look_only_still_aborts_at_forty():
 
 def test_vm_click_clears_shell_streak_but_not_look_streak():
     state: dict = {}
-    for i in range(7):
+    for i in range(3):
         _shell(state, f"xdotool mousemove {i} 1", code=0)
         _turn(state)
     assert _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True}) is None
     _turn(state)
-    for i in range(7):
+    for i in range(3):
         assert _shell(state, f"xdotool mousemove {i} 2", code=0) is None
         _turn(state)
-    assert state["spin_shell_count"] == 7
-    assert state["spin_shell_total"] == 14
+    assert state["spin_shell_count"] == 3
+    assert state["spin_shell_total"] == 6
     assert not spin_should_abort(state)
 
-    for _ in range(7):
+    for _ in range(3):
         _look(state)
         _turn(state)
     assert _call(state, "vm_click", {"x": 2, "y": 2}, details={"ok": True}) is None
     _turn(state)
     text = _look(state)
     assert text and "screen reading" in text
-    assert state["spin_look_count"] == 8
+    assert state["spin_look_count"] == 4
 
 
 def test_typing_clears_streaks_but_not_abort_totals():
@@ -353,12 +357,58 @@ def test_typing_clears_streaks_but_not_abort_totals():
     assert spin_should_abort(state)
 
 
+def test_bare_vm_key_does_not_clear_the_look_streak():
+    """Escape/Return between looks must not reset vision spin (dialog thrash)."""
+    state: dict = {}
+    for _ in range(3):
+        assert _look(state) is None
+        _turn(state)
+    assert _call(state, "vm_key", {"key": "Escape"}, details={"ok": True}) is None
+    _turn(state)
+    text = _look(state)
+    assert text and "screen reading" in text
+    assert state["spin_look_count"] == 4
+    # Keys still clear a shell-pointer streak.
+    for i in range(3):
+        _shell(state, f"xdotool mousemove {i} 9", code=0)
+        _turn(state)
+    assert _call(state, "vm_key", {"key": "Return"}, details={"ok": True}) is None
+    assert state["spin_shell_count"] == 0
+
+
+def test_last_look_spin_gates_further_vision_until_progress():
+    state: dict = {}
+    last = None
+    for _ in range(6):
+        last = _look(state)
+        _turn(state)
+    assert last and "has now run" in last
+    assert state.get("spin_vision_gated") is True
+    assert _call(state, "vm_type", {"text": "x"}, details={"ok": True}) is None
+    assert state.get("spin_vision_gated") is False
+
+
 def test_screenshot_does_not_clear_the_shell_streak():
     state: dict = {}
-    for i in range(7):
+    for i in range(3):
         _shell(state, f"xdotool mousemove {i} 3", code=0)
         _turn(state)
     assert _call(state, "vm_screenshot", {}, details={"ok": True}) is None
     _turn(state)
     text = _shell(state, "xdotool mousemove 9 3", code=0)
-    assert text and "ran 8 times" in text
+    assert text and "ran 4 times" in text
+
+
+def test_second_setsid_launch_steers_against_app_hop():
+    state: dict = {}
+    assert (
+        _shell(state, "DISPLAY=:1 setsid drawing & sleep 2", code=0) is None
+    )
+    _turn(state)
+    text = _shell(state, "DISPLAY=:1 setsid gimp & sleep 2", code=0)
+    assert text and "Stop hopping" in text
+    assert state["gui_launch_count"] == 2
+    _turn(state)
+    # A real stroke clears the hop counter.
+    assert _call(state, "vm_drag", {"x": 1, "y": 1, "x2": 2, "y2": 2}, details={"ok": True}) is None
+    assert state.get("gui_launch_count") == 0

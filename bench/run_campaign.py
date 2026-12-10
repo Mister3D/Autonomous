@@ -206,7 +206,11 @@ def run_one(scenario_id: str) -> dict:
     is_manager = scenario_id == "multi-agent-im-app"
     before = {b.get("name") for b in list_bots()}
 
-    log(f"===== {scenario_id} bot={name} timeout={timeout} =====")
+    max_wall_s0, max_tool_calls0 = R.limits_for(scenario_id)
+    log(
+        f"===== {scenario_id} bot={name} "
+        f"max_wall_s={max_wall_s0} max_tool_calls={max_tool_calls0} ====="
+    )
     code, body = api(
         "POST",
         "/bots",
@@ -266,31 +270,43 @@ def run_one(scenario_id: str) -> dict:
     ok = False
     asst = ""
     tools: dict[str, int] = {}
-    timed_out = False
-    while time.time() - t0 < timeout + 60:
+    stop_reason: str | None = None  # timeout | max_tools
+    max_wall_s, max_tool_calls = R.limits_for(scenario_id)
+    poll_s = float(getattr(R, "POLL_S", 3.0))
+    log(
+        f"budgets max_wall_s={max_wall_s} max_tool_calls={max_tool_calls} "
+        f"poll={poll_s}s (live hard-stop)"
+    )
+    while True:
+        elapsed = time.time() - t0
         R.scan_pending_desk_auths()
         b = R.bot_status(name)
         st = str(b.get("status") or "")
         msgs = R.list_messages(name)
-        tools = {}
-        asst = ""
-        for m in msgs:
-            meta = m.get("meta") or {}
-            if meta.get("kind") == "tool":
-                tn = str(meta.get("tool_name") or "?")
-                tools[tn] = tools.get(tn, 0) + 1
-            if m.get("role") == "assistant" and not meta.get("kind"):
-                c = str(m.get("content") or "")
-                if c.strip():
-                    asst = c
+        tools, asst = R.count_tool_messages(msgs)
+        ntools = sum(tools.values())
         log(
-            f"t={int(time.time()-t0)} status={st} tools={sum(tools.values())} "
-            f"asst={asst[:80]!r}"
+            f"t={int(elapsed)} status={st} tools={ntools}/{max_tool_calls} "
+            f"wall_cap={int(max_wall_s)} asst={asst[:80]!r}"
         )
+        if ntools > max_tool_calls:
+            stop_reason = "max_tools"
+            log(
+                f"HARD_STOP reason=max_tools bot={name} tools={ntools} "
+                f"cap={max_tool_calls} wall={elapsed:.1f}s"
+            )
+            R.stop_bot(name)
+            break
+        if elapsed >= max_wall_s:
+            stop_reason = "timeout"
+            log(
+                f"HARD_STOP reason=timeout bot={name} wall={elapsed:.1f}s "
+                f"cap={max_wall_s} tools={ntools}"
+            )
+            R.stop_bot(name)
+            break
         peers_now: list[str] = []
         if st == "idle":
-            # Multi-agent: manager often goes idle while peers still work —
-            # wait for newly created peers before soft_pass / PDF.
             after_now = {b.get("name") for b in list_bots()}
             peers_now = sorted(
                 n for n in (after_now - before) if n and n != name
@@ -302,10 +318,16 @@ def run_one(scenario_id: str) -> dict:
                     if b.get("name") in peers_now
                     and str(b.get("status") or "") in ("busy", "waiting")
                 ]
-                if busy_peers and time.time() - t0 < timeout:
+                if busy_peers and elapsed < max_wall_s:
                     log(f"manager idle; waiting peers {busy_peers}")
-                    time.sleep(5)
+                    time.sleep(poll_s)
                     continue
+            if R.is_guard_control_text(asst):
+                log(
+                    f"idle but GUARD control ({asst[:40]!r}) — keep polling"
+                )
+                time.sleep(poll_s)
+                continue
             ok = soft_pass(
                 scenario_id,
                 msgs,
@@ -315,9 +337,7 @@ def run_one(scenario_id: str) -> dict:
             )
             log(f"soft_pass {ok}")
             break
-        time.sleep(5)
-    else:
-        timed_out = True
+        time.sleep(poll_s)
 
     wall = round(time.time() - t0, 1)
     # Export PDF for this bot + any new peers (multi-agent).
@@ -327,9 +347,14 @@ def run_one(scenario_id: str) -> dict:
     for peer in extra:
         export_pdf(peer)
 
-    # Re-score multi-agent with final peer list if idle timed out mid-wait.
-    if scenario_id == "multi-agent-im-app" and not timed_out:
+    if scenario_id == "multi-agent-im-app" and stop_reason is None:
         ok = soft_pass(scenario_id, msgs, asst, tools, peers=extra)
+
+    if stop_reason is not None:
+        ok = False
+        notes = stop_reason
+    else:
+        notes = "soft_pass" if ok else "soft_fail"
 
     rec = {
         "scenario": scenario_id,
@@ -340,11 +365,17 @@ def run_one(scenario_id: str) -> dict:
         "tools_by_name": tools,
         "assistant_preview": asst[:300],
         "extra_bots": extra,
-        "notes": "timeout" if timed_out else ("soft_pass" if ok else "soft_fail"),
+        "notes": notes,
+        "max_wall_s": max_wall_s,
+        "max_tool_calls": max_tool_calls,
+        "stop_reason": stop_reason,
     }
     with RESULTS.open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    log(f"RESULT {'PASS' if ok else 'FAIL'} {scenario_id} wall={wall} tools={rec['tools']}")
+    log(
+        f"RESULT {'FAIL HARD_STOP reason='+stop_reason if stop_reason else ('PASS' if ok else 'FAIL')} "
+        f"{scenario_id} wall={wall}s/{max_wall_s} tools={rec['tools']}/{max_tool_calls}"
+    )
     # IMPORTANT: do NOT delete the bot.
     return rec
 

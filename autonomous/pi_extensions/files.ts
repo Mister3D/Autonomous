@@ -150,7 +150,9 @@ export default function (pi: ExtensionAPI) {
     description:
       "Create or overwrite a UTF-8 text file in this bot's private ~/files. " +
       "Parents are created as needed. Visible in the Files inspector " +
-      "and inside the VM at ~/workspace. Text only — never overwrite an image with it.",
+      "and inside the VM at ~/workspace. Text only — never overwrite an image with it. " +
+      "Do not write a one-off Tk/Qt/pygame/scripted-canvas mini-app that fakes a " +
+      "desktop tool — install/launch a real packaged app instead (server refuses those).",
     parameters: Type.Object({
       path: Type.String({ description: "Relative file path under ~/files" }),
       content: Type.String({ description: "Full file contents (UTF-8)" }),

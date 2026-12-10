@@ -18,6 +18,7 @@ from autonomous.db import get_db
 from autonomous.services import bots as bots_svc
 from autonomous.services.errors import AutonomousError
 from autonomous.services.events import BUS
+from autonomous.services.diy_desktop import diy_desktop_refusal
 from autonomous.services.gui_input import gui_input_refusal
 
 # Cap stored / returned output so agent context and SQLite stay bounded.
@@ -177,13 +178,46 @@ def _kill_proc(proc: subprocess.Popen[bytes]) -> None:
             pass
 
 
-def _collect_output(proc: subprocess.Popen[bytes], timeout_s: int) -> tuple[int, str, bool]:
+# Throttle chat/SSE partials so a chatty command does not flood the bus.
+_PARTIAL_MIN_INTERVAL_S = 0.25
+_PARTIAL_LOCK = threading.Lock()
+_PARTIAL_LAST: dict[str, float] = {}
+
+
+def _emit_partial(bot: str, output: str, *, home: Path | None, force: bool = False) -> None:
+    """Push so-far stdout/stderr to the running tool card (throttled)."""
+    now = time.monotonic()
+    with _PARTIAL_LOCK:
+        last = _PARTIAL_LAST.get(bot, 0.0)
+        if not force and (now - last) < _PARTIAL_MIN_INTERVAL_S:
+            return
+        _PARTIAL_LAST[bot] = now
+    text = _clip(output or "")
+    BUS.publish("terminal.partial", {"output": text}, bot=bot)
+    try:
+        from autonomous.services.agent.tools_ui import patch_running_terminal_output
+
+        patch_running_terminal_output(bot, text, home=home)
+    except Exception:
+        pass
+
+
+def _collect_output(
+    proc: subprocess.Popen[bytes],
+    timeout_s: int,
+    *,
+    bot: str | None = None,
+    home: Path | None = None,
+) -> tuple[int, str, bool]:
     """Read stdout/stderr until the process exits or the deadline passes.
 
     ``communicate(timeout=)`` checks the clock between blocking reads. One read
     that never returns (the docker CLI stuck on a live pipe) used to keep the
     tool "running" long after the timeout. Reads here are non-blocking, and a
     second thread closes the pipes so the wait cannot outlive the deadline.
+
+    When ``bot`` is set, decoded output is pushed to the chat tool card as it
+    arrives (throttled) so the UI can show the command live.
     """
     deadline = time.monotonic() + timeout_s + _TIMEOUT_GRACE_S
     stop = threading.Event()
@@ -212,6 +246,9 @@ def _collect_output(proc: subprocess.Popen[bytes], timeout_s: int) -> tuple[int,
         fds.append(fd)
     forced = False
 
+    def _so_far() -> str:
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
     def _read(fd: int) -> bool:
         nonlocal total
         if fd not in fds:
@@ -230,6 +267,8 @@ def _collect_output(proc: subprocess.Popen[bytes], timeout_s: int) -> tuple[int,
             take = data[: _MAX_OUTPUT_CHARS - total]
             chunks.append(take)
             total += len(take)
+            if bot is not None:
+                _emit_partial(bot, _so_far(), home=home)
         return True
 
     try:
@@ -259,6 +298,8 @@ def _collect_output(proc: subprocess.Popen[bytes], timeout_s: int) -> tuple[int,
     finally:
         stop.set()
     output = b"".join(chunks).decode("utf-8", errors="replace")
+    if bot is not None and output:
+        _emit_partial(bot, output, home=home, force=True)
     code = proc.returncode
     if code is None:
         forced = True
@@ -293,6 +334,9 @@ def exec_command(
     refusal = gui_input_refusal(command)
     if refusal:
         raise AutonomousError(refusal, code="gui_input_refused")
+    diy = diy_desktop_refusal(command)
+    if diy:
+        raise AutonomousError(diy, code="diy_desktop_refused")
 
     sleep_wait = re.fullmatch(
         r"sleep\s+(\d+(?:\.\d+)?)(?:\s*&&\s*echo\b.*)?",
@@ -366,7 +410,9 @@ def exec_command(
         _EXEC_CANCELLED.discard(bot)
         _EXEC_PROCS[bot] = proc
     try:
-        exit_code, output, forced = _collect_output(proc, timeout_s)
+        exit_code, output, forced = _collect_output(
+            proc, timeout_s, bot=bot, home=home
+        )
         with _EXEC_LOCK:
             stopped = bot in _EXEC_CANCELLED
         if stopped:
@@ -384,6 +430,7 @@ def exec_command(
             if _EXEC_PROCS.get(bot) is proc:
                 _EXEC_PROCS.pop(bot, None)
             _EXEC_CANCELLED.discard(bot)
+            _PARTIAL_LAST.pop(bot, None)
 
     output = output + _utc_date_note(command, home)
     return append_log(bot, command, exit_code=exit_code, output=output, home=home)

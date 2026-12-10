@@ -274,6 +274,9 @@ export default function (pi: ExtensionAPI) {
       if (markdown) {
         text += `Paste this markdown into your reply:\n${markdown}\n`;
       }
+      text +=
+        "NEXT REQUIRED: call vm_look (ask colour, shape, and on-screen text) " +
+        "before describing what this capture shows — you never see the pixels.\n";
     } else {
       text += "Silent capture (show_in_chat=false) — not for the user reply.\n";
     }
@@ -290,8 +293,9 @@ export default function (pi: ExtensionAPI) {
       "Capture this bot's desktop (X11) for the user. Requires a running desk. " +
       "show_in_chat=true (default): paste that markdown into your assistant reply " +
       "(host does not insert it; do not tell the user to open the tool row). " +
-      "You never see the pixels — confirm with vm_look or a process check before " +
-      "describing the capture; never from exit_code=0 or mental arithmetic. " +
+      "You never see the pixels — call vm_look (color, shape, on-screen text) before " +
+      "describing what the capture shows; never invent colour/shape/result from a " +
+      "gesture you meant to make, exit_code=0, or memory of the toolbar. " +
       "GUI tasks end with this capture + a short reply. show_in_chat=false: silent chain.",
     parameters: Type.Object({
       show_in_chat: Type.Optional(
@@ -361,8 +365,10 @@ export default function (pi: ExtensionAPI) {
       "reporting failure. No two calls with no gesture between. On a block page: one look " +
       "to confirm, then stop or one reset — do not thrash. Spreadsheet: Name Box or " +
       "keyboard jump before any look loop; the formula is vm_type after focus — do not " +
-      "hunt cells. Canvas or drawing: vm_ground + vm_drag (or vm_click), never a shell " +
-      "pointer and not another look. Optional `question` answered first. NEVER click " +
+      "hunt cells. Canvas or drawing strokes: vm_ground + vm_drag (or vm_click), never a " +
+      "shell pointer and not a look loop instead of drawing — but after a stroke or before " +
+      "a user-facing screenshot reply, one vm_look to verify colour/shape is required. " +
+      "Optional `question` answered first. NEVER click " +
       "coordinates it states (guesses) — use snapshot screen= or vm_ground.",
     parameters: Type.Object({
       question: Type.Optional(
@@ -416,7 +422,11 @@ export default function (pi: ExtensionAPI) {
       "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
       "click or invent coords. Then click→vm_click, drag→vm_drag. Spreadsheet cells: " +
       "Name Box or keyboard, then vm_type — not one ground per cell. Canvas or drawing: " +
-      "ground once, then vm_drag or vm_click; never a shell pointer.",
+      "ground once, then vm_drag or vm_click; never a shell pointer. Toolbar/palette icons: " +
+      "after two failed or uncertain grounds, use that app's menus or keyboard shortcuts, " +
+      "use that app's menus or vm_key chords (Ctrl+N, Alt+F, …) — do not keep grounding the " +
+      "same icons. Switch packaged app only after one vm_look shows this UI cannot finish " +
+      "the task; kill the old process first; at most one switch.",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -471,6 +481,9 @@ export default function (pi: ExtensionAPI) {
             `status: ${d.status || "?"}`,
             d.error ? `error: ${d.error}` : "",
             d.grounder_raw ? `grounder: ${d.grounder_raw}` : "",
+            "NEXT: do not ground the same toolbar/palette icon again — " +
+              "use that app's menus or vm_key chords (Ctrl+…, Alt+…). " +
+              "Stay on this app until one vm_look shows the task cannot be done here.",
           ]
             .filter(Boolean)
             .join("\n"),
@@ -530,7 +543,8 @@ export default function (pi: ExtensionAPI) {
       "(hover). Result IS the next page: answer if it has the fact, else use its screen= " +
       "points. Do not re-snapshot / wait_load / browser_text unless that read is empty. " +
       "No change → snapshot once, then vm_look. Never repeat the same action more than twice. " +
-      "Canvas clicks are this tool after vm_ground; strokes are vm_drag. Never a shell pointer.",
+      "Canvas clicks are this tool after vm_ground; strokes are vm_drag. Never a shell pointer. " +
+      "Toolbar/palette: after two misses, use menus or vm_key chords — do not hop apps yet.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -662,13 +676,19 @@ export default function (pi: ExtensionAPI) {
     name: "vm_key",
     label: "VM key",
     description:
-      "Press a named key via VNC: Return, Tab, Escape, BackSpace, Delete, " +
-      "Left/Up/Right/Down, Page_Up, Page_Down, Home, End, space. Optional repeats. " +
-      "Keys go to the focused window. Escape closes a tip, wizard, or dialog that is in the way. " +
-      "Return includes the new page. Do not snapshot again unless that read is empty. " +
-      "Spreadsheet: these keys or the Name Box jump to a cell; do not vm_look the grid.",
+      "Press a named key or chord via VNC: Return, Tab, Escape, BackSpace, Delete, " +
+      "Left/Up/Right/Down, Page_Up, Page_Down, Home, End, space, F1–F12, and chords " +
+      "Ctrl+N / Alt+F / Shift+Tab / Ctrl+Shift+S (Control/Alt/Shift/Super + key). " +
+      "Optional repeats. Keys go to the focused window. Escape closes a tip, wizard, or " +
+      "dialog that is in the way. Return includes the new page. Do not snapshot again " +
+      "unless that read is empty. Spreadsheet: these keys or the Name Box jump to a cell; " +
+      "do not vm_look the grid. Desktop app menus and shortcuts: prefer this tool's chords " +
+      "(File→New = Ctrl+N, menu mnemonic = Alt+F) over another vm_ground on the same palette " +
+      "and over launching a second app of the same kind.",
     parameters: Type.Object({
-      key: Type.String({ description: "Key name, e.g. Return or Page_Down" }),
+      key: Type.String({
+        description: "Key or chord, e.g. Return, Page_Down, Ctrl+N, Alt+F",
+      }),
       repeats: Type.Optional(
         Type.Number({ description: "How many times (default 1, max 50)" }),
       ),
@@ -739,7 +759,9 @@ export default function (pi: ExtensionAPI) {
       }
       const d = res.data || {};
       return textResult(
-        `Dragged (${d.x},${d.y}) → (${d.x2},${d.y2}).` +
+        `Dragged (${d.x},${d.y}) → (${d.x2},${d.y2}).\n` +
+          "NEXT: if this stroke was the task goal, call vm_look once to verify " +
+          "colour and shape before claiming success." +
           (d.page ? "\n\n" + d.page : ""),
         { ok: true, x: d.x, y: d.y, x2: d.x2, y2: d.y2 },
       );
@@ -755,9 +777,11 @@ export default function (pi: ExtensionAPI) {
       "process checks, plain fetches (no browser session). No desk → asks the user and waits; " +
       "never invent output. passwordless sudo: missing package → `sudo apt-get update` then " +
       "`sudo apt-get install -y …` (bare apt-get lock ≠ policy block). Never invent a " +
-      "permission barrier or ask to authorize apt. GUI: `command -v` → install if needed → " +
+      "permission barrier or ask to authorize apt. GUI: `command -v` first — prefer an " +
+      "already-installed packaged app of the right kind before `apt-get install` — then " +
       "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
-      "Install+launch with known args: one response + batch_sequential. Shell installs/" +
+      "A terminal emulator (xterm, gnome-terminal, …) is not a substitute for that desktop " +
+      "app. Install+launch with known args: one response + batch_sequential. Shell installs/" +
       "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/vm_type/vm_key, " +
       "never xdotool or any shell pointer. The server refuses xdotool, ydotool, xte, and xvkbd, " +
       "including sudo, env, setsid, and bash -c wrappers, and refuses installing those " +
@@ -765,7 +789,18 @@ export default function (pi: ExtensionAPI) {
       "Canvas or drawing stays on those tools. " +
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
       "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
-      "never a hand-built .ods). " +
+      "never a hand-built .ods, never gimp -b / Script-Fu / --headless export to fake the " +
+      "desktop). When the task needs a desktop app (calculator, drawing, " +
+      "spreadsheet, …), install/launch a real packaged application — never write a one-off " +
+      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. If that app's UI is " +
+      "unusable after menus/keyboard chords and one verifying vm_look, kill/close that " +
+      "process first, then install/launch another packaged app of the same kind once — " +
+      "do not thrash Escape/click on the broken UI, do not leave two overlapping apps of " +
+      "the same kind, hop apps repeatedly, or fall back to a DIY script. Prefer " +
+      "vm_screenshot (paste markdown) over saving " +
+      "gnome-screenshot / scrot files for the user-facing capture. Do not analyse desktop " +
+      "screenshots with PIL, ImageMagick, or python pixel loops to choose clicks — that is " +
+      "vm_look / vm_ground territory. " +
       "NOT for signup/login/download walls or on-page challenges: use browser_* + vm_* — " +
       "never claim it cannot be done after only curl / CLI. No curl/wget (any User-Agent) " +
       "/ CDP scrape of a site you browse " +

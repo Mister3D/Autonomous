@@ -44,6 +44,8 @@ This repo runs in **local dev**. After every behaviour change (API, service, UI)
 
 Skip a test only if it is truly impossible (no binary, external dependency down) — and tell the user explicitly.
 
+**Manual chat / MCT benches**: launch only via [`manual-chat-tests-runner.md`](./manual-chat-tests-runner.md) (`numbered_run.py`, sequential, hard-stop, streak×3). Catalogue of prompts: [`manual-chat-tests.md`](./manual-chat-tests.md).
+
 ## Forbidden
 
 - Reinventing an already documented flow without reading the note.

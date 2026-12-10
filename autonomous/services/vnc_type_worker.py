@@ -18,6 +18,7 @@ import fcntl
 import json
 import math
 import random
+import re
 import socket
 import struct
 import sys
@@ -26,6 +27,8 @@ import time
 # X11 keysyms
 _XK_Control_L = 0xFFE3
 _XK_Shift_L = 0xFFE1
+_XK_Alt_L = 0xFFE9
+_XK_Super_L = 0xFFEB
 _XK_V = 0x0076
 
 # RFB button mask bits
@@ -51,6 +54,21 @@ _KEYSYMS = {
     "Home": 0xFF50,
     "End": 0xFF57,
     "space": 0x0020,
+    "Space": 0x0020,
+}
+
+# Modifier aliases for chords like Ctrl+N / Alt+F (case-insensitive).
+_MOD_KEYSYMS = {
+    "ctrl": _XK_Control_L,
+    "control": _XK_Control_L,
+    "alt": _XK_Alt_L,
+    "meta": _XK_Alt_L,
+    "option": _XK_Alt_L,
+    "shift": _XK_Shift_L,
+    "super": _XK_Super_L,
+    "win": _XK_Super_L,
+    "cmd": _XK_Super_L,
+    "command": _XK_Super_L,
 }
 
 
@@ -97,6 +115,90 @@ def _tap(sock: socket.socket, keysym: int, hold: float = 0.0) -> None:
     if hold > 0:
         time.sleep(hold)
     _key_event(sock, keysym, False)
+
+
+def _resolve_named_key(name: str) -> int | None:
+    """Map a single key token to an X11 keysym (no modifiers)."""
+    raw = (name or "").strip()
+    if not raw:
+        return None
+    if raw in _KEYSYMS:
+        return _KEYSYMS[raw]
+    # Case-insensitive match for named keys (return, escape, …).
+    for label, keysym in _KEYSYMS.items():
+        if label.lower() == raw.lower():
+            return keysym
+    if len(raw) == 1:
+        # Letters/digits/symbols: Latin-1 keysym == codepoint. Chords send
+        # the unshifted letter (Ctrl+N → Control + 'n').
+        return ord(raw.lower()) if raw.isalpha() else ord(raw)
+    if len(raw) == 2 and raw[0].lower() == "f" and raw[1:].isdigit():
+        n = int(raw[1:])
+        if 1 <= n <= 12:
+            return 0xFFBE + (n - 1)  # XK_F1 …
+    return None
+
+
+def resolve_key_chord(name: str) -> list[int]:
+    """Parse ``Ctrl+N`` / ``Alt+F`` / ``Return`` into keysyms (mods then key).
+
+    Raises ``ValueError`` with a short hint when the name is unknown.
+    """
+    text = (name or "").strip()
+    if not text:
+        raise ValueError("empty key name")
+    # Accept Ctrl+N, ctrl-n, Control + n. Trailing "+" (Ctrl+) is invalid.
+    if re.search(r"[+\-]\s*$", text):
+        raise ValueError(
+            f"unknown key {name!r}: chord needs a final key (e.g. Ctrl+N)"
+        )
+    parts = [p.strip() for p in re.split(r"[+\-]+", text) if p.strip()]
+    if not parts:
+        raise ValueError(f"unknown key {name!r}")
+    mods: list[int] = []
+    final: int | None = None
+    for part in parts:
+        mod = _MOD_KEYSYMS.get(part.lower())
+        if mod is not None:
+            if mod not in mods:
+                mods.append(mod)
+            continue
+        if final is not None:
+            raise ValueError(
+                f"unknown key {name!r}: only one non-modifier key allowed "
+                "(use Ctrl+N, Alt+F, Shift+Tab, …)"
+            )
+        keysym = _resolve_named_key(part)
+        if keysym is None:
+            raise ValueError(
+                f"unknown key {name!r}: use Return/Tab/Escape/… or a chord "
+                "like Ctrl+N / Alt+F / Shift+Tab"
+            )
+        final = keysym
+    if final is None:
+        # Bare modifier alone is not a useful vm_key; require a final key.
+        raise ValueError(
+            f"unknown key {name!r}: chord needs a final key (e.g. Ctrl+N)"
+        )
+    return mods + [final]
+
+
+def _play_keysyms(sock: socket.socket, keysyms: list[int], repeats: int) -> None:
+    """Hold modifiers, tap the final key, release modifiers — once per repeat."""
+    if not keysyms:
+        return
+    if len(keysyms) == 1:
+        mods: list[int] = []
+        final = keysyms[0]
+    else:
+        *mods, final = keysyms
+    for _ in range(max(1, int(repeats))):
+        for mod in mods:
+            _key_event(sock, mod, True)
+        _tap(sock, final)
+        for mod in reversed(mods):
+            _key_event(sock, mod, False)
+        time.sleep(0.04)
 
 
 def _type_char(sock: socket.socket, ch: str, hold: float = 0.0) -> None:
@@ -416,14 +518,11 @@ def _run_inner(
             return clicks
         if mode == "key":
             name = (key or "").strip()
-            keysym = _KEYSYMS.get(name)
-            if keysym is None and len(name) == 1:
-                keysym = ord(name)
-            if keysym is None:
-                raise RuntimeError(f"unknown key {name!r}")
-            for _ in range(max(1, int(repeats))):
-                _tap(sock, keysym)
-                time.sleep(0.04)
+            try:
+                keysyms = resolve_key_chord(name)
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            _play_keysyms(sock, keysyms, repeats)
             return max(1, int(repeats))
         if mode == "paste":
             _client_cut_text(sock, text)

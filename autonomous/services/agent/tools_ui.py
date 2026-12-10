@@ -77,6 +77,42 @@ def _format_tool_card(
         lines.append(result)
     return "\n".join(lines)
 
+
+def patch_running_terminal_output(
+    bot: str,
+    output: str,
+    *,
+    home: Path | None = None,
+) -> bool:
+    """Update the open ``vm_terminal_exec`` card with stdout/stderr so far.
+
+    Called from the docker-exec reader while the command is still running.
+    Returns True when a running card was patched.
+    """
+    text = (output or "").rstrip("\n")
+    # Newest first — parallel tools are rare for shell; take the latest running
+    # vm_terminal_exec for this bot.
+    for msg in reversed(chat_svc.list_messages(bot, limit=80, home=home)):
+        meta = dict(msg.get("meta") or {})
+        if meta.get("kind") != "tool":
+            continue
+        if meta.get("tool_name") != "vm_terminal_exec":
+            continue
+        if meta.get("status") != "running":
+            continue
+        args = meta.get("args") if isinstance(meta.get("args"), dict) else {}
+        content = _format_tool_card(
+            "vm_terminal_exec",
+            args=args,
+            status="running",
+            result=text or None,
+        )
+        # Keep a live flag so the UI can prefer the streaming body.
+        meta["partial"] = True
+        chat_svc.update_message(bot, msg["id"], content, home=home, meta=meta)
+        return True
+    return False
+
 def _tool_result_text(result: Any) -> str:
     if result is None:
         return ""

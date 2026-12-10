@@ -76,6 +76,7 @@ Local index: [features/README.md](./features/README.md).
 | [CLI.md](./CLI.md) | CLI |
 | [DATA_MODEL.md](./DATA_MODEL.md) | SQLite |
 | [manual-chat-tests.md](./manual-chat-tests.md) | Live chat prompts (vault, calc, guard echo×250, multi-agent IM) — run by **id** |
+| [manual-chat-tests-runner.md](./manual-chat-tests-runner.md) | **How to launch MCT benches** (numbered_run, streak×3, hard-stop wall/tools) — use this, always |
 
 ## 5. Typical user phrase
 

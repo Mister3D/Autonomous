@@ -10,6 +10,10 @@ from urllib.parse import quote, urlencode
 from autonomous.services.agent_runtime.api import NOT_CONFIGURED, ToolApi
 from autonomous.services.agent_runtime.catalog import load_catalogue, openai_tools
 from autonomous.services.agent_runtime.web_search import fetch_url, search_web
+from autonomous.services.diy_desktop import (
+    diy_desktop_refusal,
+    diy_desktop_refusal_for_content,
+)
 from autonomous.services.gui_input import gui_input_refusal
 
 log = logging.getLogger("autonomous.agent_runtime.tools")
@@ -248,6 +252,9 @@ class ToolRunner:
         if not path:
             return text_result("path required", {"error": True})
         content = "" if params.get("content") is None else str(params.get("content"))
+        diy = diy_desktop_refusal_for_content(content)
+        if diy:
+            return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         res = self.api.call(
             "PUT",
             f"/bots/{quote(self.api.bot, safe='')}/files/content",
@@ -412,6 +419,10 @@ class ToolRunner:
             )
             if markdown:
                 text += f"Paste this markdown into your reply:\n{markdown}\n"
+            text += (
+                "NEXT REQUIRED: call vm_look (ask colour, shape, and on-screen text) "
+                "before describing what this capture shows — you never see the pixels.\n"
+            )
         else:
             text += "Silent capture (show_in_chat=false) — not for the user reply.\n"
         text += "(PNG is never attached to the model — use vm_ground for pixel localization.)"
@@ -507,6 +518,11 @@ class ToolRunner:
                 lines.append(f"error: {data.get('error')}")
             if data.get("grounder_raw"):
                 lines.append(f"grounder: {data.get('grounder_raw')}")
+            lines.append(
+                "NEXT: do not ground the same toolbar/palette icon again — "
+                "use that app's menus or vm_key chords (Ctrl+…, Alt+…). "
+                "Stay on this app until one vm_look shows the task cannot be done here."
+            )
             return text_result("\n".join(lines), {"ok": False, "status": data.get("status"), "error": data.get("error")})
         action = str(data.get("action") or "click")
         lines = [
@@ -644,7 +660,10 @@ class ToolRunner:
         data = res.data if isinstance(res.data, dict) else {}
         page = f"\n\n{data.get('page')}" if data.get("page") else ""
         return text_result(
-            f"Dragged ({data.get('x')},{data.get('y')}) → ({data.get('x2')},{data.get('y2')})." + page,
+            f"Dragged ({data.get('x')},{data.get('y')}) → ({data.get('x2')},{data.get('y2')})."
+            "\nNEXT: if this stroke was the task goal, call vm_look once to verify "
+            "colour and shape before claiming success."
+            + page,
             {"ok": True, "x": data.get("x"), "y": data.get("y"), "x2": data.get("x2"), "y2": data.get("y2")},
         )
 
@@ -657,6 +676,9 @@ class ToolRunner:
         refusal = gui_input_refusal(command)
         if refusal:
             return text_result(refusal, {"error": True, "code": "gui_input_refused"})
+        diy = diy_desktop_refusal(command)
+        if diy:
+            return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         timeout = max(1, min(int(float(params.get("timeout") or 30)), 600))
         bot = quote(self.api.bot, safe="")
 
