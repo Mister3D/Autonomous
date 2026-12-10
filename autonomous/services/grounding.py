@@ -696,13 +696,6 @@ def locate(
                 dst_w=orig_w,
                 dst_h=orig_h,
             )
-            # Slide captchas often get a too-short end box from the grounder —
-            # stretch short nearly-horizontal drags toward the slide direction.
-            # Cap stretch: Verification-slider tracks are ~250–320px, NOT 30% of 1920.
-            dx, dy = x2 - x, y2 - y
-            if abs(dx) >= abs(dy) and abs(dx) < 160:
-                stretch = max(240, min(320, abs(dx) + 180))
-                x2 = min(orig_w - 8, x + stretch) if dx >= 0 else max(8, x - stretch)
             points.append((x2, y2))
 
         loop_rec.update({"x": x, "y": y, "action": action})
@@ -984,9 +977,8 @@ _DESCRIBE_PROMPT = (
     "1. Which site / app / page type is in front.\n"
     "2. EXACT visible text of headings, error or warning messages, banners and dialogs "
     "(quote it; do not paraphrase errors).\n"
-    "3. Anything blocking or gating the page: cookie/consent layer, modal, "
-    "verification widget (and its kind: checkbox / slider / puzzle / retry), "
-    "'access denied / restricted / blocked' page, login wall — with the buttons it offers.\n"
+    "3. Anything blocking or gating the page: cookie/consent layer, modal, dialog, "
+    "or a page that says access is denied — quote the visible text and the controls it offers.\n"
     "4. Form fields: label, empty or filled (masked values: say 'filled, hidden'), "
     "validation errors.\n"
     "5. The data the page shows that matters for the task, if any.\n"

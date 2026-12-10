@@ -1638,24 +1638,32 @@ a:focus-visible {
   opacity: 0.55;
 }
 
-.msg.thinking {
-  align-self: flex-start;
-  max-width: min(680px, 90%);
+/* Full thread width so Arrêter sits on the far right (beats .msg.assistant fit-content). */
+.msg.assistant.thinking {
+  align-self: stretch;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
 }
 
 .thinking-stack {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 0.25rem;
-  max-width: min(520px, 92%);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 .thinking-row {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 0.55rem;
+  width: 100%;
   padding: 0.35rem 0.15rem;
+  box-sizing: border-box;
 }
 
 .thinking-row.waiting .thinking-label {
@@ -1666,6 +1674,8 @@ a:focus-visible {
 
 .thinking-row.waiting-banner,
 button.thinking-row.waiting-jump-btn {
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   border: 1px solid color-mix(in srgb, #e8792c 42%, var(--line, #e5e5ea));
   background: color-mix(in srgb, #e8792c 14%, #fff);
@@ -1697,14 +1707,19 @@ button.thinking-row.waiting-jump-btn:focus-visible {
 }
 
 .thinking-label {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 0.82rem;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-stop-btn,
 .tool-stop-btn {
   flex: none;
-  margin-left: 0.15rem;
+  margin-left: auto;
   border: 1px solid rgba(180, 60, 40, 0.45);
   background: #fff;
   color: #9a3412;
@@ -5561,9 +5576,14 @@ button.msg-queued-action:disabled {
 }
 
 .tool-live-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 0.84rem;
   font-weight: 650;
   color: #2c2c2e;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tool-live-status {

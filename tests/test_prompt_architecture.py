@@ -144,13 +144,23 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "ONLY shell" in text
 
 
-def test_captcha_policy_is_on_the_tools_not_in_the_system():
+def test_challenge_policy_is_generic_and_on_the_tools():
+    """No vendor or widget recipe. The agent chooses the gesture."""
     shell = flat(ext("vm.ts"))
     frames = flat(ext("browser.ts"))
-    assert "reCAPTCHA" in shell and "reCAPTCHA" in frames
-    assert "never claim a captcha cannot be done after only curl / CLI" in shell
-    assert "This is the path for a verification widget" in frames
-    assert "At most 2 attempts per widget" in frames
+    blob = shell + "\n" + frames
+    for banned in (
+        "reCAPTCHA",
+        "Turnstile",
+        "slide-to-verify",
+        "SLIDE-TO-VERIFY",
+        "SLIDER WIDGET",
+    ):
+        assert banned not in blob
+    assert "on-page challenges" in shell
+    assert "never claim it cannot be done after only curl / CLI" in shell
+    assert "You choose the gesture" in frames
+    assert "access is denied" in frames
 
 
 def test_browser_policy_is_on_the_browser_tools():

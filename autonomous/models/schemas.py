@@ -775,7 +775,6 @@ class BrowserResultSchema(Schema):
     origin = fields.Str()
     editable = fields.Bool()
     frames = fields.List(fields.Dict())
-    slider_hints = fields.List(fields.Dict())
     query_fallback = fields.Bool()
     chrome_h = fields.Integer()
     iframe_offset = fields.Dict()
