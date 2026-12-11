@@ -54,7 +54,7 @@ def test_catalogue_covers_registered_executors():
     assert "Toolbar/palette" in catalogue["vm_ground"]["description"]
     assert "shell pointer" in catalogue["vm_drag"]["description"].lower()
     assert "not the shell" in catalogue["vm_terminal_exec"]["description"]
-    assert "real packaged application" in catalogue["vm_terminal_exec"]["description"]
+    assert "already-installed packaged app" in catalogue["vm_terminal_exec"]["description"]
 
 
 def test_catalogue_reloads_when_extension_mtime_changes(tmp_path, monkeypatch):

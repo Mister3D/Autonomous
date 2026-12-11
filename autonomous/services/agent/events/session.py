@@ -43,7 +43,6 @@ from autonomous.services.agent.spin_latch import (
     remember_spin_latch,
 )
 from autonomous.services.agent.steers import (
-    _CHAT_SHOT_DELIVER_STEER,
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
     note_click_verify_after_look,
@@ -277,7 +276,8 @@ class RunSession:
         content = self.ctx.get("content") or ""
         merged = repair_assistant_image_markdown(content, fallbacks)
         # Still append any fallback not present after repair (no broken link
-        # to replace — model forgot the image entirely).
+        # to replace — model forgot the image entirely). Never re-append desk
+        # screenshots — those belong on the tool card only.
         extras = [
             md
             for md in fallbacks
@@ -530,6 +530,19 @@ class RunSession:
         limit = int(self.ctx.get("action_limit") or 1000)
         review_every = int(self.ctx.get("review_every") or 0)
         count = self.ctx["action_count"]
+        # Optional per-bot run budget (continue card — never auto_approve).
+        try:
+            from autonomous.services import run_budgets as budget_svc
+
+            if budget_svc.trip_if_over(
+                self.bot, action_count=count, home=self.home
+            ):
+                self.ctx["aborted"] = True
+                self.ctx["budget_tripped"] = True
+                self.ctx["settled"].set()
+                return
+        except Exception:
+            log.exception("run budget check failed for %s", self.bot)
         if count > limit:
             self.ctx["aborted"] = True
             self.ctx["error"] = (
@@ -652,13 +665,13 @@ class RunSession:
         # Pi often sends empty args on end — keep those from start.
         args = end_args or dict(self.ctx["tool_args"].get(call_id) or {})
         is_error = bool(record.get("isError"))
-        chat_shot_host_delivered = False
         if not is_error:
             pending = self.ctx.setdefault("pending_images_md", [])
             found: list[str] = []
-            # files_share_image + show_in_chat vm_screenshot: host keeps the
-            # markdown on the assistant bubble if the model forgets to paste
-            # (Expect / GUI tasks need the image in chat, not only the tool row).
+            # Queue share markdown for the *final* assistant reply. Do NOT
+            # ensure_assistant/flush here for vm_screenshot — that spawned an
+            # empty image-only bubble before the LLM text. Flush on settle /
+            # message_end into the real reply instead.
             if tool_name in ("files_share_image", "vm_screenshot"):
                 show = True
                 if tool_name == "vm_screenshot" and isinstance(args, dict):
@@ -668,29 +681,21 @@ class RunSession:
                     md = _extract_share_image_markdown(record.get("result"))
                     if md:
                         found.append(md)
+                        if tool_name == "vm_screenshot":
+                            self.ctx["chat_shot_pending"] = True
+                            self.ctx["chat_shot_verify_used"] = False
+                            self.ctx["chat_shot_post_tools"] = 0
+                            note_chat_shot_pending(self.bot, True)
             found.extend(_mcp_image_markdowns(record.get("result")))
             for md in found:
                 if md not in pending:
                     pending.append(md)
-                # Remember the latest share line so a later model turn that
-                # invents /tmp/… can still be repaired after pending was flushed.
                 if md:
                     self.ctx["last_chat_shot_md"] = md
-            if found:
-                # Open/reuse assistant bubble so the image can appear even
-                # before the model writes surrounding text.
+            # files_share_image may still open a bubble early (intentional share).
+            if found and tool_name == "files_share_image":
                 self.ensure_assistant()
                 self.flush_pending_images(persist=True)
-                if tool_name == "vm_screenshot":
-                    chat_shot_host_delivered = True
-                    # Delivered into the bubble — clear undelivered latch, but
-                    # require a verifying look before another chat screenshot.
-                    self.ctx["chat_shot_pending"] = False
-                    self.ctx.pop("chat_shot_verify_used", None)
-                    self.ctx.pop("chat_shot_post_tools", None)
-                    self.ctx["chat_shot_verify_needed"] = True
-                    clear_chat_shot_pending(self.bot)
-                    note_chat_shot_verify_needed(self.bot, True)
         if (
             tool_name in ("bot_tell", "bot_ask", "bot_delegate")
             and not is_error
@@ -848,25 +853,9 @@ class RunSession:
             note_click_verify_gate(
                 self.bot, bool(self.ctx.get("spin_click_verify_pending"))
             )
-            # Undelivered show_in_chat screenshot: steer once, latch until paste.
-            # Skip when host already queued markdown onto the assistant bubble.
-            if (
-                tool_name == "vm_screenshot"
-                and not is_error
-                and not chat_shot_host_delivered
-            ):
-                show_in_chat = True
-                if "show_in_chat" in (args or {}):
-                    show_in_chat = args.get("show_in_chat") is not False
-                if show_in_chat and not self.ctx.get("chat_shot_pending"):
-                    self.ctx["chat_shot_pending"] = True
-                    self.ctx["chat_shot_verify_used"] = False
-                    self.ctx["chat_shot_post_tools"] = 0
-                    note_chat_shot_pending(self.bot, True)
-                    _async_steer(self.bot, _CHAT_SHOT_DELIVER_STEER)
-                elif show_in_chat:
-                    note_chat_shot_pending(self.bot, True)
-            elif not is_error:
+            # vm_screenshot no longer owes a bubble paste — capture is on the
+            # tool card. Keep post-tool counters for verify soft-gates only.
+            if not is_error:
                 bump_chat_shot_post_tools(self.bot, tool_name)
                 if self.ctx.get("chat_shot_pending"):
                     try:
@@ -986,7 +975,7 @@ class RunSession:
         # Pack ended the turn with a review still due (no next tool wave).
         if self.ctx.get("review_due_count") and self.ctx.get("guard_gate") != "awaiting":
             _open_deferred_review(self.bot, state=self.ctx, home=self.home)
-        # Flush any show_in_chat / share images the model never pasted.
+        # Flush leftover files_share_image / MCP images the model never pasted.
         if self.ctx.get("pending_images_md"):
             try:
                 self.ensure_assistant()
@@ -1016,11 +1005,12 @@ class RunSession:
                     text, self._image_fallbacks()
                 )
                 if content_has_valid_share_image(repaired):
-                    # Model pasted (or we repaired into) real files/raw markdown.
                     self.ctx["chat_shot_pending"] = False
                     self.ctx.pop("chat_shot_verify_used", None)
                     self.ctx.pop("chat_shot_post_tools", None)
+                    self.ctx["chat_shot_verify_needed"] = True
                     clear_chat_shot_pending(self.bot)
+                    note_chat_shot_verify_needed(self.bot, True)
                 if _message_has_tool_calls(message_obj):
                     self.ctx["assistant_replied"] = False
                     self.ctx["content"] = repaired

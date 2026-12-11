@@ -120,6 +120,51 @@
         <UiIcon name="moon" :size="16" />
       </template>
     </UiToggleRow>
+    <UiToggleRow
+      :title="t('details.autoApprove')"
+      :hint="t('details.autoApproveHint')"
+      :model-value="!!bot.auto_approve"
+      @change="toggleAutoApprove"
+    >
+      <template #icon>
+        <UiIcon name="check" :size="16" />
+      </template>
+    </UiToggleRow>
+    <div class="ui-toggle details-budget">
+      <span class="ui-toggle-main">
+        <UiIconBadge size="sm">
+          <UiIcon name="clock" :size="16" />
+        </UiIconBadge>
+        <span class="ui-toggle-copy">
+          <strong>{{ t("details.runBudgets") }}</strong>
+          <span class="ui-toggle-hint">{{ t("details.runBudgetsHint") }}</span>
+        </span>
+      </span>
+      <div class="details-budget-fields">
+        <label>
+          <span>{{ t("details.maxToolCalls") }}</span>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            :value="bot.max_tool_calls || 0"
+            :placeholder="t('create.budgetUnlimited')"
+            @change="patchBudget('max_tool_calls', $event)"
+          />
+        </label>
+        <label>
+          <span>{{ t("details.maxWallS") }}</span>
+          <input
+            type="number"
+            min="0"
+            step="1"
+            :value="bot.max_wall_s || 0"
+            :placeholder="t('create.budgetUnlimited')"
+            @change="patchBudget('max_wall_s', $event)"
+          />
+        </label>
+      </div>
+    </div>
     <BotMcpGrants :bot="bot" />
 
     <div class="package-usage" aria-live="polite">
@@ -438,6 +483,37 @@ async function toggleSleep(ev) {
   } catch (e) {
     if (i >= 0) state.bots[i] = { ...state.bots[i], auto_sleep: prev };
     ev.target.checked = prev !== false;
+    alert(e.message);
+  }
+}
+
+async function toggleAutoApprove(ev) {
+  const next = ev.target.checked;
+  const i = state.bots.findIndex((b) => b.name === props.bot.name);
+  const prev = i >= 0 ? !!state.bots[i].auto_approve : !!props.bot.auto_approve;
+  if (i >= 0) state.bots[i] = { ...state.bots[i], auto_approve: next };
+  try {
+    await api.patchBot(props.bot.name, { auto_approve: next });
+  } catch (e) {
+    if (i >= 0) state.bots[i] = { ...state.bots[i], auto_approve: prev };
+    ev.target.checked = !!prev;
+    alert(e.message);
+  }
+}
+
+async function patchBudget(field, ev) {
+  const raw = String(ev.target.value || "").trim();
+  const parsed = Number.parseInt(raw, 10);
+  const next = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  const i = state.bots.findIndex((b) => b.name === props.bot.name);
+  const prev = i >= 0 ? state.bots[i][field] : props.bot[field];
+  if (i >= 0) state.bots[i] = { ...state.bots[i], [field]: next };
+  ev.target.value = String(next);
+  try {
+    await api.patchBot(props.bot.name, { [field]: next });
+  } catch (e) {
+    if (i >= 0) state.bots[i] = { ...state.bots[i], [field]: prev };
+    ev.target.value = String(prev || 0);
     alert(e.message);
   }
 }

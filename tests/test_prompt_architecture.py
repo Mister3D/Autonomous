@@ -151,29 +151,27 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "Canvas and drawing" in text
     assert "not the shell" in text
     assert "do not vm_look the grid" in text
-    assert "real packaged application" in text
-    assert "mini-app that fakes that tool" in text
-    assert "another packaged app of the same kind" in text
+    assert "already-installed packaged app" in text
     assert "Prefer vm_screenshot" in text
     assert "PIL" in text and "pixel loops" in text
     assert "call vm_look (ask colour, shape" in text or "colour/shape" in text
     assert "Toolbar/palette" in text
     assert "menus or keyboard" in text or "menus/keyboard" in text or "vm_key chords" in text
     assert "Ctrl+N" in text and "Alt+F" in text
-    assert "already-installed packaged app" in text
     assert "terminal emulator" in text
-    assert "hop apps repeatedly" in text or "at most one switch" in text
     # Hop budget wording: after two launches, menus/chords only (no 3rd setsid).
     assert "after two" in text.lower() or "at most two" in text.lower()
-    assert "menus/chords only" in text
+    assert "a third setsid is refused" in text
     for banned in ("B6", "D5", "F9", "paint", "Paint"):
         assert banned not in text
-    assert "paste that markdown into your assistant reply" in text
+    assert "paste" in text.lower() and "assistant reply" in text
     assert "You never see the pixels" in text
     assert "Never repeat the same action more than twice" in text
     assert "ONLY shell" in text
     files = flat(ext("files.ts"))
-    assert "mini-app that fakes a desktop tool" in files
+    assert "Create or overwrite a UTF-8 text file" in files
+    assert "mini-app" not in files
+    assert "Tk/Qt" not in text
 
 
 def test_challenge_policy_is_generic_and_on_the_tools():

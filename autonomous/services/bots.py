@@ -140,6 +140,9 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
         "capability": row["capability"],
         "internet": bool(row["internet"]),
         "auto_sleep": True if auto_raw is None else bool(auto_raw),
+        "auto_approve": bool(row.get("auto_approve", 0)),
+        "max_tool_calls": int(row.get("max_tool_calls") or 0),
+        "max_wall_s": int(row.get("max_wall_s") or 0),
         "memory_access": bool(row.get("memory_access", 1)),
         "thinking": normalize_thinking_level(row.get("thinking")),
         "is_manager": bool(row.get("is_manager", 0)),
@@ -455,6 +458,14 @@ def default_thinking_level(*, model: str | None = None, home: Path | None = None
     return thinking_default_for_model(model)
 
 
+def auto_approve_enabled(bot: str, *, home: Path | None = None) -> bool:
+    """True when positive human waits (desk / vault access / approval) auto-accept."""
+    try:
+        return bool(get_bot(bot, home=home).get("auto_approve"))
+    except Exception:
+        return False
+
+
 def create_bot(
     name: str,
     *,
@@ -463,6 +474,9 @@ def create_bot(
     internet: bool = True,
     memory_access: bool = True,
     is_manager: bool = False,
+    auto_approve: bool = False,
+    max_tool_calls: int = 0,
+    max_wall_s: int = 0,
     model: str | None = None,
     thinking: str | None = None,
     avatar: str | None = None,
@@ -478,6 +492,11 @@ def create_bot(
     ``label`` overrides the display string when set (legacy clients).
     ``is_manager`` marks an orchestrator (peer list + async delegation).
     Only one Manager is allowed across all bots.
+    ``auto_approve`` auto-accepts desk Allow, vault access grants, and
+    ``ask_approval`` Accept (not credential forms / clarify / delete /
+    run-budget continue cards).
+    ``max_tool_calls`` / ``max_wall_s``: optional run budgets (0 = unlimited).
+    When hit, a specialised continue card is shown (human / API only).
     """
     display = validate_display_name(label if label not in (None, "") else name)
     taken = display_name_taken(display, home=home)
@@ -526,17 +545,21 @@ def create_bot(
             conn.execute(
                 """
                 INSERT INTO bots(
-                  id, name, label, capability, internet, auto_sleep, status,
+                  id, name, label, capability, internet, auto_sleep, auto_approve,
+                  max_tool_calls, max_wall_s, status,
                   guard_json, desk_json, model, thinking, pi_session_id, memory_access,
                   is_manager, avatar, avatar_color,
                   created_at, updated_at
-                ) VALUES (?, ?, ?, 'none', ?, 1, 'idle', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, 'none', ?, 1, ?, ?, ?, 'idle', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bot_id,
                     tech,
                     display,
                     1 if internet else 0,
+                    1 if auto_approve else 0,
+                    max(0, int(max_tool_calls or 0)),
+                    max(0, int(max_wall_s or 0)),
                     json.dumps(guard),
                     model_ref,
                     thinking_level,
@@ -567,6 +590,9 @@ def patch_bot(name: str, fields: dict[str, Any], home: Path | None = None) -> di
         "label",
         "internet",
         "auto_sleep",
+        "auto_approve",
+        "max_tool_calls",
+        "max_wall_s",
         "memory_access",
         "thinking",
         "is_manager",
@@ -614,6 +640,23 @@ def patch_bot(name: str, fields: dict[str, Any], home: Path | None = None) -> di
     if "auto_sleep" in updates:
         sets.append("auto_sleep = ?")
         vals.append(1 if updates["auto_sleep"] else 0)
+    if "auto_approve" in updates:
+        sets.append("auto_approve = ?")
+        vals.append(1 if updates["auto_approve"] else 0)
+    if "max_tool_calls" in updates:
+        try:
+            n = int(updates["max_tool_calls"] or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("max_tool_calls invalide", code="invalid_max_tool_calls") from exc
+        sets.append("max_tool_calls = ?")
+        vals.append(max(0, n))
+    if "max_wall_s" in updates:
+        try:
+            n = int(updates["max_wall_s"] or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("max_wall_s invalide", code="invalid_max_wall_s") from exc
+        sets.append("max_wall_s = ?")
+        vals.append(max(0, n))
     if "memory_access" in updates:
         sets.append("memory_access = ?")
         vals.append(1 if updates["memory_access"] else 0)

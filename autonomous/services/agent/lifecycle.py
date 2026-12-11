@@ -234,6 +234,16 @@ class PiAgent:
         # spin ceiling. A real user / webhook / cron prompt clears it.
         apply_spin_latch_for_prompt(bot, message, ctx)
 
+        try:
+            from autonomous.services import run_budgets as budget_svc
+
+            resume_budget = str(message or "").startswith(
+                "HOST — run budget extended"
+            )
+            budget_svc.on_task_start(bot, home=home, resume=resume_budget)
+        except Exception:
+            log.exception("run budget start for %s", bot)
+
         run = RunSession(ctx)
         on_event = run.on_event
         # Keep local aliases used by worker / settle cleanup below.
@@ -475,6 +485,16 @@ class PiAgent:
                             "close_running_tools failed for %s", bot
                         )
                     bots_svc.patch_bot(bot, {"status": "idle"}, home=home)
+                    try:
+                        from autonomous.services import run_budgets as budget_svc
+
+                        budget_svc.on_task_end(
+                            bot,
+                            home=home,
+                            budget_tripped=bool(state.get("budget_tripped")),
+                        )
+                    except Exception:
+                        log.exception("run budget end for %s", bot)
                     try:
                         from autonomous.services import botmail as botmail_svc
 

@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/approvals.py`, `autonomous/api/approval_routes.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/approval.ts`, `frontend/src/components/{ApprovalCard,ChatPane}.vue`  
-**Last updated**: 2026-11-16 (indefinite blocking wait; composer queues without cancelling)
+**Last updated**: 2026-12-11 (`auto_approve` auto-Accept)
 
 ## User behaviour
 
@@ -23,5 +23,6 @@
 ## Pitfalls
 
 - Distinct from **clarify** (`ask_clarify` = structured question, not a yes/no), from **memory** (`memory_propose` = non-blocking) and from the **vault** (secret forms).
+- Bot **`auto_approve`** → request is created then immediately resolved as Accept (see [auto-approve.md](./auto-approve.md)).
 - Pi session dies while waiting → `mark_interrupted_after_wait` **auto-resumes** (Resume card only if retry cannot start).
 - Never add a human-response timeout or let a chat message cancel the pending card.

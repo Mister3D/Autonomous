@@ -888,12 +888,18 @@ def create(
     """Start desk creation job (async unless wait=True).
 
     One container: shell and noVNC desktop. ``internet`` sets the Docker network.
+
+    Pending ``desk_request`` cards flip to **approved** (« Bureau autorisé »)
+    *before* the create job starts — never wait until the VM is running.
     """
     bots_svc.get_bot(bot, home=home)
     fields: dict[str, Any] = {"capability": "screen"}
     if internet is not None:
         fields["internet"] = bool(internet)
     bots_svc.patch_bot(bot, fields, home=home)
+
+    # Authorize first (card → Bureau autorisé), then create the VM.
+    from_desk_request = resolve_desk_requests(bot, state="approved", home=home) > 0
 
     job = jobs_svc.create_job(bot, "desk.create", home=home)
 
@@ -906,7 +912,12 @@ def create(
                 log_line=f"[{datetime.now().astimezone().strftime('%H:%M:%S')}] démarrage de la tâche",
                 home=home,
             )
-            _create_sync(bot, job["id"], home=home)
+            _create_sync(
+                bot,
+                job["id"],
+                home=home,
+                resume_after_request=from_desk_request,
+            )
             jobs_svc.update_job(
                 job["id"],
                 state="done",
@@ -1080,7 +1091,13 @@ def _wait_desktop_ready(
         time.sleep(1.5)
 
 
-def _create_sync(bot: str, job_id: str, *, home: Path | None) -> None:
+def _create_sync(
+    bot: str,
+    job_id: str,
+    *,
+    home: Path | None,
+    resume_after_request: bool = False,
+) -> None:
     b = bots_svc.get_bot(bot, home=home)
     image = settings_svc.get("desktop_image", home=home)
     client = _docker()
@@ -1271,9 +1288,9 @@ def _create_sync(bot: str, job_id: str, *, home: Path | None) -> None:
     _job_log(job_id, "terminé", progress=98, home=home)
     BUS.publish("desk.updated", {"desk": desk}, bot=bot)
     BUS.publish("notification", {"kind": "desk.running", "bot": bot}, bot=bot)
-    approved = resolve_desk_requests(bot, state="approved", home=home)
-    # User approved via chat card → continue the agent that was waiting for the desk.
-    if approved:
+    # desk_request was already flipped to approved at create() start. Resume the
+    # waiting agent only when this create came from that card (Allow / auto_approve).
+    if resume_after_request:
         _continue_agent_after_desk(bot, home=home)
     else:
         try:
@@ -1308,6 +1325,20 @@ def request_authorization(
     bots_svc.get_bot(bot, home=home)
     reason = (reason or "").strip()[:500]
 
+    def _maybe_auto_create() -> None:
+        if not bots_svc.auto_approve_enabled(bot, home=home):
+            return
+        try:
+            row = bots_svc.get_bot(bot, home=home)
+            desk = row.get("desk") or {}
+            state = str(desk.get("state") or "")
+            if state in ("running", "creating", "sleeping"):
+                return
+            internet = bool(row.get("internet", True))
+            create(bot, internet=internet, home=home)
+        except Exception:
+            log.exception("auto_approve desk create for %s", bot)
+
     # Reuse pending card if still open (avoid spam from repeated tool calls).
     for msg in reversed(chat_svc.list_messages(bot, limit=40, home=home)):
         meta = msg.get("meta") or {}
@@ -1327,6 +1358,7 @@ def request_authorization(
                 },
                 bot=bot,
             )
+            _maybe_auto_create()
             return {
                 "ok": True,
                 "deduped": True,
@@ -1374,6 +1406,7 @@ def request_authorization(
         },
         bot=bot,
     )
+    _maybe_auto_create()
     return {
         "ok": True,
         "deduped": False,
@@ -1414,11 +1447,11 @@ def resolve_desk_requests(
 
 
 def _continue_agent_after_desk(bot: str, *, home: Path | None = None) -> None:
-    """After a desk_request was approved and the VM is running, resume the agent.
+    """Resume the agent once the desk is running after a desk_request create.
 
-    Called only once desk.state=running. Do not call at Authorize click — creation
-    must finish first. Desk boot uses status=waiting so the UI does not look like
-    an agent run.
+    The chat card is already « Bureau autorisé » (approved at ``create()`` start).
+    Call only when ``desk.state=running``. Desk boot keeps status=waiting so the UI
+    does not look like an agent run until then.
     """
     from autonomous.services import agent as agent_svc
     from autonomous.services import chat as chat_svc

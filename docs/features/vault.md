@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{vault,crypto_box,vault_inject,vnc_type_worker}.py`, `autonomous/api/{vault_routes,bots}.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/vault.ts`, `frontend/src/components/{VaultRequestCard,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-11-30 (vault procedure on tool descriptions; secrets stay in core)
+**Last updated**: 2026-12-11 (`auto_approve` grants `kind=access` only)
 
 ## User behaviour
 
@@ -26,7 +26,7 @@
 - Request types:
   - `credential` — free-form form defined by the agent (`fields`);
   - `login` / `secret` — shortcuts with default fields (username+password, or a secret);
-  - `access` — authorise access to an entry already in the vault.
+  - `access` — authorise access to an entry already in the vault. With bot **`auto_approve`**, access requests are granted immediately (credential / login / secret forms still need a human — see [auto-approve.md](./auto-approve.md)).
 
 ### Example agent fields
 

@@ -65,8 +65,10 @@ const cardClass = computed(() => {
 });
 
 const stateLabel = computed(() => {
-  if (creating.value) return t("desk.creating");
+  // Approved wins over creating: Allow / auto_approve flips the card first,
+  // then the VM boots (progress may still show below).
   if (stateName.value === "approved") return t("desk.requestApproved");
+  if (creating.value) return t("desk.creating");
   if (stateName.value === "denied") return t("desk.requestDenied");
   return t("desk.requestPending");
 });

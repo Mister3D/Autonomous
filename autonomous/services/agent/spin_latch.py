@@ -141,10 +141,9 @@ _CHAT_SHOT_POST_SOFT_AT = 4
 
 _CHAT_SHOT_REFUSAL = (
     "HOST — a chat screenshot is waiting: paste its image markdown into your "
-    "assistant reply now (same markdown the tool returned). Do not take another "
-    "chat screenshot or keep reading the screen until the user sees that capture. "
-    "If the canvas is wrong, paste what you have (or fix once with drag/key, then "
-    "ONE replacement screenshot)."
+    "assistant reply together with your text (one bubble). Do not take another "
+    "chat screenshot until the user sees that capture. If the canvas is wrong, "
+    "paste what you have (or fix once with drag/key, then ONE replacement shot)."
 )
 
 # Pointer tools allowed for a corrective stroke while a chat shot is pending.
@@ -154,9 +153,9 @@ _CHAT_SHOT_POINTER_OK = frozenset(
 
 _CHAT_SHOT_SCREENSHOT_REFUSAL = (
     "HOST — you already captured a chat screenshot that was never pasted into "
-    "your assistant reply. Paste that markdown now. Do not call vm_screenshot "
-    "again until the user has seen the pending capture (or use show_in_chat=false "
-    "for a silent tool-chain shot)."
+    "your assistant reply. Paste that markdown now with your text. Do not call "
+    "vm_screenshot again until the user has seen the pending capture (or use "
+    "show_in_chat=false for a silent tool-chain shot)."
 )
 
 _CHAT_SHOT_LOOK_FIRST_REFUSAL = (

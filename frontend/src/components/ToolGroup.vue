@@ -10,10 +10,6 @@
         :title="groupTimedOut ? t('chat.toolTimeout') : undefined"
       >{{ groupDurationLabel }}</span>
       <span
-        v-if="groundingCount"
-        class="tool-group-badge"
-      >{{ t("chat.groundingGroup") }} · {{ groundingCount }}</span>
-      <span
         v-if="statusSummary"
         class="tool-group-badge"
         :class="{ timeout: groupTimedOut }"
@@ -74,29 +70,15 @@
       >{{ livePreview.output }}</pre>
     </div>
 
-    <!-- Desk captures: live folded preview only. Once the group is sealed the
-         assistant bubble (or Expand) is the product surface — a tiny full-desk
-         thumb under a done group is noise. -->
-    <figure
-      v-if="foldedShotPreview && !listOpen && !sealed"
-      class="shot-card tool-shot tool-group-shot-preview"
-    >
-      <img
-        :src="foldedShotPreview.meta?.url"
-        :alt="firstLine(foldedShotPreview) || t('chat.screenshot')"
-        loading="lazy"
-      />
-      <figcaption v-if="firstLine(foldedShotPreview)">{{ firstLine(foldedShotPreview) }}</figcaption>
-    </figure>
-
-    <!-- Liste d’outils (repliée) : pas de blocs séparés cible / pointeur. -->
+    <!-- Liste d’outils (repliée) : pas de blocs séparés cible / pointeur.
+         User-facing desk shot lives in the assistant reply bubble; nested
+         under vm_screenshot when the list is open (history only). -->
     <ul v-if="listOpen" class="tool-group-list">
       <li
         v-for="m in detailEntries"
         :key="m.id"
         class="tool-row"
         :class="rowClass(m)"
-        :data-answer="m.meta?.answer || ''"
       >
         <!-- Texte assistant au milieu du run (ordre chronologique). -->
         <template v-if="isRunText(m)">
@@ -104,7 +86,7 @@
         </template>
         <!-- Orphan capture (API manuelle, sans outil). -->
         <template v-else-if="isShot(m)">
-          <figure class="shot-card grounding tool-shot">
+          <figure class="shot-card tool-shot">
             <img
               :src="m.meta?.url"
               :alt="firstLine(m) || t('chat.screenshot')"
@@ -112,26 +94,6 @@
             />
             <figcaption v-if="firstLine(m)">{{ firstLine(m) }}</figcaption>
           </figure>
-        </template>
-        <template v-else-if="isGrounding(m)">
-          <div class="grounding-note">
-            <div class="grounding-note-head">
-              <p class="grounding-line">{{ groundingTitle(m) }}</p>
-              <span
-                v-if="m.meta?.answer"
-                class="grounding-answer"
-                :data-answer="m.meta.answer"
-              >{{ m.meta.answer }}</span>
-            </div>
-            <div v-if="groundingSent(m)" class="tool-section grounding-io sent">
-              <span class="tool-section-label">{{ t("chat.groundingSent") }}</span>
-              <pre>{{ groundingSent(m) }}</pre>
-            </div>
-            <div v-if="groundingReturned(m)" class="tool-section grounding-io returned">
-              <span class="tool-section-label">{{ t("chat.groundingReturned") }}</span>
-              <pre>{{ groundingReturned(m) }}</pre>
-            </div>
-          </div>
         </template>
         <template v-else-if="isLlmTurn(m)">
           <button
@@ -269,43 +231,25 @@
             aria-live="polite"
           >{{ resultText(m) }}</pre>
           <div v-if="expanded[m.id]" class="tool-row-body">
-            <div v-if="argsText(m)" class="tool-section">
-              <span class="tool-section-label">{{ t("chat.toolArgs") }}</span>
-              <pre>{{ argsText(m) }}</pre>
-            </div>
-            <div v-if="resultText(m)" class="tool-section">
-              <span class="tool-section-label">{{
-                isRunning(m) && isTerminalTool(m)
-                  ? t("chat.toolResultLive")
-                  : t("chat.toolResult")
-              }}</span>
-              <pre>{{ resultText(m) }}</pre>
-            </div>
-            <!-- vm_ground : capture + croix sous l’outil déplié.
-                 Les lignes « Grounding · boucle… » sont dans la liste, pas ici. -->
+            <!-- Shots / overlays first — croix grounding visible without scrolling past args. -->
             <figure
-              v-for="shot in targetShotFor(m) ? [targetShotFor(m)] : []"
-              :key="`tgt-${m.id}`"
-              class="shot-card grounding tool-shot tool-nested-shot target-shot"
+              v-for="shot in targetShotsFor(m)"
+              :key="`tgt-${m.id}-${shot.id}`"
+              class="shot-card tool-shot tool-nested-shot"
             >
-              <p class="shot-badge">
-                {{ t("chat.groundingTarget") }}
-                <span v-if="coordsOf(shot)" class="shot-coords">{{ coordsOf(shot) }}</span>
-              </p>
               <div class="shot-frame">
                 <img
                   :src="shot.meta?.url"
                   :alt="firstLine(shot) || t('chat.screenshot')"
                   loading="lazy"
                 />
-                <!-- PNG already has the hollow cross baked in. A CSS mark on
-                     letterboxed / stacked thumbs was offset from the real pixel. -->
               </div>
-              <figcaption v-if="firstLine(shot)">{{ firstLine(shot) }}</figcaption>
+              <figcaption v-if="coordsOf(shot) || firstLine(shot)">
+                {{ coordsOf(shot) || firstLine(shot) }}
+              </figcaption>
             </figure>
-            <!-- vm_screenshot : image seule (pas si déjà cible grounding) -->
             <figure
-              v-for="shot in !targetShotFor(m) && shotForTool(m) ? [shotForTool(m)] : []"
+              v-for="shot in !targetShotsFor(m).length && shotForTool(m) ? [shotForTool(m)] : []"
               :key="`shot-${m.id}`"
               class="shot-card tool-shot tool-nested-shot"
             >
@@ -316,7 +260,6 @@
               />
               <figcaption v-if="firstLine(shot)">{{ firstLine(shot) }}</figcaption>
             </figure>
-            <!-- vm_click / drag / scroll : overlay sur la capture du run -->
             <figure
               v-for="ov in pointerOverlay(m) ? [pointerOverlay(m)] : []"
               :key="`ov-${m.id}`"
@@ -364,14 +307,25 @@
                 />
               </div>
             </figure>
+            <div v-if="argsText(m)" class="tool-section">
+              <span class="tool-section-label">{{ t("chat.toolArgs") }}</span>
+              <pre>{{ argsText(m) }}</pre>
+            </div>
+            <div v-if="resultText(m)" class="tool-section">
+              <span class="tool-section-label">{{
+                isRunning(m) && isTerminalTool(m)
+                  ? t("chat.toolResultLive")
+                  : t("chat.toolResult")
+              }}</span>
+              <pre>{{ resultText(m) }}</pre>
+            </div>
             <p
               v-if="
                 !argsText(m) &&
                 !resultText(m) &&
                 !shotForTool(m) &&
-                !targetShotFor(m) &&
-                !pointerOverlay(m) &&
-                !groundingNotesFor(m).length
+                !targetShotsFor(m).length &&
+                !pointerOverlay(m)
               "
               class="tool-empty"
             >{{ t("chat.toolNoDetail") }}</p>
@@ -686,24 +640,6 @@ function isGrounding(m) {
   return m?.meta?.kind === "grounding";
 }
 
-/** Latest desk capture meant for the user (not grounding loop frames). */
-const foldedShotPreview = computed(() => {
-  const shots = (props.entries || []).filter(
-    (m) => isShot(m) && m?.meta?.url && !m?.meta?.grounding
-  );
-  if (!shots.length) return null;
-  // Prefer the shot linked to the last vm_screenshot tool in this group.
-  for (let i = (props.entries || []).length - 1; i >= 0; i--) {
-    const m = props.entries[i];
-    if (m?.meta?.kind === "tool" && m?.meta?.tool_name === "vm_screenshot") {
-      const linked = shotForTool(m);
-      if (linked?.meta?.url) return linked;
-      break;
-    }
-  }
-  return shots[shots.length - 1];
-});
-
 function isTargetShot(m) {
   if (!isShot(m) || !m?.meta?.grounding) return false;
   const phase = String(m.meta?.phase || "");
@@ -731,10 +667,10 @@ const detailEntries = computed(() => {
       if (hasTools) return false;
       return !targetIdSet.has(m.id);
     }
+    // Loop notes are not specialized cards — croix lives under expanded vm_ground.
+    if (isGrounding(m)) return false;
     // Final prose llm_turn duplicates the assistant bubble — skip the row.
     if (isLlmReplyTurn(m)) return false;
-    // Loop notes stay in the open list (« Grounding · boucle… »).
-    // Captures stay nested under the vm_ground row.
     // Tool-call LLM turns stay as Réflexion rows.
     return true;
   });
@@ -792,30 +728,55 @@ function shotForTool(m) {
   return name === "vm_screenshot" ? shots[shots.length - 1] : null;
 }
 
-/** Croix cible : sous vm_ground déplié uniquement. */
-function targetShotFor(m) {
-  if (m?.meta?.tool_name !== "vm_ground") return null;
-  const linked = shotForTool(m);
-  if (linked && isTargetShot(linked)) return linked;
-  if (linked) return linked;
-  // Legacy records without ids: last cross created before this tool ended,
-  // never simply the latest one of the group.
-  return shotAtOrBefore(targetShots.value, m) || null;
-}
-
-/** Notes de boucle grounding proches de cet appel vm_ground. */
-function groundingNotesFor(m) {
+/** Croix(s) baked-in : sous vm_ground déplié, comme un nested shot normal. */
+function targetShotsFor(m) {
   if (m?.meta?.tool_name !== "vm_ground") return [];
-  const toolTs = Date.parse(m.created_at || "") || 0;
-  const notes = props.entries.filter(isGrounding);
-  if (!notes.length) return [];
-  // Notes dans une fenêtre ±2 min autour de l’outil (boucle UI-TARS).
-  const windowMs = 120_000;
-  const near = notes.filter((n) => {
-    const ts = Date.parse(n.created_at || "") || 0;
-    return Math.abs(ts - toolTs) <= windowMs;
+  const shots = props.entries.filter((s) => isShot(s) && s.meta?.url);
+  if (!shots.length) return [];
+
+  const blob = `${resultText(m)}\n${JSON.stringify(m.meta?.args || {})}`;
+  const fromText =
+    String(m.meta?.screenshot_id || "").trim() ||
+    (blob.match(/id:\s*([0-9a-f-]{8,})/i) || [])[1] ||
+    (blob.match(/screenshot_id["\s:=]+([0-9a-f-]{8,})/i) || [])[1] ||
+    (blob.match(/screenshots\/([0-9a-f-]+)/i) || [])[1] ||
+    "";
+  if (fromText) {
+    const own = shots.filter(
+      (s) => String(s.meta?.capture_id || "") === fromText && isTargetShot(s),
+    );
+    if (own.length) return own;
+  }
+
+  // Tool card created_at is often the *start* time; crosses are posted during
+  // the call (after start). Window = after previous vm_ground until next tool.
+  const toolTs = shotTs(m) || Date.now();
+  const toolEntries = props.entries.filter((e) => e?.meta?.kind === "tool");
+  const prevGround = toolEntries
+    .filter(
+      (e) =>
+        e?.meta?.tool_name === "vm_ground" &&
+        e.id !== m.id &&
+        shotTs(e) < toolTs,
+    )
+    .sort((a, b) => shotTs(a) - shotTs(b));
+  const prevTs = prevGround.length ? shotTs(prevGround[prevGround.length - 1]) : 0;
+  const nextTool = toolEntries
+    .filter((e) => e.id !== m.id && shotTs(e) > toolTs)
+    .sort((a, b) => shotTs(a) - shotTs(b))[0];
+  const nextTs = nextTool ? shotTs(nextTool) : toolTs + 120_000;
+  const windowed = shots.filter((s) => {
+    if (!isTargetShot(s)) return false;
+    const ts = shotTs(s);
+    return ts > prevTs && ts < nextTs && ts >= toolTs - 1_000;
   });
-  return near.length ? near : notes.slice(-4);
+  if (windowed.length) return windowed;
+
+  const linked = shotForTool(m);
+  if (linked && isTargetShot(linked)) return [linked];
+  if (linked) return [linked];
+  const legacy = shotAtOrBefore(targetShots.value, m);
+  return legacy ? [legacy] : [];
 }
 
 /** Overlay pointeur sous vm_click / vm_drag / vm_scroll déplié. */
@@ -992,78 +953,6 @@ function firstLine(m) {
   return nl >= 0 ? text.slice(0, nl).trim() : text;
 }
 
-function extraText(m) {
-  const text = String(m?.content || "").trim();
-  const nl = text.indexOf("\n");
-  if (nl < 0) return "";
-  return text.slice(nl + 1).trim();
-}
-
-/** Summary line without the trailing "→ YES/NO" (badge shows the verdict). */
-function groundingTitle(m) {
-  const line = firstLine(m);
-  return line.replace(/\s*→\s*(YES|NO|UNCERTAIN)\s*$/i, "").trim() || line;
-}
-
-/** Nearest vm_ground instruction in this group (legacy notes without meta.sent). */
-function groundingInstructionFallback(m) {
-  const entries = props.entries || [];
-  const idx = entries.findIndex((e) => e?.id === m?.id);
-  const window = idx >= 0 ? entries.slice(Math.max(0, idx - 24), idx + 1) : entries;
-  for (let i = window.length - 1; i >= 0; i -= 1) {
-    const e = window[i];
-    if (e?.meta?.tool_name === "vm_ground") {
-      const instr = String(e?.meta?.args?.instruction || "").trim();
-      if (instr) return instr;
-    }
-    if (isShot(e) && e?.meta?.grounding && e?.meta?.phase === "capture") {
-      const cap = firstLine(e);
-      const q = cap.match(/«\s*([^»]+)\s*»/);
-      if (q?.[1]) return q[1].trim();
-    }
-  }
-  return "";
-}
-
-function groundingSent(m) {
-  const meta = m?.meta || {};
-  const sent = String(meta.sent || "").trim();
-  if (sent) return sent;
-  const instr = String(meta.instruction || "").trim() || groundingInstructionFallback(m);
-  if (!instr) return "";
-  const phase = meta.phase || "";
-  if (phase === "existence") return `Is « ${instr} » visible on this screenshot?`;
-  if (phase === "verify" || phase === "verify_nudge") {
-    return `Is the hollow cross centered on « ${instr} »?`;
-  }
-  if (phase === "nudge") {
-    return `Suggest one corrective move for the rejected cross on « ${instr} ».`;
-  }
-  if (phase === "grounder" || phase === "missing" || phase === "parse_error" || phase === "unverified") {
-    return instr;
-  }
-  if (phase === "failed") return instr;
-  return instr;
-}
-
-function groundingReturned(m) {
-  const raw = String(m?.meta?.raw || "").trim();
-  if (raw) return raw;
-  const extra = extraText(m);
-  if (extra) return extra;
-  // Title already embeds a short result (e.g. décalage UP NEAR → (x,y)).
-  const line = firstLine(m);
-  const arrow = line.match(/·\s*(.+)$/);
-  if (arrow?.[1] && !/appel UI-TARS/i.test(arrow[1])) {
-    // Avoid duplicating the whole title when we only have a summary.
-    const bit = arrow[1].trim();
-    if (bit && bit !== groundingTitle(m) && !/^confirmation/i.test(bit) && !/^re-confirmation/i.test(bit) && !/^existence/i.test(bit)) {
-      return bit;
-    }
-  }
-  return "";
-}
-
 function coordsOf(m) {
   const x = m?.meta?.x;
   const y = m?.meta?.y;
@@ -1167,20 +1056,14 @@ function pointerHint(m) {
 }
 
 function rowHint(m) {
-  if (m?.meta?.tool_name === "vm_ground") {
-    const instr = String(m?.meta?.args?.instruction || "").trim();
-    if (instr) return instr.length > 72 ? `${instr.slice(0, 72)}…` : instr;
-  }
+  // Pointer coords only (vm_click / drag / scroll). Do not put vm_ground
+  // instruction here — the blue hint stole the row and hid the tool name.
   return pointerHint(m);
 }
 
-const groundingCount = computed(
-  () => tools.value.filter((m) => m?.meta?.tool_name === "vm_ground").length
-);
-
 const title = computed(() => {
   if (targetShots.value.length && !tools.value.length) {
-    return t("chat.groundingGroup");
+    return t("chat.toolOne");
   }
   const nTools = tools.value.length;
   const nLlm = (props.entries || []).filter(
@@ -1192,9 +1075,9 @@ const title = computed(() => {
   if (nLlm === 1) bits.push(t("chat.llmTurnOne"));
   else if (nLlm > 1) bits.push(t("chat.llmTurnMany", { count: nLlm }));
   if (bits.length) return bits.join(", ");
-  const last = [...props.entries].reverse().find((m) => isGrounding(m) || isShot(m));
+  const last = [...props.entries].reverse().find((m) => isShot(m));
   const line = last ? firstLine(last) : "";
-  if (!line) return t("chat.groundingGroup");
+  if (!line) return t("chat.toolOne");
   return line.length > 72 ? `${line.slice(0, 72)}…` : line;
 });
 
@@ -1226,7 +1109,6 @@ const statusSummary = computed(() => {
 function rowClass(m) {
   if (isRunText(m)) return "run-text-row done";
   if (isShot(m)) return "tool-shot-row";
-  if (isGrounding(m)) return "grounding-line-row";
   return m.meta?.status || "running";
 }
 

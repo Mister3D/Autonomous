@@ -1397,17 +1397,15 @@ _FINISH_AFTER_ABORT_STEER = (
     "HOST — the previous run was stopped after too much screen work without a "
     "clear final answer in chat. Reply to the user NOW with the result of their "
     "request. If you already captured a screenshot, paste its image markdown in "
-    "the reply. Do NOT call vm_look or vm_ground. Prefer one screenshot and a "
-    "short confirmation."
+    "the same reply bubble as your text. Do NOT call vm_look or vm_ground."
 )
 
-# After a show_in_chat screenshot: paste before more GUI thrash / stacked captures.
 _CHAT_SHOT_DELIVER_STEER = (
     "HOST — you just captured a desktop screenshot for the user. Paste that "
-    "image markdown into your assistant reply now so they see the picture. "
-    "One vm_look to verify is enough; do not stack another chat screenshot or "
-    "keep clicking/dragging until the capture is in your reply. If the result "
-    "is wrong, paste what you have (or fix once, then ONE replacement shot)."
+    "image markdown into your assistant reply together with your text (one "
+    "bubble — not a separate image-only message). One vm_look to verify is "
+    "enough; do not stack another chat screenshot until the capture is in "
+    "your reply."
 )
 
 # Look after desk strokes still shows an empty/incomplete task surface.

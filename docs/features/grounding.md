@@ -2,7 +2,7 @@
 
 **Status**: in place (localisation only — no click)  
 **Key files**: `autonomous/services/grounding{,_image,_parse}.py`, `POST /bots/:name/screen/ground`, `vm_ground` (`pi_extensions/vm.ts`), `grounding.md`  
-**Last updated**: 2026-12-11 (tool text: maximize before look/ground on small windows — not fullscreen/F11)
+**Last updated**: 2026-12-11 (chat: no specialized grounding loop cards — croix under `vm_ground` like other tool shots)
 
 ## User behaviour
 
@@ -12,8 +12,7 @@
 - In the **chat**, capture, loop notes (UI-TARS, verdict, nudge, failure) and contiguous tools form a `ToolGroup`.
 - **During the run** (unsealed group): **live preview of the last tool call** (any of them: `vm_*`, `browser_*`, … — args + result).
 - **As soon as a message follows** (assistant, vault, etc.): the group is **sealed** → menu **collapsed** (unless the user opened it).
-- **No** special "Target" / "Pointer actions" sections: `vm_ground`, `vm_click`, `vm_drag`, `vm_scroll` are **tool lines** like the others. The folded bar shows **Grounding · N** when the group contains `vm_ground` calls. Opening the list shows each call (instruction on the `vm_ground` row) and the loop lines (`Grounding · boucle…`, UI-TARS, verdict) as their own rows. The crosshair image stays under the expanded `vm_ground` row.
-- Each loop note shows a short title, a **YES / NO / UNCERTAIN** badge when relevant, then two labelled blocks: **Sent** (what was asked of the grounder/verifier) and **Returned** (model reply). Meta fields: `sent`, `raw`, `instruction`, `answer`. Older notes without `sent`/`raw` still fill Sent from the nearby `vm_ground` instruction / capture caption, and Returned from the message body after the first line.
+- **No** specialized grounding cards in the chat: `vm_ground`, `vm_click`, `vm_drag`, `vm_scroll` are **tool lines** like the others (same head / args / result chrome). The folded row shows the **tool name** (not the English instruction as a blue hint — that lives in expanded args). Loop notes (`meta.kind=grounding`) stay in the group data but are **not** listed as separate rows. The hollow-cross PNG(s) nest under the expanded `vm_ground` row **above** args/result.
 - Tool response: `{ ok, x, y, loops[], max_loops, … }` — **no click**.
 
 ## Guard-rails (Settings)
@@ -66,10 +65,10 @@ POST /bots/:name/screen/ground
 
 - Saving `grounder_url` (and runtime `_chat_completions`) uses the same SSRF gate as LLM URLs; redirects are re-checked (`urlopen_safe`).
 - Role separation: the grounder points, the judge validates (short hollow reticle — no full-screen cross).
-- Don't redisplay captures as their own thread items: `meta.grounding` screenshots stay under the expanded `vm_ground` row. Loop notes (`meta.kind=grounding`) stay inside that same tool group and are listed when the group is open — not hidden until the row is expanded.
-- Grounding rows must expose **Sent vs Returned**, not only a green/red border on a single mashed paragraph.
-- Chat crosshair card is the **full desk** with a hollow reticle (same `x,y` as the click). The verifier still receives desk+zoom stacked vertically — that composite is **not** posted to chat (thumbs / `%` CSS marks mis-aligned on the letterboxed stack). No second CSS `shot-mark` on baked target PNGs.
-- Pointer overlays (`vm_click` / drag / scroll): blue/green CSS mark (or drag SVG) on the raw capture. `.shot-frame` shrink-wraps desk aspect so `%` left/top match the pixel — do not put `width:100%` + `max-height` + `object-fit:contain` on that frame (letterbox drifts the mark). Zoom lightbox re-applies the same mark/SVG (the PNG file itself is unmarked).
+- Don't redisplay captures as their own thread items: `meta.grounding` screenshots stay under the expanded `vm_ground` row. Loop notes (`meta.kind=grounding`) stay in the group for history/export but are **not** rendered as specialized chat cards.
+- Don't bring back Sent/Returned / YES-badge grounding-line rows — the product surface is a normal `vm_ground` tool row + nested croix PNG.
+- Chat crosshair is the **full desk** with a hollow reticle baked into the PNG (same `x,y` as the click). The verifier still receives desk+zoom stacked vertically — that composite is **not** posted to chat. No second CSS `shot-mark` on baked target PNGs.
+- Pointer overlays (`vm_click` / drag / scroll): blue/green CSS mark (or drag SVG) on the raw capture. `.shot-frame` shrink-wraps desk aspect so `%` left/top match the pixel — do not put `width:100%` + `max-height` + `object-fit:contain` on that frame (letterbox drifts the mark). Zoom lightbox re-applies the same mark/SVG (the PNG file itself is unmarked). Lightbox frame: no rounded corners / clip — full desk pixels stay visible.
 - Coords = original capture after remap.
 - `show_in_chat=false` for silent tests.
 - Restart the Pi session after changing `vm.ts`.
@@ -86,6 +85,5 @@ curl -s -H "Authorization: Bearer $(cat data/token)" \
   -H 'Content-Type: application/json' \
   -d '{"instruction":"the Applications menu button","show_in_chat":true}' \
   http://127.0.0.1:8787/api/v1/bots/4/screen/ground
-# Then open the bot's chat: a single collapsible group (capture / cross / notes inside).
-# Open the group: each verdict row shows Sent / Returned + YES|NO badge.
+# Then open the bot's chat: a single collapsible group; expand vm_ground to see the croix PNG.
 ```

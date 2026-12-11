@@ -10,10 +10,6 @@ from urllib.parse import quote, urlencode
 from autonomous.services.agent_runtime.api import NOT_CONFIGURED, ToolApi
 from autonomous.services.agent_runtime.catalog import load_catalogue, openai_tools
 from autonomous.services.agent_runtime.web_search import fetch_url, search_web
-from autonomous.services.diy_desktop import (
-    diy_desktop_refusal,
-    diy_desktop_refusal_for_content,
-)
 from autonomous.services.gui_input import gui_input_refusal
 
 log = logging.getLogger("autonomous.agent_runtime.tools")
@@ -252,14 +248,6 @@ class ToolRunner:
         if not path:
             return text_result("path required", {"error": True})
         content = "" if params.get("content") is None else str(params.get("content"))
-        from autonomous.services.agent.spin_latch import latch_desk_gui_active
-
-        diy = diy_desktop_refusal_for_content(
-            content,
-            desk_gui_active=latch_desk_gui_active(self.api.bot),
-        )
-        if diy:
-            return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         res = self.api.call(
             "PUT",
             f"/bots/{quote(self.api.bot, safe='')}/files/content",
@@ -456,18 +444,16 @@ class ToolRunner:
             text += f"url: {url}\n"
         if show:
             text += (
-                "Show this capture to the user IN your assistant reply: paste the markdown "
-                "below where you want the image to appear (same pattern as files_share_image). "
-                "Do not tell the user to open the tool row — the picture belongs in your message.\n"
+                "Show this capture IN your assistant reply (same bubble as your text): "
+                "paste the markdown below. Do not open a separate image-only message.\n"
             )
             if markdown:
                 text += f"Paste this markdown into your reply:\n{markdown}\n"
             text += (
-                "NEXT REQUIRED: paste that markdown into your assistant reply now. "
-                "You never see the pixels — one optional vm_look (colour / shape / "
-                "on-screen text) is enough before you describe the capture; do not "
-                "stack another chat screenshot or keep clicking/dragging until the "
-                "user sees this one.\n"
+                "NEXT: paste that markdown into your assistant reply together with "
+                "your text. You never see the pixels — one optional vm_look "
+                "(colour / shape / on-screen text) is enough before you describe; "
+                "do not stack another chat screenshot until verified.\n"
             )
         else:
             text += "Silent capture (show_in_chat=false) — not for the user reply.\n"
@@ -740,14 +726,6 @@ class ToolRunner:
         refusal = gui_input_refusal(command)
         if refusal:
             return text_result(refusal, {"error": True, "code": "gui_input_refused"})
-        from autonomous.services.agent.spin_latch import latch_desk_gui_active
-
-        diy = diy_desktop_refusal(
-            command,
-            desk_gui_active=latch_desk_gui_active(self.api.bot),
-        )
-        if diy:
-            return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         timeout = max(1, min(int(float(params.get("timeout") or 30)), 600))
         bot = quote(self.api.bot, safe="")
 

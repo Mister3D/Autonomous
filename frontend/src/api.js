@@ -261,6 +261,11 @@ export const api = {
     request(`/memory/proposals/${id}/resolve`, { method: "POST", body }),
   resolveApproval: (id, body) =>
     request(`/approvals/requests/${id}/resolve`, { method: "POST", body }),
+  resolveBudgetContinue: (name, body) =>
+    request(`/bots/${encodeURIComponent(name)}/budget-continue/resolve`, {
+      method: "POST",
+      body,
+    }),
   resolveBotDelete: (bot, id, body) =>
     request(`/bots/${encodeURIComponent(bot)}/household/delete-requests/${id}`, {
       method: "POST",

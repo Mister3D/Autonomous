@@ -48,6 +48,28 @@
             :muted="!!managerTaken"
             v-model="isManager"
           />
+          <div class="field create-budget-fields">
+            <label>{{ t("create.maxToolCalls") }}</label>
+            <input
+              v-model="maxToolCalls"
+              type="number"
+              min="0"
+              step="1"
+              :placeholder="t('create.budgetUnlimited')"
+            />
+            <p class="field-hint">{{ t("create.maxToolCallsHint") }}</p>
+          </div>
+          <div class="field create-budget-fields">
+            <label>{{ t("create.maxWallS") }}</label>
+            <input
+              v-model="maxWallS"
+              type="number"
+              min="0"
+              step="1"
+              :placeholder="t('create.budgetUnlimited')"
+            />
+            <p class="field-hint">{{ t("create.maxWallSHint") }}</p>
+          </div>
         </div>
       </div>
       <div class="create-avatar-block">
@@ -98,6 +120,8 @@ const model = ref("");
 const internet = ref(true);
 const memoryAccess = ref(true);
 const isManager = ref(false);
+const maxToolCalls = ref("");
+const maxWallS = ref("");
 const busy = ref(false);
 const error = ref("");
 const ready = computed(() => setupReady());
@@ -161,6 +185,8 @@ async function submit() {
     return;
   }
   try {
+    const toolsN = Number.parseInt(String(maxToolCalls.value || "").trim(), 10);
+    const wallN = Number.parseInt(String(maxWallS.value || "").trim(), 10);
     const bot = await api.createBot({
       name: display,
       internet: internet.value,
@@ -169,6 +195,8 @@ async function submit() {
       model: model.value.trim(),
       avatar: avatar.value,
       avatar_color: avatarColor.value,
+      max_tool_calls: Number.isFinite(toolsN) && toolsN > 0 ? toolsN : 0,
+      max_wall_s: Number.isFinite(wallN) && wallN > 0 ? wallN : 0,
     });
     state.currentBot = bot.name;
     state.tab = "discussion";

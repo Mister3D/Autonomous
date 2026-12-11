@@ -77,6 +77,9 @@ class BotSchema(Schema):
     capability = fields.Str(validate=validate.OneOf(CAPABILITIES))
     internet = fields.Bool()
     auto_sleep = fields.Bool()
+    auto_approve = fields.Bool()
+    max_tool_calls = fields.Integer()
+    max_wall_s = fields.Integer()
     memory_access = fields.Bool()
     thinking = fields.Str()
     is_manager = fields.Bool()
@@ -128,6 +131,37 @@ class BotCreateSchema(Schema):
             )
         },
     )
+    auto_approve = fields.Bool(
+        load_default=False,
+        metadata={
+            "description": (
+                "Auto-accept positive human waits: desk Allow (+ create VM), "
+                "vault access grant, ask_approval Accept. Does not fill "
+                "credential forms, clarify answers, delete confirmations, "
+                "or run-budget continue cards."
+            )
+        },
+    )
+    max_tool_calls = fields.Integer(
+        load_default=0,
+        allow_none=True,
+        metadata={
+            "description": (
+                "Optional tool-call budget per task (0 / omitted = unlimited). "
+                "When hit, a continue card asks a human (never auto_approve)."
+            )
+        },
+    )
+    max_wall_s = fields.Integer(
+        load_default=0,
+        allow_none=True,
+        metadata={
+            "description": (
+                "Optional wall-clock budget in seconds per task "
+                "(0 / omitted = unlimited). When hit, same continue card."
+            )
+        },
+    )
     model = fields.Str(load_default=None)
     thinking = fields.Raw(
         load_default=None,
@@ -158,6 +192,22 @@ class BotPatchSchema(Schema):
         metadata={
             "description": "Stop desk after 5 min idle (default true). Disable for long-running scripts."
         }
+    )
+    auto_approve = fields.Bool(
+        metadata={
+            "description": (
+                "Auto-accept desk Allow, vault access grants, and ask_approval Accept "
+                "(default false). Not for credential forms / clarify / delete / budgets."
+            )
+        }
+    )
+    max_tool_calls = fields.Integer(
+        allow_none=True,
+        metadata={"description": "Tool-call budget (0 = unlimited)."},
+    )
+    max_wall_s = fields.Integer(
+        allow_none=True,
+        metadata={"description": "Wall-clock budget in seconds (0 = unlimited)."},
     )
     memory_access = fields.Bool(
         metadata={

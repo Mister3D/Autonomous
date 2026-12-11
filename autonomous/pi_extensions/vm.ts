@@ -268,17 +268,16 @@ export default function (pi: ExtensionAPI) {
       `url: ${url}\n`;
     if (showInChat) {
       text +=
-        "Show this capture to the user IN your assistant reply: paste the markdown below " +
-        "where you want the image to appear (same pattern as files_share_image). Do not tell " +
-        "the user to open the tool row — the picture belongs in your message.\n";
+        "Show this capture IN your assistant reply (same bubble as your text): paste " +
+        "the markdown below. Do not open a separate image-only message — the picture " +
+        "belongs with your written answer.\n";
       if (markdown) {
         text += `Paste this markdown into your reply:\n${markdown}\n`;
       }
       text +=
-        "NEXT REQUIRED: paste that markdown into your assistant reply now. " +
+        "NEXT: paste that markdown into your assistant reply together with your text. " +
         "You never see the pixels — one optional vm_look (colour / shape / on-screen text) " +
-        "is enough before you describe the capture; do not stack another chat screenshot " +
-        "or keep clicking/dragging until the user sees this one.\n";
+        "is enough before you describe; do not stack another chat screenshot until verified.\n";
     } else {
       text += "Silent capture (show_in_chat=false) — not for the user reply.\n";
     }
@@ -293,19 +292,19 @@ export default function (pi: ExtensionAPI) {
     label: "VM screenshot",
     description:
       "Capture this bot's desktop (X11) for the user. Requires a running desk. " +
-      "show_in_chat=true (default): paste that markdown into your assistant reply " +
-      "(host does not insert it; do not tell the user to open the tool row). " +
-      "You never see the pixels — one optional vm_look (color, shape, on-screen text) " +
-      "before describing; never invent colour/shape/result from a gesture you meant " +
-      "to make, exit_code=0, or memory of the toolbar. Paste the capture before more " +
-      "GUI thrash or another chat screenshot. GUI tasks end with this capture + a " +
+      "show_in_chat=true (default): paste the returned markdown into your assistant " +
+      "reply bubble together with your text (one message — not a separate image-only " +
+      "bubble). You never see the pixels — one optional vm_look (color, shape, " +
+      "on-screen text) before describing; never invent colour/shape/result from a " +
+      "gesture you meant to make, exit_code=0, or memory of the toolbar. Do not stack " +
+      "another chat screenshot until verified. GUI tasks end with this capture + a " +
       "short reply. show_in_chat=false: silent chain.",
     parameters: Type.Object({
       show_in_chat: Type.Optional(
         Type.Boolean({
           description:
-            "If true (default), returns markdown you paste into your assistant reply so the " +
-            "user sees the PNG in the message. Set false for silent tool-chain use.",
+            "If true (default), returns markdown to paste into your assistant reply " +
+            "with your text. Set false for silent tool-chain use.",
         }),
       ),
     }),
@@ -809,27 +808,13 @@ export default function (pi: ExtensionAPI) {
       "packages (apt, apt-get, dnf, yum, pacman, pip). Process checks (command -v, pgrep, ps) still run. " +
       "Canvas or drawing stays on those tools. " +
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
-      "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
-      "never a hand-built .ods, never a headless batch/script API to fake the " +
-      "desktop UI). When the task needs a desktop app (calculator, drawing, " +
-      "spreadsheet, …), install/launch a real packaged application — never write a one-off " +
-      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. Generating an image " +
-      "file the user asked for (PIL/cairo/ImageMagick/… → PNG then files_share_image) is " +
-      "fine when no desktop app is in play — once you launched a packaged GUI app for " +
-      "this task, do not fall back to shell image synthesis; stay in the UI or switch " +
-      "packaged apps once. If that app's UI is " +
-      "unusable after menus/keyboard chords and one verifying vm_look, kill/close that " +
-      "process first, then install/launch another packaged app of the same kind once " +
-      "(gui launch budget: at most two setsid desktop apps — after that, menus/chords " +
-      "only; a third setsid is refused) — do not thrash Escape/click on the broken UI, " +
-      "do not leave two overlapping apps of the same kind, hop apps repeatedly, or fall " +
-      "back to a DIY GUI script or PIL/cairo PNG. Prefer " +
-      "vm_screenshot (paste markdown) over saving " +
-      "gnome-screenshot / scrot files for the user-facing capture — once a " +
-      "desktop app is active, scrot / gnome-screenshot are refused (use " +
-      "vm_screenshot). Do not analyse desktop " +
-      "screenshots with PIL, ImageMagick, or python pixel loops to choose clicks — that is " +
-      "vm_look / vm_ground territory. " +
+      "and not a look loop. Prefer an already-installed packaged app when the task needs " +
+      "a desktop tool; if the UI is unusable after menus/keyboard chords and one verifying " +
+      "vm_look, you may switch packaged apps (gui launch budget: at most two setsid " +
+      "desktop apps — a third setsid is refused). Prefer vm_screenshot (paste markdown " +
+      "into the assistant reply) for user-facing captures. Do not analyse desktop screenshots with PIL, " +
+      "ImageMagick, or python pixel loops to choose clicks — that is vm_look / " +
+      "vm_ground territory. " +
       "NOT for signup/login/download walls or on-page challenges: use browser_* + vm_* — " +
       "never claim it cannot be done after only curl / CLI. No curl/wget (any User-Agent) " +
       "/ CDP scrape of a site you browse " +

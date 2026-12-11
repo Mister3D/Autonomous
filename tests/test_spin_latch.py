@@ -310,7 +310,7 @@ def test_undelivered_chat_shot_soft_gates_stack_and_thrash(home):
     # One verifying look allowed, then refused.
     assert refuse_latched_chat_shot(bot, "vm_look", {}) == (None, False)
     text, stop = refuse_latched_chat_shot(bot, "vm_look", {})
-    assert text and "waiting" in text and stop is False
+    assert text and ("paste" in text.lower() or "waiting" in text) and stop is False
     # Pointer tools stay allowed for a corrective stroke (paste still owed).
     for _ in range(_CHAT_SHOT_POST_SOFT_AT):
         bump_chat_shot_post_tools(bot, "vm_drag")

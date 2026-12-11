@@ -38,7 +38,7 @@ POST   /auth/password               # {current_password, new_password} — force
 POST   /auth/logout
 
 GET    /bots
-POST   /bots                        # free-form {name} (spaces/CAPS OK) → label + auto slug; slug?; is_manager? (only one → 409 manager_exists)
+POST   /bots                        # free-form {name} (spaces/CAPS OK) → label + auto slug; slug?; is_manager? (only one → 409 manager_exists); auto_approve?
 GET    /bots/token-usage            # daily cumulative token series per living bot (Settings chart)
 GET    /bots/:name                  # :name = technical slug
 GET    /bots/:name/package          # disk footprint (VM layer + ~/files + chat + Pi)

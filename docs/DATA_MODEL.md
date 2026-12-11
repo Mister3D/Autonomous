@@ -29,6 +29,7 @@ $AUTONOMOUS_HOME/
   "capability": "none",
   "internet": true,
   "auto_sleep": true,
+  "auto_approve": false,
   "memory_access": true,
   "thinking": "medium",
   "tokens_in": 0,
@@ -53,6 +54,10 @@ $AUTONOMOUS_HOME/
 `last_message_at` is computed when listing (`MAX(messages.created_at)`), not a SQLite column. No messages → `null`; the UI then sorts on `created_at`.
 
 Desktop sleep columns: `auto_sleep` (default 1), `desk_last_active_at`. See [features/desk-screen.md](./features/desk-screen.md).
+
+`auto_approve` (default 0): auto-accept desk Allow, vault access grants, and `ask_approval` Accept. See [features/auto-approve.md](./features/auto-approve.md).
+
+`max_tool_calls` / `max_wall_s` (default 0 = unlimited): optional run budgets → continue card (never auto_approve). See [features/run-budgets.md](./features/run-budgets.md).
 
 `thinking` (text, default `medium`): Pi thinking level — `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Spawn uses `--thinking <level>`; a live session gets RPC `set_thinking_level`. Applies on the **next** provider request; does **not** restart the session or flush the prefix cache. See [features/pi-agent.md](./features/pi-agent.md).
 

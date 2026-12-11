@@ -1,7 +1,7 @@
 # Autonomous — read this first
 
 You are a Cursor agent working on the **Autonomous** repo.  
-The user has (probably) told you to read this file and then get to work: **do exactly that**.
+The user has told you to read this file and then get to work: **do exactly that**.
 
 ## 1. Mindset (important)
 
@@ -47,6 +47,8 @@ The user has (probably) told you to read this file and then get to work: **do ex
 | [features/browser-nav.md](./features/browser-nav.md) | Generic web nav: CDP + iframes (`frames_snapshot`) + VNC drag + Pi tools |
 | [features/botmail.md](./features/botmail.md) | Tell / Ask @bot, queue if busy, follow-up on reply |
 | [features/bots-create.md](./features/bots-create.md) | Free-form name + auto technical slug |
+| [features/auto-approve.md](./features/auto-approve.md) | Bot flag: auto-accept desk / vault access / ask_approval |
+| [features/run-budgets.md](./features/run-budgets.md) | Optional max tools / wall → continue card (never auto_approve) |
 | [features/bot-package.md](./features/bot-package.md) | Package size in Details (VM + files + chat) |
 | [features/chat-files.md](./features/chat-files.md) | Chat attachments → ~/files/upload |
 | [features/composer-drafts.md](./features/composer-drafts.md) | Per-bot composer drafts (sessionStorage, per tab) |
@@ -75,14 +77,6 @@ Local index: [features/README.md](./features/README.md).
 | [API.md](./API.md) | HTTP map (+ live OpenAPI) |
 | [CLI.md](./CLI.md) | CLI |
 | [DATA_MODEL.md](./DATA_MODEL.md) | SQLite |
-| [manual-chat-tests.md](./manual-chat-tests.md) | Live chat prompts (vault, calc, guard echo×250, multi-agent IM) — run by **id** |
-| [manual-chat-tests-runner.md](./manual-chat-tests-runner.md) | **How to launch MCT benches** (numbered_run, streak×3, hard-stop wall/tools) — use this, always |
-
-## 5. Typical user phrase
-
-> Read the readme in docs and then we'll get to work.
-
-Expected answer from you (in spirit):  
-"OK — I've read `docs/README.md`, skimmed the Vue components catalogue, and opened the relevant feature notes. If tasks had already been given, I'm handling the doc backlog. We can carry on."
-
-Language: **French**. Apply code without asking; ask before `apt`/`pip`/package managers.
+| [../bench/README.md](../bench/README.md) | **Benches MCT** (catalogue complet : prompts, Expect, budgets, lancement) |
+| [manual-chat-tests.md](./manual-chat-tests.md) | Pointeur → `bench/README.md` |
+| [manual-chat-tests-runner.md](./manual-chat-tests-runner.md) | Pointeur → `bench/README.md` (lancer `numbered_run`) |

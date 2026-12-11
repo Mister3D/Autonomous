@@ -100,6 +100,11 @@ def create_request(
         log.exception("approval waiting status for %s", bot)
     out = get_request(rid, home=home)
     BUS.publish("approval.request", {"request": out}, bot=bot)
+    if bots_svc.auto_approve_enabled(bot, home=home):
+        try:
+            return resolve_request(rid, action="approve", home=home)
+        except Exception:
+            log.exception("auto_approve approval for %s", bot)
     return out
 
 

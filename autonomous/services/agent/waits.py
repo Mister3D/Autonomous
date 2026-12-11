@@ -117,6 +117,24 @@ def list_pending_human_waits_for_bot(bot: str, *, home: Path | None = None) -> l
             )
     except Exception:
         pass
+    try:
+        from autonomous.services import run_budgets as budget_svc
+
+        for req in budget_svc.list_pending_for_bot(bot, home=home):
+            items.append(
+                {
+                    "id": f"budget:{req.get('id')}",
+                    "bot": bot,
+                    "label": label,
+                    "kind": "budget_continue",
+                    "title": str(req.get("title") or "Budget"),
+                    "body": str(req.get("prompt") or ""),
+                    "path": path,
+                    "created_at": req.get("created_at") or "",
+                }
+            )
+    except Exception:
+        pass
     return items
 
 def list_pending_human_waits(*, home: Path | None = None) -> list[dict[str, Any]]:

@@ -82,6 +82,24 @@ def migrate(home: Path | None = None) -> list[int]:
             "TEXT NOT NULL DEFAULT '[]'",
         )
         _ensure_column(conn, "bots", "api_token_hash", "TEXT")
+        _ensure_column(
+            conn,
+            "bots",
+            "auto_approve",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn,
+            "bots",
+            "max_tool_calls",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            conn,
+            "bots",
+            "max_wall_s",
+            "INTEGER NOT NULL DEFAULT 0",
+        )
         # Host shell feature removed — drop leftover column on upgraded DBs.
         _drop_column_if_exists(conn, "bots", "allow_host_shell")
         _drop_column_if_exists(conn, "bots", "allow_vm_shell")

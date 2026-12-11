@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import uuid
@@ -17,6 +18,8 @@ from autonomous.services import chat as chat_svc
 from autonomous.services.crypto_box import decrypt, encrypt
 from autonomous.services.errors import NotFound, ValidationError
 from autonomous.services.events import BUS
+
+log = logging.getLogger("autonomous.vault")
 
 
 
@@ -604,6 +607,12 @@ def create_request(
         bots_svc.patch_bot(bot, {"status": "waiting"}, home=home)
     except Exception:
         pass
+    # Access grants only — credential / login / secret forms need human values.
+    if kind == "access" and bots_svc.auto_approve_enabled(bot, home=home):
+        try:
+            return resolve_request(req_id, action="approve", home=home)
+        except Exception:
+            log.exception("auto_approve vault access for %s", bot)
     return req
 
 

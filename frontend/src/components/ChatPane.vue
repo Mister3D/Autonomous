@@ -20,7 +20,7 @@
       @keydown.esc.prevent="closeLightbox"
     >
       <button type="button" class="img-lightbox-close" :aria-label="t('chat.closeLightbox')" @click="closeLightbox">
-        ×
+        <span class="img-lightbox-close-x" aria-hidden="true"></span>
       </button>
       <!-- Frame shrink-wraps the img so % marks / drag SVG land on the pixel (same as thumbs). -->
       <div class="img-lightbox-frame" @click.stop>
@@ -281,6 +281,14 @@
           :data-msg-id="item.message.id"
         >
           <DeskRequestCard :message="item.message" />
+        </article>
+        <article
+          v-else-if="item.kind === 'budget'"
+          class="msg budget-req"
+          :class="{ 'msg-flash': flashMsgId === item.message.id }"
+          :data-msg-id="item.message.id"
+        >
+          <BudgetContinueCard :message="item.message" />
         </article>
         <article v-else-if="item.kind === 'resume'" class="msg agent-resume" :data-msg-id="item.message.id">
           <AgentResumeCard :message="item.message" />
@@ -851,6 +859,7 @@ import ToolGroup from "./ToolGroup.vue";
 import VaultRequestCard from "./VaultRequestCard.vue";
 import MemoryProposalCard from "./MemoryProposalCard.vue";
 import ApprovalCard from "./ApprovalCard.vue";
+import BudgetContinueCard from "./BudgetContinueCard.vue";
 import BotDeleteCard from "./BotDeleteCard.vue";
 import ClarifyCard from "./ClarifyCard.vue";
 import DeskRequestCard from "./DeskRequestCard.vue";
@@ -957,7 +966,8 @@ const pendingHumanCardId = computed(() => {
         kind === "vault_request" ||
         kind === "approval_request" ||
         kind === "clarify_request" ||
-        kind === "bot_delete_request") &&
+        kind === "bot_delete_request" ||
+        kind === "budget_continue") &&
       st === "pending" &&
       m?.id
     ) {
@@ -1638,7 +1648,28 @@ function clearPending() {
   pending.value = [];
 }
 
+/** True when the bubble is only a desk ``vm_screenshot`` share line (no prose). */
+function isDeskShotOnlyAssistant(m) {
+  if (m?.role !== "assistant" || m?.meta?.streaming) return false;
+  if (m.attachments?.length) return false;
+  const c = String(m.content || "").trim();
+  if (!c) return false;
+  // Entire body = one or more desk-shot markdown images, nothing else.
+  const withoutShots = c
+    .replace(
+      /!\[[^\]]*\]\(\/api\/v1\/bots\/[^/\s)]+\/files\/raw\?path=[^)]*\.autonomous(?:%2F|\/)screenshots(?:%2F|\/)[^)]+\)/gi,
+      "",
+    )
+    .replace(
+      /!\[[^\]]*\]\(\/api\/v1\/bots\/[^/\s)]+\/screen\/screenshots\/[^)\s]+\)/gi,
+      "",
+    )
+    .replace(/\s+/g, "");
+  return withoutShots.length === 0 && /screenshots/i.test(c);
+}
+
 function showBubbleText(m) {
+  if (isDeskShotOnlyAssistant(m)) return false;
   const c = (m.content || "").trim();
   if (!c) return false;
   if (
@@ -2249,6 +2280,10 @@ function isDeskReq(m) {
   return m?.role === "event" && m?.meta?.kind === "desk_request";
 }
 
+function isBudgetContinue(m) {
+  return m?.role === "event" && m?.meta?.kind === "budget_continue";
+}
+
 const GUARD_TOKEN_RE = /^\s*GUARD\s*:\s*(CONTINUE|STOP)\b[\s.:!,;-]*/i;
 function isGuardPrefix(text) {
   const norm = String(text || "").toUpperCase().replace(/\s+/g, "");
@@ -2617,12 +2652,12 @@ const thread = computed(() => {
   }
 
   function isEmptyAssistant(m) {
-    return (
-      m?.role === "assistant" &&
-      !(m.content || "").trim() &&
-      !m?.meta?.streaming &&
-      !(m.attachments && m.attachments.length)
-    );
+    if (m?.role !== "assistant") return false;
+    if (m?.meta?.streaming) return false;
+    if (m.attachments && m.attachments.length) return false;
+    // Legacy host inject: image-only desk shot — belongs on the tool card, hide.
+    if (isDeskShotOnlyAssistant(m)) return true;
+    return !(m.content || "").trim();
   }
 
   for (let i = 0; i < msgs.length; i++) {
@@ -2687,6 +2722,10 @@ const thread = computed(() => {
     }
     if (isDeskReq(m)) {
       pushHumanCard("desk", m);
+      continue;
+    }
+    if (isBudgetContinue(m)) {
+      pushHumanCard("budget", m);
       continue;
     }
     flushActivity();

@@ -156,6 +156,9 @@ class BotList(MethodView):
                 internet=data.get("internet", True),
                 memory_access=data.get("memory_access", True),
                 is_manager=bool(data.get("is_manager", False)),
+                auto_approve=bool(data.get("auto_approve", False)),
+                max_tool_calls=int(data.get("max_tool_calls") or 0),
+                max_wall_s=int(data.get("max_wall_s") or 0),
                 model=model,
                 thinking=data.get("thinking"),
                 avatar=data.get("avatar"),
@@ -871,6 +874,23 @@ class DeskRequestResolve(MethodView):
             except Exception:
                 pass
             return {"ok": True}
+        except AutonomousError as exc:
+            _handle(exc)
+
+
+@blp.route("/<string:name>/budget-continue/resolve")
+class BudgetContinueResolve(MethodView):
+    def post(self, name):
+        """Continue or stop after a run-budget card. Body: {action: continue|stop}.
+
+        Never auto-approved — human UI or Cursor/API only.
+        """
+        from autonomous.services import run_budgets as budget_svc
+
+        body = request.get_json(silent=True) or {}
+        action = (body.get("action") or "").strip().lower()
+        try:
+            return budget_svc.resolve(name, action=action, home=g.home)
         except AutonomousError as exc:
             _handle(exc)
 

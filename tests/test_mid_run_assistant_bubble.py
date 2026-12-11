@@ -80,8 +80,8 @@ def test_message_end_tools_without_text_skips_bubble(home):
     assert session.ctx.get("assistant_replied") is False
 
 
-def test_show_in_chat_screenshot_queues_assistant_image(home):
-    """Host embeds show_in_chat screenshot markdown when the model does not paste."""
+def test_show_in_chat_screenshot_waits_for_llm_reply_bubble(home):
+    """Host queues markdown but does not open an image-only bubble mid-tool."""
     from autonomous.services.agent.spin_latch import clear_spin_latch
 
     bot = "shotbubble"
@@ -102,15 +102,30 @@ def test_show_in_chat_screenshot_queues_assistant_image(home):
             "durationMs": 5,
         }
     )
-    assert md in (session.ctx.get("content") or "")
+    # Queued for the real reply — no early empty assistant bubble.
     assert md in (session.ctx.get("pending_images_md") or [])
     assert session.ctx.get("last_chat_shot_md") == md
-    assert not session.ctx.get("chat_shot_pending")
+    assert session.ctx.get("chat_shot_pending") is True
+    assert not session.ctx.get("msg_id")
+    assert md not in (session.ctx.get("content") or "")
+    # Final LLM reply: text then flush merges the capture into the same bubble.
+    session.on_message_end(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "stopReason": "stop",
+                "content": [{"type": "text", "text": "Voici le résultat."}],
+            },
+        }
+    )
     session.on_agent_settled({"type": "agent_settled", "aborted": False})
     msgs = chat_svc.list_messages(bot, home=home)
     assistants = [m for m in msgs if m.get("role") == "assistant"]
-    assert assistants
-    assert md in (assistants[-1].get("content") or "")
+    assert len(assistants) == 1
+    body = assistants[0].get("content") or ""
+    assert "Voici le résultat." in body
+    assert md in body
     clear_spin_latch(bot)
 
 
@@ -139,9 +154,6 @@ def test_tmp_image_markdown_is_repaired_to_share_url(home):
             "durationMs": 5,
         }
     )
-    # Host already opened a bubble with the real markdown — close it so the
-    # next model turn is a fresh message_end (same pattern as prod thrash).
-    session.close_assistant()
     session.on_message_end(
         {
             "type": "message_end",

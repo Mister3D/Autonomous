@@ -2735,6 +2735,67 @@ button.thinking-row.waiting-jump-btn:focus-visible {
   white-space: nowrap;
 }
 
+.details-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.65rem 0;
+}
+.details-budget-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 0.75rem;
+  padding-left: 2.25rem;
+}
+.details-budget-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+.details-budget-fields input {
+  width: 100%;
+}
+.budget-detail {
+  margin: 0.35rem 0 0.5rem;
+}
+.budget-stats {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+.details-budget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.65rem 0;
+}
+.details-budget-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 0.75rem;
+  padding-left: 2.25rem;
+}
+.details-budget-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+.details-budget-fields input {
+  width: 100%;
+}
+.budget-detail {
+  margin: 0.35rem 0 0.5rem;
+}
+.budget-stats {
+  margin: 0 0 0.75rem;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
 .package-usage {
   padding: 0.7rem 0.05rem 0.2rem;
 }
@@ -7669,11 +7730,13 @@ a.bot-mention:hover,
   display: inline-block;
   max-width: min(96vw, 1200px);
   max-height: 92vh;
-  border-radius: 12px;
+  /* Pas de radius / overflow:hidden — une capture pleine (ex. 1920×1200) ne doit
+     pas être rognée aux coins. */
+  border-radius: 0;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
   background: #111;
   cursor: default;
-  overflow: hidden;
+  overflow: visible;
 }
 .img-lightbox-frame img,
 .img-lightbox img {
@@ -7683,7 +7746,7 @@ a.bot-mention:hover,
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: 12px;
+  border-radius: 0;
   cursor: default;
 }
 /* Marks / drag SVG cloned from the thumb — slightly larger in zoom. */
@@ -7714,15 +7777,45 @@ a.bot-mention:hover,
   position: absolute;
   top: 0.85rem;
   right: 1rem;
+  box-sizing: border-box;
   width: 2.4rem;
   height: 2.4rem;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
   color: #fff;
-  font-size: 1.6rem;
-  line-height: 1;
+  display: grid;
+  place-items: center;
+  line-height: 0;
+  font-size: 0;
   cursor: pointer;
+}
+/* Croix géométrique (2 barres) — évite le glyphe × décentré selon la police. */
+.img-lightbox-close-x {
+  position: relative;
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.img-lightbox-close-x::before,
+.img-lightbox-close-x::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 14px;
+  height: 2px;
+  margin: -1px 0 0 -7px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.img-lightbox-close-x::before {
+  transform: rotate(45deg);
+}
+.img-lightbox-close-x::after {
+  transform: rotate(-45deg);
 }
 .img-lightbox-close:hover {
   background: rgba(255, 255, 255, 0.24);
