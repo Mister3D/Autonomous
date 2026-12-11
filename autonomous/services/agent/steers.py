@@ -1414,14 +1414,13 @@ _CHAT_SHOT_DELIVER_STEER = (
 _EMPTY_SURFACE_RE = re.compile(
     r"(?i)\b("
     r"blank|empty|nothing\s+drawn|no\s+(?:shapes?|content)|completely\s+white|"
-    r"no\s+(?:circle|ellipse|drawing|stroke)|"
+    r"no\s+(?:drawing|stroke)|"
     r"canvas\s+is\s+(?:empty|blank|a\s+blank)|"
     r"white\s+drawing\s+area\s+with\s+no"
     r")\b"
 )
 
 # App shell open but no working document yet (splash / empty main window).
-# Generic — not tied to a product name; soft-gates must not demand a drag.
 _NO_DOCUMENT_RE = re.compile(
     r"(?i)\b("
     r"splash(?:\s+screen)?|welcome\s+screen|start(?:up)?\s+screen|"
@@ -1434,8 +1433,7 @@ _NO_DOCUMENT_RE = re.compile(
     r")\b"
 )
 
-# Document-setup dialogs only (New / size). Colour / error modals are separate —
-# they must not latch desk_setup_open (that skipped empty-surface stroke gates).
+# Document-setup dialogs only (New / size).
 _MODAL_SETUP_DIALOG_RE = re.compile(
     r"(?i)\b("
     r"create\s+a\s+new\s+(?:image|document|file)|"
@@ -1454,34 +1452,7 @@ _COLOUR_PICKER_DIALOG_RE = re.compile(
     r")\b"
 )
 
-# Adjustment / filter dialogs — wrong path for setting drawing FG/BG.
-_COLOUR_FILTER_DIALOG_RE = re.compile(
-    r"(?i)\b("
-    r"colou?r\s+balance|"
-    r"hue[- ]?saturation|"
-    r"shadows?[- ]?highlights?|"
-    r"(?:curves?|levels)\s+dialog|"
-    r"colou?r\s+temperature|"
-    r"invert\s+(?:colou?rs?|dialog)|"
-    r"colou?rs?\s*→\s*invert|"
-    r"brightness[- ]?contrast"
-    r")\b"
-)
-
-# In-app batch consoles — shell Script-Fu is already refused; the GUI console
-# is the same bypass (type PDB instead of pointer draw) and burns the budget.
-_SCRIPT_CONSOLE_RE = re.compile(
-    r"(?i)\b("
-    r"script[- ]?fu\s+console|"
-    r"python[- ]?fu\s+(?:console|dialog)|"
-    r"script[- ]?fu\s+(?:dialog|window)|"
-    r"filters?\s*(?:→|->|/)\s*script[- ]?fu|"
-    r"plug[- ]?in\s+browser|"
-    r"procedure\s+browser"
-    r")\b"
-)
-
-# Other blocking dialogs (clipboard warning, save, …) — not colour triage.
+# Other blocking dialogs (clipboard warning, save, …).
 _ANY_DIALOG_OPEN_RE = re.compile(
     r"(?i)\b("
     r"modal\s+dialog|(?:a|the)\s+dialog\s+(?:titled|named|is\s+open|appears|is\s+blocking)|"
@@ -1508,71 +1479,7 @@ _DESK_COLOUR_PICKER_STEER = (
     "HOST — a foreground/background colour dialog is open.\n"
     "Set the colour the user asked for (type RGB/hex or pick the swatch), "
     "then confirm with OK/Return — do not Escape. After OK, ONE vm_look to "
-    "confirm the FG/BG swatch changed, then fill or stroke on the document. "
-    "Do not open Colors→Balance / Invert / Curves to change drawing colours."
-)
-
-_DESK_COLOUR_FILTER_STEER = (
-    "HOST — a colour-adjustment filter dialog is open (Balance / Hue / "
-    "Curves / Invert / Shadows).\n"
-    "Cancel it (Escape). Drawing colours come from the FG/BG swatches: "
-    "double-click the swatch, set the colour, OK, then Edit→Fill or stroke "
-    "the selection/path. Do not thrash filter dialogs."
-)
-
-_DESK_SCRIPT_CONSOLE_STEER = (
-    "HOST — a Script-Fu / Python-Fu console or plug-in browser is open.\n"
-    "Close it (Escape). Do not type batch/PDB into that console to fake the "
-    "canvas. Draw with pointer tools: Free Select / Paths / shape tools, "
-    "FG/BG swatches, Edit→Fill or stroke selection. Then ONE vm_look."
-)
-
-# Active selection / path work-in-progress — not a finished empty canvas.
-# Free Select / Paths often leave a white canvas + marching ants; treating that
-# as "blank" gated further canvas strokes and burned the tool budget.
-_SELECTION_PRESENT_RE = re.compile(
-    r"(?i)\b("
-    r"marching\s+ants|selection\s+outline|active\s+selection|"
-    r"selected\s+(?:area|region|path|shape)|"
-    r"(?:triangular|rectangle|elliptical|circular|polygon)\s+selection|"
-    r"selection\s+(?:is\s+)?(?:visible|present|active)|"
-    r"path\s+(?:outline|is\s+visible)|lasso\s+selection|"
-    r"free\s+select(?:ion)?\s+(?:tool\s+)?(?:active|selected)"
-    r")\b"
-)
-
-# Open / unfinished vector path — not protective WIP; needs close+fill/stroke.
-_PATH_INCOMPLETE_RE = re.compile(
-    r"(?i)\b("
-    r"path\s+is\s+open|open\s+(?:path|vector)|not\s+closed|"
-    r"unclosed\s+path|incomplete\s+path|"
-    r"partial(?:ly)?\s+(?:drawn\s+)?path|"
-    r"no\s+closed\s+\w+|"
-    r"single\s+(?:anchor|path\s+anchor)\s+point|"
-    r"only\s+(?:a\s+)?(?:single\s+)?(?:anchor|line\s+segment)|"
-    r"two\s+connected\s+line\s+segments|"
-    r"path\s+consisting\s+of\s+(?:two|a\s+few|several)\s+"
-    r"(?:anchor|line|segment)"
-    r")\b"
-)
-
-_PATH_ACTIONS_VISIBLE_RE = re.compile(
-    r"(?i)\b("
-    r"selection\s+from\s+path|fill\s+path|stroke\s+path|"
-    r"paths?\s+(?:tool|panel|dialog|dockable|dock)"
-    r")\b"
-)
-
-# Closed path / polygon ready to commit via Fill Path / Stroke Path.
-_PATH_CLOSED_READY_RE = re.compile(
-    r"(?i)\b("
-    r"closed\s+(?:\w+\s+){0,3}(?:path|triangle|polygon|shape)|"
-    r"path\s+is\s+closed|"
-    r"(?:triangle|polygon)\s+path\s+with\s+three\s+"
-    r"(?:nodes|anchors|points|segments)|"
-    r"three\s+(?:nodes|anchors|points).{0,60}closed|"
-    r"closed\s+into\s+a\s+(?:triangle|polygon)"
-    r")\b"
+    "confirm the FG/BG swatch changed, then continue on the document."
 )
 
 # Visual goal tokens from the user's last request (generic desk tasks).
@@ -1600,7 +1507,6 @@ _GOAL_COLORS = frozenset(
         "blanc",
     }
 )
-# Canonical shape → acceptable look synonyms (and peers that count as "other").
 _GOAL_SHAPE_GROUPS: dict[str, frozenset[str]] = {
     "circle": frozenset({"circle", "ellipse", "oval", "cercle"}),
     "ellipse": frozenset({"circle", "ellipse", "oval", "cercle"}),
@@ -1631,51 +1537,10 @@ _DESK_MISMATCH_STEER = (
     "HOST — your last screen check does not match the user's requested "
     "result (wrong shape, colour, or on-screen content).\n"
     "vm_drag is paused until you change tool/attributes with menus or "
-    "keyboard (vm_key / vm_type). Undo if needed. For wrong colours: set "
-    "FG/BG via the swatch dialog (not Colors→Balance/Invert), then "
-    "fill/stroke. Then ONE real stroke on the document surface, ONE "
-    "verifying vm_look, then ONE replacement chat screenshot via "
-    "vm_screenshot (not scrot). Do not hop apps."
-)
-
-_DESK_PATH_INCOMPLETE_STEER = (
-    "HOST — a path/vector tool left an open or incomplete path, not the "
-    "finished shape.\n"
-    "Stop dragging new segments. Close the path (click the first anchor or "
-    "the app's close-path control), set FG/BG via the swatches, then use "
-    "Selection from Path / Fill Path / Stroke Path (or Edit→Fill / stroke "
-    "selection). ONE vm_look to verify shape and colours, then ONE "
-    "vm_screenshot in the reply. Do not hop apps."
-)
-
-_DESK_PATH_READY_STEER = (
-    "HOST — the path/shape is closed on the canvas, but fill/stroke colours "
-    "are not committed yet.\n"
-    "Do NOT drag more segments. Set FG (and BG if needed) via the swatches, "
-    "then click Fill Path and/or Stroke Path in the tool options (or "
-    "Selection from Path → Edit→Fill / stroke). ONE vm_look to confirm the "
-    "requested colours, then ONE vm_screenshot in the reply. Do not hop apps."
-)
-
-# Freehand paint tools are a poor fit for filled polygons the user asked for.
-_WRONG_FILL_TOOL_RE = re.compile(
-    r"(?i)\b("
-    r"(?:paintbrush|pencil|airbrush|ink|calligraphy|paint)\s+tool\s+"
-    r"(?:is\s+)?(?:active|selected)|"
-    r"(?:active|selected)\s+tool[:\s]+(?:paintbrush|pencil|airbrush|ink)|"
-    r"tool\s+options(?:\s+panel)?(?:\s+heading)?[:\s]+(?:paintbrush|pencil|brush)|"
-    r"paintbrush\s+(?:is\s+)?(?:active|selected)"
-    r")\b"
-)
-
-_DESK_WRONG_FILL_TOOL_STEER = (
-    "HOST — a freehand paint tool is active, but the user asked for a filled "
-    "shape with a coloured border.\n"
-    "Switch to Free Select / lasso (or Paths), close the shape, set FG/BG via "
-    "the swatches, then Edit→Fill / stroke selection (or Fill Path / Stroke "
-    "Path). Do not outline with the paintbrush and do not stop to ask the "
-    "user whether to continue. ONE vm_look, then ONE vm_screenshot in the "
-    "reply when the colours match."
+    "keyboard (vm_key / vm_type). Undo if needed. Set colours via the app's "
+    "swatches or colour dialog, then ONE real stroke on the document surface, "
+    "ONE verifying vm_look, then ONE replacement chat screenshot via "
+    "vm_screenshot. Do not hop apps."
 )
 
 # Settled with a delivered chat shot but no confirming look yet.
@@ -1722,7 +1587,7 @@ def goal_look_mismatch(
 ) -> tuple[bool, str]:
     """True when the look contradicts colour/shape asked in the user goal.
 
-    Generic attribute check — not tied to a scenario id.
+    Generic attribute check — not tied to a scenario id or app recipe.
     """
     colors, shapes = _tokenize_goal(user_goal)
     if not colors and not shapes:
@@ -1730,19 +1595,13 @@ def goal_look_mismatch(
     blob = str(look_blob or "").lower()
     if not blob.strip():
         return False, ""
-    path_incomplete = bool(_PATH_INCOMPLETE_RE.search(blob))
-    # Closed selection/path outline is WIP; an open/unfinished path is not.
-    selection_wip = bool(_SELECTION_PRESENT_RE.search(blob)) and not path_incomplete
-    # Empty surface already handled elsewhere; still a mismatch vs a shape goal.
-    # Skip when a selection/path outline is present (work in progress).
-    if shapes and _EMPTY_SURFACE_RE.search(blob) and not selection_wip:
+    if shapes and _EMPTY_SURFACE_RE.search(blob):
         return True, "empty"
     for canon in shapes:
         syns = _GOAL_SHAPE_GROUPS.get(canon, frozenset({canon}))
         wanted = _look_mentions_shape(blob, syns)
         others = _ALL_SHAPE_TOKENS - syns
         other_hit = _look_mentions_shape(blob, frozenset(others))
-        # Explicit negation — allow a few words between ("no closed triangle").
         if any(
             re.search(
                 rf"\b(?:no|not\s+a|isn't\s+a|is\s+not\s+a)"
@@ -1754,19 +1613,10 @@ def goal_look_mismatch(
             return True, "shape"
         if other_hit and not wanted:
             return True, "shape"
-    # Open/incomplete path while the goal asked for a closed filled shape.
-    if shapes and path_incomplete:
-        return True, "shape"
-    # Colour mismatch while a selection is still open is usually FG/BG / canvas
-    # chrome ("white … selection outline"), not a finished wrong stroke.
-    if selection_wip:
-        return False, ""
     for color in colors:
-        # Drawn content named another colour while the requested one is absent.
         if re.search(rf"\b{re.escape(color)}\b", blob):
             continue
         other_colors = _GOAL_COLORS - {color}
-        # Prefer strong "X line/stroke/outline/shape" mentions.
         for oc in other_colors:
             if re.search(
                 rf"\b{re.escape(oc)}\b.{{0,40}}\b("
@@ -1824,15 +1674,7 @@ def note_desk_setup_after_look(
 ) -> str | None:
     """Yield key/click soft-gates while splash / no-document / modal setup.
 
-    Generic desk hygiene: soft-gates that demand a canvas drag dead-lock when
-    the app still shows a splash or a New/OK dialog. Clear those gates and
-    steer once toward Ctrl+N / dialog confirm — not app- or MCT-specific.
-
-    Colour picker dialogs steer to set+OK (not Escape). Colour-filter
-    dialogs (Balance / Invert / …) steer to Cancel then FG/BG swatches.
-    Script-Fu / Python-Fu consoles steer to Escape then pointer draw.
-    Other blocking dialogs only clear key/click and ask for dismiss — they
-    do not latch ``desk_setup_open``.
+    Generic desk hygiene — not app- or MCT-specific recipes.
     """
     if tool_name != "vm_look":
         return None
@@ -1841,16 +1683,13 @@ def note_desk_setup_after_look(
     blob = _look_blob(result_text, details)
     setup_modal = bool(_MODAL_SETUP_DIALOG_RE.search(blob))
     no_doc = bool(_NO_DOCUMENT_RE.search(blob))
-    script_console = bool(_SCRIPT_CONSOLE_RE.search(blob))
     colour_picker = bool(_COLOUR_PICKER_DIALOG_RE.search(blob))
-    colour_filter = bool(_COLOUR_FILTER_DIALOG_RE.search(blob))
     any_dialog = bool(_ANY_DIALOG_OPEN_RE.search(blob))
     sent = state.setdefault("approach_sent", {})
     if setup_modal or no_doc:
         state["desk_setup_open"] = True
         _clear_key_spin(state, sent)
         _clear_click_spin(state, sent)
-        # Do not demand a canvas stroke while there is nothing to draw on.
         state.pop("spin_stroke_gated", None)
         if state.get("approach_steered_turn"):
             return None
@@ -1860,23 +1699,7 @@ def note_desk_setup_after_look(
         state["approach_steered_turn"] = True
         return _DESK_SETUP_STEER
     if state.pop("desk_setup_open", None):
-        # Setup finished — resume normal key/click flood accounting.
         pass
-    if script_console:
-        _clear_key_spin(state, sent)
-        _clear_click_spin(state, sent)
-        # Typing into the console is not canvas progress — keep stroke gated
-        # until a real Free Select / Paths stroke after Escape.
-        if not state.get("chat_shot_pending"):
-            state["spin_stroke_gated"] = True
-            state["desk_surface_incomplete"] = True
-        if state.get("approach_steered_turn"):
-            return None
-        if int(sent.get("spin:desk_script_console", 0) or 0) >= 1:
-            return None
-        sent["spin:desk_script_console"] = 1
-        state["approach_steered_turn"] = True
-        return _DESK_SCRIPT_CONSOLE_STEER
     if colour_picker:
         _clear_key_spin(state, sent)
         _clear_click_spin(state, sent)
@@ -1887,18 +1710,7 @@ def note_desk_setup_after_look(
         sent["spin:desk_colour_picker"] = 1
         state["approach_steered_turn"] = True
         return _DESK_COLOUR_PICKER_STEER
-    if colour_filter:
-        _clear_key_spin(state, sent)
-        _clear_click_spin(state, sent)
-        if state.get("approach_steered_turn"):
-            return None
-        if int(sent.get("spin:desk_colour_filter", 0) or 0) >= 1:
-            return None
-        sent["spin:desk_colour_filter"] = 1
-        state["approach_steered_turn"] = True
-        return _DESK_COLOUR_FILTER_STEER
     if any_dialog:
-        # Keep Escape/Return/OK reachable without treating this as New-doc setup.
         _clear_key_spin(state, sent)
         _clear_click_spin(state, sent)
         if state.get("approach_steered_turn"):
@@ -1922,60 +1734,38 @@ def note_empty_surface_after_stroke(
     """Flag incomplete desk work after a verifying look (empty or goal mismatch).
 
     Generic — empty-surface keywords and colour/shape tokens from the user
-    request, not a scenario-specific recipe.
+    request. No app-specific fill/stroke recipes.
     """
     if tool_name != "vm_look":
         return None
-    # Any desk look clears the post-stroke "look before chat shot" latch.
     state.pop("spin_shot_needs_look", None)
     if not state.get("desk_gui_active"):
         return None
-    # Need prior pointer progress, or a chat shot that still needs verify.
     if not (
         state.get("spin_progress_drag") or state.get("chat_shot_verify_needed")
     ):
         return None
     blob = _look_blob(result_text, details)
-    path_incomplete = bool(_PATH_INCOMPLETE_RE.search(blob))
-    path_ready = bool(_PATH_CLOSED_READY_RE.search(blob))
-    # Selection outline on a still-white canvas is progress, not "blank".
-    # An open/unfinished path is not protective WIP.
-    selection_wip = bool(_SELECTION_PRESENT_RE.search(blob)) and not path_incomplete
-    empty = bool(_EMPTY_SURFACE_RE.search(blob)) and not selection_wip
-    mismatch, why = goal_look_mismatch(user_goal, blob)
+    empty = bool(_EMPTY_SURFACE_RE.search(blob))
+    mismatch, _why = goal_look_mismatch(user_goal, blob)
     goal_ok = _look_confirms_goal(user_goal, blob)
     if goal_ok:
         state.pop("chat_shot_verify_needed", None)
         state.pop("desk_surface_incomplete", None)
         return None
-    # Closed path without committed fill/stroke colours still needs a fix.
-    needs_fix = bool(empty or mismatch or path_incomplete or path_ready)
+    needs_fix = bool(empty or mismatch)
     if not needs_fix:
         return None
     state["desk_surface_incomplete"] = True
     state["chat_shot_verify_needed"] = True
-    # Block another stroke until a keyboard/menu chord — but not while a
-    # show_in_chat capture is still undelivered (paste owns that window).
     if not state.get("chat_shot_pending"):
         state["spin_stroke_gated"] = True
-        # Escape hatch must stay open: clear key/click floods so menus work.
         sent = state.setdefault("approach_sent", {})
         _clear_key_spin(state, sent)
         _clear_click_spin(state, sent)
     if state.get("approach_steered_turn"):
         return None
     state["approach_steered_turn"] = True
-    if path_ready:
-        return _DESK_PATH_READY_STEER
-    # Prefer the path-close/fill/stroke recipe when the look shows an open
-    # path (and usually Fill Path / Stroke Path chrome).
-    if path_incomplete or (
-        why == "shape" and _PATH_ACTIONS_VISIBLE_RE.search(blob)
-    ):
-        return _DESK_PATH_INCOMPLETE_STEER
-    colors, shapes = _tokenize_goal(user_goal)
-    if shapes and _WRONG_FILL_TOOL_RE.search(blob):
-        return _DESK_WRONG_FILL_TOOL_STEER
     if mismatch and not empty:
         return _DESK_MISMATCH_STEER
     return _DESK_INCOMPLETE_STEER

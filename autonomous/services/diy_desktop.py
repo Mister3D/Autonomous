@@ -21,8 +21,7 @@ import re
 DIY_DESKTOP_REFUSAL = (
     "Refused: this writes or runs a one-off Tk/Qt/pygame/scripted-canvas "
     "mini-app that fakes a desktop tool, or drives a desktop app's headless "
-    "batch/script API from the shell (e.g. gimp -b / Script-Fu) instead of "
-    "the real GUI. "
+    "batch/script API from the shell instead of the real GUI. "
     "Install and launch a real packaged app of that kind "
     "(apt/dnf/… then DISPLAY=:1 setsid … → wmctrl -a → maximize), then use "
     "vm_ground → vm_click / vm_drag / vm_type / vm_key. "
@@ -70,20 +69,18 @@ _GTK = re.compile(
     r"(?:Gtk\.(?:Window|Application)|Gdk)",
     re.IGNORECASE | re.DOTALL,
 )
-# Headless / batch APIs that bypass the desktop UI the agent should drive.
-# Keep libreoffice --headless alone: PDF/export benches use it legitimately.
+# Headless / batch flags that bypass a desktop UI the agent should drive.
+# Keep libreoffice --headless alone: convert/export from the shell is fine.
 _HEADLESS_APP = re.compile(
-    r"(?<![A-Za-z0-9_])(?:gimp|inkscape)(?![A-Za-z0-9_])"
+    r"(?<![A-Za-z0-9_])(?:gimp|inkscape|krita|my?paint)(?![A-Za-z0-9_])"
     r"[^\n;|&]{0,160}?"
-    r"(?:(?<![A-Za-z0-9_])(?:-b|--batch(?:-interpreter)?|--export-(?:filename|type|png|pdf)|--export-file)(?![A-Za-z0-9_])|"
-    r"script-fu)",
+    r"(?<![A-Za-z0-9_])(?:-b|--batch(?:-interpreter)?|"
+    r"--export-(?:filename|type|png|pdf)|--export-file)(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
-# Script-Fu / PDB payloads written to disk then fed to gimp -b (heredoc or files).
+# In-app batch/console script APIs written to disk then fed to a headless GUI.
 _SCRIPT_FU = re.compile(
-    r"(?:gimp-(?:image-new|layer-new|ellipse-select|ellipse-fill|"
-    r"edit-fill|file-png-save|drawable-edit)|"
-    r"script-fu-|plug-in-script-fu)",
+    r"(?:script-fu-|plug-in-script-fu|python-fu-)",
     re.IGNORECASE,
 )
 

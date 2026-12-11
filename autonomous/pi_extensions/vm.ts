@@ -810,9 +810,8 @@ export default function (pi: ExtensionAPI) {
       "Canvas or drawing stays on those tools. " +
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
       "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
-      "never a hand-built .ods, never gimp -b / Script-Fu / --headless export to fake the " +
-      "desktop; the in-app Script-Fu / Python-Fu console is the same bypass — close it and " +
-      "draw with pointer tools). When the task needs a desktop app (calculator, drawing, " +
+      "never a hand-built .ods, never a headless batch/script API to fake the " +
+      "desktop UI). When the task needs a desktop app (calculator, drawing, " +
       "spreadsheet, …), install/launch a real packaged application — never write a one-off " +
       "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. Generating an image " +
       "file the user asked for (PIL/cairo/ImageMagick/… → PNG then files_share_image) is " +

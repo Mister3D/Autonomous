@@ -51,10 +51,9 @@ im.save("blue_circle.png")
 """
 
 SCRIPT_FU = """
-(let* ((image (car (gimp-image-new 800 600 RGB)))
-       (layer (car (gimp-layer-new image 800 600 RGBA-IMAGE "Background" 100 LAYER-MODE-NORMAL))))
-  (gimp-ellipse-select image 0 0 100 100 0 1 0 0)
-  (gimp-file-png-save 1 image layer "out.png" "out.png" 0 9 1 1 1 1 1))
+; headless batch console payload
+(script-fu-draw-something)
+(python-fu-eval "(print 1)")
 """
 
 CAIRO_APP = """

@@ -836,7 +836,7 @@ def test_desk_setup_look_clears_key_click_gates():
     steer = note_desk_setup_after_look(
         state,
         "vm_look",
-        "GIMP splash screen is visible; no image document is open yet.",
+        "A splash screen is visible; no image document is open yet.",
     )
     assert steer and "not ready to draw" in steer
     assert state.get("desk_setup_open") is True
@@ -880,7 +880,7 @@ def test_desk_setup_look_clears_key_click_gates():
 
 
 def test_desk_colour_dialog_triage():
-    """FG picker → set+OK; filter dialogs → Cancel then swatches."""
+    """FG picker → set+OK; other modal → dismiss."""
     from autonomous.services.agent.steers import note_desk_setup_after_look
 
     picker = {
@@ -896,21 +896,6 @@ def test_desk_colour_dialog_triage():
     assert "do not Escape" in steer
     assert picker["approach_sent"].get("spin:desk_colour_picker") == 1
 
-    filt = {
-        "desk_gui_active": True,
-        "approach_sent": {},
-    }
-    steer_f = note_desk_setup_after_look(
-        filt,
-        "vm_look",
-        "A Color Balance dialog is open over the canvas.",
-    )
-    assert steer_f and "filter dialog" in steer_f.lower()
-    assert "Cancel" in steer_f
-    assert "FG/BG" in steer_f
-    assert filt["approach_sent"].get("spin:desk_colour_filter") == 1
-
-    # Generic clipboard dialog still dismisses.
     other = {
         "desk_gui_active": True,
         "approach_sent": {},
@@ -922,155 +907,3 @@ def test_desk_colour_dialog_triage():
     )
     assert steer_o and "Dismiss" in steer_o
 
-
-def test_desk_script_console_steer():
-    """Script-Fu / Python-Fu console → Escape then pointer draw."""
-    from autonomous.services.agent.steers import note_desk_setup_after_look
-
-    state = {
-        "desk_gui_active": True,
-        "approach_sent": {},
-    }
-    steer = note_desk_setup_after_look(
-        state,
-        "vm_look",
-        "The Script-Fu Console window is open with a text entry field focused.",
-    )
-    assert steer and "Script-Fu" in steer
-    assert "Escape" in steer
-    assert "Free Select" in steer
-    assert state.get("spin_stroke_gated") is True
-    assert state["approach_sent"].get("spin:desk_script_console") == 1
-
-
-def test_open_path_is_shape_mismatch_and_steers_fill_stroke():
-    """Open/incomplete path vs shape goal → gate + Fill/Stroke Path steer."""
-    from autonomous.services.agent.steers import (
-        goal_look_mismatch,
-        note_empty_surface_after_stroke,
-    )
-
-    look = (
-        "GIMP Paths tool is active. The path is open, not a closed triangle. "
-        "Paths panel shows Selection from Path, Fill Path, and Stroke Path. "
-        "Foreground swatch is black."
-    )
-    assert goal_look_mismatch(
-        "draw a white triangle with a red border", look
-    ) == (True, "shape")
-    # "no closed triangle" also mismatches.
-    assert goal_look_mismatch(
-        "white triangle red border",
-        "There is no closed triangle path on the canvas.",
-    )[0] is True
-
-    state = {
-        "desk_gui_active": True,
-        "spin_progress_drag": True,
-        "approach_sent": {},
-    }
-    steer = note_empty_surface_after_stroke(
-        state,
-        "vm_look",
-        look,
-        user_goal="draw a white triangle with a red border",
-    )
-    assert steer and "Fill Path" in steer
-    assert state.get("spin_stroke_gated") is True
-    assert state.get("desk_surface_incomplete") is True
-
-
-def test_closed_path_ready_steers_fill_stroke_not_more_drags():
-    """Closed triangle path without colours → Fill/Stroke Path, not drag."""
-    from autonomous.services.agent.steers import note_empty_surface_after_stroke
-
-    look = (
-        "Yes, there is a closed triangle path with three nodes on the canvas. "
-        "Fill Path and Stroke Path buttons are visible in the Paths tool options. "
-        "The canvas interior still looks blank white; foreground is black."
-    )
-    state = {
-        "desk_gui_active": True,
-        "spin_progress_drag": True,
-        "approach_sent": {},
-    }
-    steer = note_empty_surface_after_stroke(
-        state,
-        "vm_look",
-        look,
-        user_goal="draw a white triangle with a red border",
-    )
-    assert steer and "closed" in steer.lower()
-    assert "Fill Path" in steer
-    assert "Do NOT drag" in steer
-    assert state.get("spin_stroke_gated") is True
-
-
-def test_paintbrush_wrong_tool_for_filled_shape_goal():
-    """Paintbrush + blank vs filled-shape goal → Free Select/fill steer."""
-    from autonomous.services.agent.steers import note_empty_surface_after_stroke
-
-    look = (
-        "GIMP shows a blank white canvas. The Paintbrush tool is active. "
-        "Tool Options heading: Paintbrush. Foreground is black."
-    )
-    state = {
-        "desk_gui_active": True,
-        "spin_progress_drag": True,
-        "approach_sent": {},
-    }
-    steer = note_empty_surface_after_stroke(
-        state,
-        "vm_look",
-        look,
-        user_goal="draw a white triangle with a red border",
-    )
-    assert steer and "Free Select" in steer
-    assert "paintbrush" in steer.lower()
-    assert "do not stop to ask" in steer.lower()
-
-
-def test_selection_outline_is_not_empty_surface():
-    """White canvas + marching ants / selection = WIP, not blank-gate."""
-    from autonomous.services.agent.steers import (
-        goal_look_mismatch,
-        note_empty_surface_after_stroke,
-    )
-
-    look = (
-        "GIMP shows a blank white canvas with a triangular selection outline "
-        "(marching ants) on the left side. Free Select tool is active."
-    )
-    assert goal_look_mismatch(
-        "draw a white triangle with a red border", look
-    )[0] is False
-
-    state = {
-        "desk_gui_active": True,
-        "spin_progress_drag": True,
-    }
-    assert (
-        note_empty_surface_after_stroke(
-            state,
-            "vm_look",
-            look,
-            user_goal="draw a white triangle with a red border",
-        )
-        is None
-    )
-    assert "desk_surface_incomplete" not in state
-    assert "spin_stroke_gated" not in state
-
-    # Truly empty (no selection) still gates.
-    state = {
-        "desk_gui_active": True,
-        "spin_progress_drag": True,
-    }
-    steer = note_empty_surface_after_stroke(
-        state,
-        "vm_look",
-        "the canvas is completely blank and empty with nothing drawn",
-        user_goal="draw a white triangle with a red border",
-    )
-    assert steer and "empty" in steer.lower()
-    assert state.get("spin_stroke_gated") is True
