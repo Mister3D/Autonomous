@@ -2,10 +2,16 @@
 
 When the task needs a calculator, drawing tool, spreadsheet, etc., the agent
 must install/launch a packaged application — not invent a Tk/Qt/pygame
-mini-app, not synthesize the deliverable with PIL/pixel scripts, and not
-drive that app's headless batch/script API from the shell to fake a GUI
-result. Tool text already says so; this is the execution check for shell
-and files_write.
+mini-app, and not drive that app's headless batch/script API from the shell
+to fake a GUI result. Tool text already says so; this is the execution check
+for shell and files_write.
+
+Image *file* synthesis (PIL/cairo/Wand/ImageMagick/pixel scripts that write
+a PNG/JPEG for the user) is allowed **until** a packaged desktop app is
+already in play for the task (``desk_gui_active`` / a ``setsid`` GUI launch).
+After that, the same synthesis is a DIY stand-in for the GUI and is refused.
+Analysing desk screenshots to choose clicks remains a separate policy
+(vm_look / vm_ground).
 """
 
 from __future__ import annotations
@@ -14,14 +20,33 @@ import re
 
 DIY_DESKTOP_REFUSAL = (
     "Refused: this writes or runs a one-off Tk/Qt/pygame/scripted-canvas "
-    "mini-app, synthesizes the desktop deliverable with a pixel/image "
-    "script (PIL/ImageDraw, cairo, Wand, raw pixel loops, …), or drives a "
-    "desktop app's headless batch/script API from the shell "
-    "(e.g. gimp -b / Script-Fu) instead of the real GUI. "
+    "mini-app that fakes a desktop tool, or drives a desktop app's headless "
+    "batch/script API from the shell (e.g. gimp -b / Script-Fu) instead of "
+    "the real GUI. "
     "Install and launch a real packaged app of that kind "
-    "(apt/dnf/… then DISPLAY=:1 setsid …), then use "
+    "(apt/dnf/… then DISPLAY=:1 setsid … → wmctrl -a → maximize), then use "
     "vm_ground → vm_click / vm_drag / vm_type / vm_key. "
-    "Ordinary scripts, installs, and process checks are fine."
+    "Generating an image *file* (PIL, cairo, ImageMagick, …) to share with "
+    "the user is fine until a desktop app is already launched for this task — "
+    "then stay in that GUI (or switch packaged apps once). Ordinary scripts, "
+    "installs, and process checks are fine."
+)
+
+DIY_IMAGE_AFTER_GUI_REFUSAL = (
+    "Refused: a packaged desktop app is already active for this task, so "
+    "shell image-file synthesis (PIL / cairo / ImageMagick / Wand) would "
+    "fake the GUI result. Stay in the open app with vm_ground → "
+    "vm_click / vm_drag / vm_type / vm_key, or kill it and launch another "
+    "packaged app of the same kind once. Do not write a PNG from Python to "
+    "replace the desktop UI."
+)
+
+DESK_CAPTURE_SHELL_REFUSAL = (
+    "Refused: a packaged desktop app is already active for this task, so "
+    "shell desktop captures (scrot / gnome-screenshot) burn the tool budget "
+    "and skip the chat path. Use vm_screenshot and paste the markdown into "
+    "the assistant reply for the user-facing capture. Installs and "
+    "process checks (command -v / which) are fine."
 )
 
 # Strong signals that the payload is a DIY desktop stand-in, not a library note.
@@ -61,43 +86,44 @@ _SCRIPT_FU = re.compile(
     r"script-fu-|plug-in-script-fu)",
     re.IGNORECASE,
 )
-# Pixel / image synthesis that produces the GUI deliverable outside the desk.
-# Import alone is fine (version check); drawing + save is the bypass.
-# Import of ImageDraw alone is fine (probe); Draw()/Image.new + shape/save is not.
-_PIL_DRAW = re.compile(
-    r"(?:from\s+PIL\s+import\b|import\s+PIL\b|from\s+pillow\b|import\s+pillow\b).*?"
-    r"(?:ImageDraw\.Draw\b|Image\.new\b|\.ellipse\b|\.polygon\b|\.line\b|"
-    r"\.rectangle\b|\.arc\b|\.pieslice\b|\.chord\b|\.point\b)",
-    re.IGNORECASE | re.DOTALL,
-)
-_PIL_SAVE_DRAW = re.compile(
-    r"(?:ImageDraw\.Draw\b|\bImage\.new\b).*?"
-    r"(?:\.save\b|\.ellipse\b|\.polygon\b|\.rectangle\b|\.line\b|\.arc\b)",
-    re.IGNORECASE | re.DOTALL,
-)
-_CAIRO = re.compile(
-    r"(?:import\s+cairo\b|from\s+cairo\b|import\s+cairocffi\b).*?"
-    r"(?:\.arc\b|\.stroke\b|\.fill\b|ImageSurface|PDFSurface|\.write_to_png\b)",
-    re.IGNORECASE | re.DOTALL,
-)
-_WAND = re.compile(
-    r"(?:from\s+wand(?:\.image)?\s+import\b|import\s+wand\b).*?"
-    r"(?:Image\(|\.draw\b|Drawing\()",
-    re.IGNORECASE | re.DOTALL,
-)
-# ImageMagick shape synthesis (not a generic convert of an existing file alone).
-_IMAGEMAGICK_SHAPE = re.compile(
+
+# Image-file synthesis that produces a drawing deliverable (allowed alone;
+# refused once a desk GUI app is already active for the task).
+# Import-only / version checks must not match — require a draw or save op.
+_IMAGE_LIB = re.compile(
+    r"(?:"
+    r"from\s+PIL\b|import\s+PIL\b|ImageDraw\b|Image\.new\b|"
+    r"import\s+cairo\b|from\s+cairo\b|"
+    r"from\s+wand\.image\b|import\s+wand\b|"
     r"(?<![A-Za-z0-9_])(?:convert|magick)(?![A-Za-z0-9_])"
-    r"[^\n]{0,200}?"
-    r"(?:-draw\b|-fill\b.*?(?:circle|ellipse|rectangle)|(?:circle|ellipse|rectangle)\s+\d)",
+    r")",
     re.IGNORECASE,
 )
-# Raw pixel loops that stamp a PNG/JPEG deliverable.
-_PIXEL_LOOP = re.compile(
-    r"(?:putpixel|\.load\(\)|Image\.frombytes|tobytes\(\)|"
-    r"numpy\.zeros\s*\([^)]*(?:uint8|dtype).*?\).*?"
-    r"(?:imwrite|\.save\b|imageio|cv2\.imwrite))",
-    re.IGNORECASE | re.DOTALL,
+_IMAGE_DRAW_OR_SAVE = re.compile(
+    r"(?:"
+    r"ImageDraw\.Draw\b|\.save\s*\(|\.polygon\b|\.ellipse\b|\.line\b|"
+    r"\.rectangle\b|\.pieslice\b|\.arc\b|"
+    r"write_to_png\b|ImageSurface\b|"
+    r"-draw\b|-fill\b|xc:|canvas:"
+    r")",
+    re.IGNORECASE,
+)
+
+# Shell desktop captures — refuse once a GUI app is active (prefer vm_screenshot).
+_SHELL_DESK_CAPTURE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:scrot|gnome-screenshot)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+# Process checks / package installs of those tools stay allowed.
+_SHELL_DESK_CAPTURE_CHECK_OR_INSTALL = re.compile(
+    r"(?is)^\s*(?:"
+    r"(?:command\s+-v|which|type)\s+(?:scrot|gnome-screenshot)\s*"
+    r"(?:(?:\|\||&&|;)\s*(?:sudo\s+)?(?:apt(?:-get)?|dnf|yum|pacman)\s+"
+    r"install\b[^\n]*)?"
+    r"|"
+    r"(?:sudo\s+)?(?:apt(?:-get)?|dnf|yum|pacman)\s+install\b[^\n]*\b"
+    r"(?:scrot|gnome-screenshot)\b[^\n]*"
+    r")\s*$"
 )
 
 
@@ -113,27 +139,49 @@ def diy_desktop_text(text: str | None) -> bool:
         or _GTK.search(blob)
         or _HEADLESS_APP.search(blob)
         or _SCRIPT_FU.search(blob)
-        or _PIL_DRAW.search(blob)
-        or _PIL_SAVE_DRAW.search(blob)
-        or _CAIRO.search(blob)
-        or _WAND.search(blob)
-        or _IMAGEMAGICK_SHAPE.search(blob)
-        or _PIXEL_LOOP.search(blob)
     )
 
 
-def diy_desktop_refusal_for_content(content: str | None) -> str | None:
+def image_file_synth_text(text: str | None) -> bool:
+    """True when ``text`` synthesises a drawn image file (PIL/cairo/IM/…)."""
+    blob = text or ""
+    if not blob.strip():
+        return False
+    return bool(_IMAGE_LIB.search(blob) and _IMAGE_DRAW_OR_SAVE.search(blob))
+
+
+def desk_capture_shell_text(text: str | None) -> bool:
+    """True when ``text`` invokes scrot/gnome-screenshot (not check/install)."""
+    blob = (text or "").strip()
+    if not blob or not _SHELL_DESK_CAPTURE.search(blob):
+        return False
+    if _SHELL_DESK_CAPTURE_CHECK_OR_INSTALL.match(blob):
+        return False
+    return True
+
+
+def diy_desktop_refusal_for_content(
+    content: str | None, *, desk_gui_active: bool = False
+) -> str | None:
     """Error text when writing a DIY desktop mini-app via files_write."""
     if diy_desktop_text(content):
         return DIY_DESKTOP_REFUSAL
+    if desk_gui_active and image_file_synth_text(content):
+        return DIY_IMAGE_AFTER_GUI_REFUSAL
     return None
 
 
-def diy_desktop_refusal(command: str | None) -> str | None:
+def diy_desktop_refusal(
+    command: str | None, *, desk_gui_active: bool = False
+) -> str | None:
     """Error text when a shell command embeds or runs a DIY desktop mini-app."""
     text = (command or "").strip()
     if not text:
         return None
     if diy_desktop_text(text):
         return DIY_DESKTOP_REFUSAL
+    if desk_gui_active and image_file_synth_text(text):
+        return DIY_IMAGE_AFTER_GUI_REFUSAL
+    if desk_gui_active and desk_capture_shell_text(text):
+        return DESK_CAPTURE_SHELL_REFUSAL
     return None

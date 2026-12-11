@@ -404,14 +404,35 @@ def test_prompt_changes_method_after_failure():
         _APPROACH_LAST_STEER,
         _APPROACH_SWITCH_STEER,
     )
+    from autonomous.services.agent.steers import (
+        _APPROACH_CLICK_SPIN_LAST_STEER,
+        _APPROACH_KEY_SPIN_LAST_STEER,
+        _APPROACH_SHELL_SPIN_LAST_STEER,
+        _APPROACH_SPIN_LAST_STEER,
+        _NOTEBOOK_AVOID_NUDGE,
+    )
     from autonomous.services.pi_rpc import _CORE_SYSTEM_HINT
 
     # System: the principle. The ladder is steered when a method fails again.
     assert "fails twice" in _CORE_SYSTEM_HINT
     assert "stop repeating it" in _CORE_SYSTEM_HINT
+    assert "notebook_remember" in _CORE_SYSTEM_HINT
     assert "less conventional" in _APPROACH_SWITCH_STEER
     assert "Stop repeating it" in _APPROACH_SWITCH_STEER
+    assert "notebook_remember" in _APPROACH_SWITCH_STEER
     assert "ONE inventive attempt" in _APPROACH_LAST_STEER
+    assert "notebook_remember" in _APPROACH_LAST_STEER
+    # Spin/key/shell/click LAST: short avoid:… note then change method.
+    assert "notebook_remember" in _NOTEBOOK_AVOID_NUDGE
+    assert "avoid:" in _NOTEBOOK_AVOID_NUDGE
+    for last in (
+        _APPROACH_SPIN_LAST_STEER,
+        _APPROACH_KEY_SPIN_LAST_STEER,
+        _APPROACH_SHELL_SPIN_LAST_STEER,
+        _APPROACH_CLICK_SPIN_LAST_STEER,
+    ):
+        assert "notebook_remember" in last
+        assert "avoid:" in last
 
 
 def test_prompt_allows_self_relaunch_schedule():

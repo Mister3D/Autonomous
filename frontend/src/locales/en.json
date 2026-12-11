@@ -189,6 +189,8 @@
   "chat.jumpBottom": "Jump to bottom",
   "chat.groundingGroup": "Grounding",
   "chat.groundingTarget": "Target",
+  "chat.groundingSent": "Sent",
+  "chat.groundingReturned": "Returned",
   "chat.pointerActions": "Pointer actions",
   "chat.pointerOverlay": "Click / drag targets",
   "chat.pointerClick": "Click",

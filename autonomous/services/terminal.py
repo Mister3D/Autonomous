@@ -365,7 +365,11 @@ def exec_command(
     refusal = gui_input_refusal(command)
     if refusal:
         raise AutonomousError(refusal, code="gui_input_refused")
-    diy = diy_desktop_refusal(command)
+    from autonomous.services.agent.spin_latch import latch_desk_gui_active
+
+    diy = diy_desktop_refusal(
+        command, desk_gui_active=latch_desk_gui_active(bot)
+    )
     if diy:
         raise AutonomousError(diy, code="diy_desktop_refused")
 

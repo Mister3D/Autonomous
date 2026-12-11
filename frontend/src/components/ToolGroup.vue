@@ -114,8 +114,24 @@
           </figure>
         </template>
         <template v-else-if="isGrounding(m)">
-          <p class="grounding-line">{{ firstLine(m) }}</p>
-          <pre v-if="extraText(m)" class="grounding-extra">{{ extraText(m) }}</pre>
+          <div class="grounding-note">
+            <div class="grounding-note-head">
+              <p class="grounding-line">{{ groundingTitle(m) }}</p>
+              <span
+                v-if="m.meta?.answer"
+                class="grounding-answer"
+                :data-answer="m.meta.answer"
+              >{{ m.meta.answer }}</span>
+            </div>
+            <div v-if="groundingSent(m)" class="tool-section grounding-io sent">
+              <span class="tool-section-label">{{ t("chat.groundingSent") }}</span>
+              <pre>{{ groundingSent(m) }}</pre>
+            </div>
+            <div v-if="groundingReturned(m)" class="tool-section grounding-io returned">
+              <span class="tool-section-label">{{ t("chat.groundingReturned") }}</span>
+              <pre>{{ groundingReturned(m) }}</pre>
+            </div>
+          </div>
         </template>
         <template v-else-if="isLlmTurn(m)">
           <button
@@ -981,6 +997,71 @@ function extraText(m) {
   const nl = text.indexOf("\n");
   if (nl < 0) return "";
   return text.slice(nl + 1).trim();
+}
+
+/** Summary line without the trailing "→ YES/NO" (badge shows the verdict). */
+function groundingTitle(m) {
+  const line = firstLine(m);
+  return line.replace(/\s*→\s*(YES|NO|UNCERTAIN)\s*$/i, "").trim() || line;
+}
+
+/** Nearest vm_ground instruction in this group (legacy notes without meta.sent). */
+function groundingInstructionFallback(m) {
+  const entries = props.entries || [];
+  const idx = entries.findIndex((e) => e?.id === m?.id);
+  const window = idx >= 0 ? entries.slice(Math.max(0, idx - 24), idx + 1) : entries;
+  for (let i = window.length - 1; i >= 0; i -= 1) {
+    const e = window[i];
+    if (e?.meta?.tool_name === "vm_ground") {
+      const instr = String(e?.meta?.args?.instruction || "").trim();
+      if (instr) return instr;
+    }
+    if (isShot(e) && e?.meta?.grounding && e?.meta?.phase === "capture") {
+      const cap = firstLine(e);
+      const q = cap.match(/«\s*([^»]+)\s*»/);
+      if (q?.[1]) return q[1].trim();
+    }
+  }
+  return "";
+}
+
+function groundingSent(m) {
+  const meta = m?.meta || {};
+  const sent = String(meta.sent || "").trim();
+  if (sent) return sent;
+  const instr = String(meta.instruction || "").trim() || groundingInstructionFallback(m);
+  if (!instr) return "";
+  const phase = meta.phase || "";
+  if (phase === "existence") return `Is « ${instr} » visible on this screenshot?`;
+  if (phase === "verify" || phase === "verify_nudge") {
+    return `Is the hollow cross centered on « ${instr} »?`;
+  }
+  if (phase === "nudge") {
+    return `Suggest one corrective move for the rejected cross on « ${instr} ».`;
+  }
+  if (phase === "grounder" || phase === "missing" || phase === "parse_error" || phase === "unverified") {
+    return instr;
+  }
+  if (phase === "failed") return instr;
+  return instr;
+}
+
+function groundingReturned(m) {
+  const raw = String(m?.meta?.raw || "").trim();
+  if (raw) return raw;
+  const extra = extraText(m);
+  if (extra) return extra;
+  // Title already embeds a short result (e.g. décalage UP NEAR → (x,y)).
+  const line = firstLine(m);
+  const arrow = line.match(/·\s*(.+)$/);
+  if (arrow?.[1] && !/appel UI-TARS/i.test(arrow[1])) {
+    // Avoid duplicating the whole title when we only have a summary.
+    const bit = arrow[1].trim();
+    if (bit && bit !== groundingTitle(m) && !/^confirmation/i.test(bit) && !/^re-confirmation/i.test(bit) && !/^existence/i.test(bit)) {
+      return bit;
+    }
+  }
+  return "";
 }
 
 function coordsOf(m) {

@@ -136,6 +136,10 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "One VM per bot" in text
     assert "passwordless sudo" in text
     assert "DISPLAY=:1 setsid" in text
+    assert "maximized_vert,maximized_horz" in text
+    assert "not fullscreen/F11" in text
+    assert "Always maximize desktop app windows" in text
+    assert "small window hurts" in text
     assert "never xdotool" in text
     assert "The server refuses" in text
     assert "ydotool" in text
@@ -159,6 +163,9 @@ def test_desktop_policy_is_on_the_vm_tools():
     assert "already-installed packaged app" in text
     assert "terminal emulator" in text
     assert "hop apps repeatedly" in text or "at most one switch" in text
+    # Hop budget wording: after two launches, menus/chords only (no 3rd setsid).
+    assert "after two" in text.lower() or "at most two" in text.lower()
+    assert "menus/chords only" in text
     for banned in ("B6", "D5", "F9", "paint", "Paint"):
         assert banned not in text
     assert "paste that markdown into your assistant reply" in text

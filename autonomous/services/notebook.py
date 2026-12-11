@@ -299,6 +299,11 @@ def close_entry(bot: str, entry_id: str, *, home: Path | None = None) -> dict[st
     return entry
 
 
+# Short notes (≤ this many chars) ship their body in the trailer so mid-run
+# lessons are visible without burning a notebook_get. Longer notes stay title-only.
+_NOTE_TRAILER_BODY_MAX = 240
+
+
 def prompt_trailer(bot: str, *, home: Path | None = None) -> str:
     """Short block appended to a Pi prompt. Empty when the notebook is empty."""
     try:
@@ -314,7 +319,8 @@ def prompt_trailer(bot: str, *, home: Path | None = None) -> str:
         "[Bot notebook]",
         "Private to this bot. Obey every standing order. "
         "If the user asks what was left to do, answer from the open lines. "
-        "Call notebook_get for a note whose title matches the subject.",
+        "Short notes include their body here; call notebook_get only for a "
+        "longer note whose title matches the subject.",
     ]
     if orders:
         lines.append("Standing orders (notebook_close to drop):")
@@ -323,8 +329,14 @@ def prompt_trailer(bot: str, *, home: Path | None = None) -> str:
         lines.append("Still to do (notebook_close when done):")
         lines.extend(f"- {r['id']} — {r['body']}" for r in opens)
     if notes:
-        lines.append("Notes (notebook_get):")
-        lines.extend(f"- {r['id']} — {r['title']}" for r in notes)
+        lines.append("Notes (short body inline; notebook_get for long):")
+        for r in notes:
+            body = (r.get("body") or "").strip()
+            title = r.get("title") or ""
+            if body and len(body) <= _NOTE_TRAILER_BODY_MAX:
+                lines.append(f"- {r['id']} — {title}: {body}")
+            else:
+                lines.append(f"- {r['id']} — {title}")
     return "\n".join(lines)
 
 

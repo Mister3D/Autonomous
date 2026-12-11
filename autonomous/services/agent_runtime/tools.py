@@ -252,7 +252,12 @@ class ToolRunner:
         if not path:
             return text_result("path required", {"error": True})
         content = "" if params.get("content") is None else str(params.get("content"))
-        diy = diy_desktop_refusal_for_content(content)
+        from autonomous.services.agent.spin_latch import latch_desk_gui_active
+
+        diy = diy_desktop_refusal_for_content(
+            content,
+            desk_gui_active=latch_desk_gui_active(self.api.bot),
+        )
         if diy:
             return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         res = self.api.call(
@@ -408,30 +413,77 @@ class ToolRunner:
         )
         return self._request_and_wait_desk(reason)
 
+    def _share_screenshot_markdown(self, data: dict[str, Any]) -> str:
+        """Build chat markdown via files/share (same path as the TypeScript tool)."""
+        shot_id = str(data.get("id") or data.get("screenshot_id") or "").strip()
+        rel = str(data.get("path") or "").strip()
+        if not rel and shot_id:
+            rel = f".autonomous/screenshots/{shot_id}.png"
+        if not rel:
+            return ""
+        w, h = data.get("width"), data.get("height")
+        caption = (
+            f"Capture {w}×{h}"
+            if isinstance(w, int) and isinstance(h, int) and w and h
+            else "Capture d’écran"
+        )
+        share = self.api.call(
+            "POST",
+            f"/bots/{quote(self.api.bot, safe='')}/files/share",
+            {"path": rel, "caption": caption},
+            timeout=30,
+        )
+        if not share.ok or not isinstance(share.data, dict):
+            return ""
+        return str(share.data.get("markdown") or "").strip()
+
     def _format_screenshot(self, data: dict[str, Any], show: bool, extra: str = "") -> dict[str, Any]:
         markdown = str(data.get("markdown") or "").strip()
-        text = "Screenshot captured.\n"
+        if show and not markdown:
+            # Screen API does not return markdown; share the PNG like vm.ts.
+            markdown = self._share_screenshot_markdown(data)
+        shot_id = data.get("id") or data.get("screenshot_id")
+        path = str(data.get("path") or "").strip()
+        url = str(data.get("url") or "").strip()
+        w = data.get("width") or "?"
+        h = data.get("height") or "?"
+        text = f"Screenshot captured {w}×{h}.\n"
+        if shot_id:
+            text += f"id: {shot_id}\n"
+        if path:
+            text += f"path: {path}\n"
+        if url:
+            text += f"url: {url}\n"
         if show:
             text += (
-                "Paste that markdown into your assistant reply where you want the image "
-                "to appear (same pattern as files_share_image). Do not tell the user to "
-                "open the tool row — the picture belongs in your message.\n"
+                "Show this capture to the user IN your assistant reply: paste the markdown "
+                "below where you want the image to appear (same pattern as files_share_image). "
+                "Do not tell the user to open the tool row — the picture belongs in your message.\n"
             )
             if markdown:
                 text += f"Paste this markdown into your reply:\n{markdown}\n"
             text += (
-                "NEXT REQUIRED: call vm_look (ask colour, shape, and on-screen text) "
-                "before describing what this capture shows — you never see the pixels.\n"
+                "NEXT REQUIRED: paste that markdown into your assistant reply now. "
+                "You never see the pixels — one optional vm_look (colour / shape / "
+                "on-screen text) is enough before you describe the capture; do not "
+                "stack another chat screenshot or keep clicking/dragging until the "
+                "user sees this one.\n"
             )
         else:
             text += "Silent capture (show_in_chat=false) — not for the user reply.\n"
         text += "(PNG is never attached to the model — use vm_ground for pixel localization.)"
         if extra:
             text += "\n" + extra
-        return text_result(
-            text,
-            {"ok": True, "screenshot_id": data.get("id") or data.get("screenshot_id"), "markdown": markdown},
-        )
+        details: dict[str, Any] = {
+            "ok": True,
+            "screenshot_id": shot_id,
+            "path": path,
+            "url": url,
+            "width": data.get("width"),
+            "height": data.get("height"),
+            "markdown": markdown,
+        }
+        return text_result(text, details)
 
     def tool_vm_screenshot(self, params: dict[str, Any]) -> dict[str, Any]:
         if not self.api.configured:
@@ -597,8 +649,18 @@ class ToolRunner:
             if data.get("button") == "move"
             else f"Clicked {data.get('button') or 'left'} at ({data.get('x')},{data.get('y')})."
         )
+        tip = ""
+        if data.get("button") != "move":
+            tip = (
+                "\nNEXT: if this click selected a toolbar/palette/tool control, "
+                "ONE vm_look to confirm the mode before vm_drag. Wrong mode → "
+                "menus/vm_key chords — do not re-ground the same icon strip."
+            )
         page = f"\n\n{data.get('page')}" if data.get("page") else ""
-        return text_result(head + page, {"ok": True, "x": data.get("x"), "y": data.get("y"), "button": data.get("button")})
+        return text_result(
+            head + tip + page,
+            {"ok": True, "x": data.get("x"), "y": data.get("y"), "button": data.get("button")},
+        )
 
     def tool_vm_type(self, params: dict[str, Any]) -> dict[str, Any]:
         if not self.api.configured:
@@ -678,7 +740,12 @@ class ToolRunner:
         refusal = gui_input_refusal(command)
         if refusal:
             return text_result(refusal, {"error": True, "code": "gui_input_refused"})
-        diy = diy_desktop_refusal(command)
+        from autonomous.services.agent.spin_latch import latch_desk_gui_active
+
+        diy = diy_desktop_refusal(
+            command,
+            desk_gui_active=latch_desk_gui_active(self.api.bot),
+        )
         if diy:
             return text_result(diy, {"error": True, "code": "diy_desktop_refused"})
         timeout = max(1, min(int(float(params.get("timeout") or 30)), 600))

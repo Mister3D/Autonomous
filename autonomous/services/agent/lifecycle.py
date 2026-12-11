@@ -30,6 +30,10 @@ from autonomous.services.agent.guard.persist import (
 from autonomous.services.agent.recovery import _kick_retryable_failure_run
 from autonomous.services.agent.spin_latch import (
     apply_spin_latch_for_prompt,
+    chat_shot_deliver_already_kicked,
+    desk_incomplete_already_kicked,
+    note_chat_shot_deliver_kicked,
+    note_desk_incomplete_kicked,
     note_spin_finish_kicked,
     spin_finish_already_kicked,
 )
@@ -44,6 +48,9 @@ from autonomous.services.agent.slot import (
     touch_run_progress,
 )
 from autonomous.services.agent.steers import (
+    _CHAT_SHOT_VERIFY_STEER,
+    _DESK_INCOMPLETE_STEER,
+    _kick_chat_shot_deliver_run,
     _kick_finish_after_abort_run,
     _kick_secret_reformulate_run,
     _pending_secret_reformulate,
@@ -487,6 +494,9 @@ class PiAgent:
                         and not (final_assistant or "").strip()
                         and not state.get("assistant_replied")
                     )
+                    # Settle dispatcher: at most one host follow-up.
+                    # Priority: secret > paste (chat-shot) > surface-fix >
+                    # finish-after-abort (then queue drain elsewhere).
                     if need_secret_fix:
                         # Prefer reformulation over draining a queued user message.
                         threading.Thread(
@@ -495,9 +505,82 @@ class PiAgent:
                             name=f"secret-reform-{bot}",
                             daemon=True,
                         ).start()
+                    elif (
+                        state.get("chat_shot_pending")
+                        and "![" not in (final_assistant or "")
+                        and not chat_shot_deliver_already_kicked(bot)
+                    ):
+                        # show_in_chat capture never pasted — paste before
+                        # finish-abort or surface-fix so the bubble lands.
+                        note_chat_shot_deliver_kicked(bot)
+                        threading.Thread(
+                            target=_kick_chat_shot_deliver_run,
+                            args=(bot, home),
+                            name=f"chat-shot-deliver-{bot}",
+                            daemon=True,
+                        ).start()
+                    elif (
+                        (
+                            state.get("desk_surface_incomplete")
+                            or state.get("chat_shot_verify_needed")
+                        )
+                        and not desk_incomplete_already_kicked(bot)
+                    ):
+                        # Empty/mismatch look, or chat shot never verified —
+                        # one fix/verify follow-up before accepting idle.
+                        note_desk_incomplete_kicked(bot)
+                        incomplete = bool(state.get("desk_surface_incomplete"))
+                        state["desk_surface_incomplete"] = False
+                        verify_steer = (
+                            _DESK_INCOMPLETE_STEER
+                            if incomplete
+                            else _CHAT_SHOT_VERIFY_STEER
+                        )
+
+                        def _kick_incomplete(
+                            steer: str = verify_steer,
+                        ) -> None:
+                            import time
+
+                            time.sleep(0.45)
+                            try:
+                                row = bots_svc.get_bot(bot, home=home)
+                                if (row.get("status") or "") in (
+                                    "busy",
+                                    "waiting",
+                                ):
+                                    time.sleep(1.2)
+                                    if (
+                                        bots_svc.get_bot(bot, home=home).get(
+                                            "status"
+                                        )
+                                        or ""
+                                    ) in ("busy", "waiting"):
+                                        return
+                                get_agent(
+                                    str(
+                                        settings_svc.get(
+                                            "agent_backend",
+                                            home=home,
+                                            default="pi",
+                                        )
+                                        or "pi"
+                                    ),
+                                    home=home,
+                                ).start_run(bot, steer, home=home)
+                            except Exception:
+                                log.exception(
+                                    "desk-incomplete kick failed for %s", bot
+                                )
+
+                        threading.Thread(
+                            target=_kick_incomplete,
+                            name=f"desk-incomplete-{bot}",
+                            daemon=True,
+                        ).start()
                     elif need_finish_abort and not spin_finish_already_kicked(bot):
-                        # One finish run per user task. A latched follow-up that
-                        # looks again must not schedule another finish forever.
+                        # One finish run per user task. After paste / surface
+                        # kicks so undelivered shots are not skipped.
                         note_spin_finish_kicked(bot)
                         threading.Thread(
                             target=_kick_finish_after_abort_run,

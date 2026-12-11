@@ -15,16 +15,150 @@ from autonomous.services.agent_runtime.compact import budgets, compact_messages
 from autonomous.services.agent_runtime.models import LlmEndpoint, resolve_endpoint
 from autonomous.services.agent_runtime.session_store import SessionStore
 from autonomous.services.agent_runtime.tools import ToolRunner, known_tool_names, tool_specs
-from autonomous.services.agent_runtime.vision import cap_messages, vision_cap
+from autonomous.services.agent_runtime.vision import (
+    cap_messages,
+    cap_tool_results,
+    vision_cap,
+)
 from autonomous.services.agent_runtime import llm as llm_mod
 
 log = logging.getLogger("autonomous.agent_runtime")
 
 EventFn = Callable[[dict[str, Any]], None]
 
+# Host mid-run steers land as user messages. Several can queue during one tool
+# wave; merge them into a single message (priority order) before the next LLM
+# call so the model does not see conflicting HOST/APPROACH stacks.
+_STEER_RANK = (
+    ("guard", ("GUARD:CONTINUE", "GUARD RAIL", "GUARD:STOP")),
+    ("secret", ("SECRET BLOCKED:",)),
+    (
+        "chat_shot",
+        (
+            "captured a desktop screenshot",
+            "paste that image markdown",
+            "chat screenshot is waiting",
+            "never pasted",
+        ),
+    ),
+    (
+        "surface",
+        (
+            "task surface is still empty",
+            "does not match the user's requested",
+            "desk_surface",
+        ),
+    ),
+    (
+        "hop",
+        (
+            "stop hopping",
+            "launched more than one desktop app",
+            "third setsid",
+            "setsid launch is blocked",
+        ),
+    ),
+    (
+        "finish",
+        (
+            "previous run was stopped after too much screen work",
+            "answer the user now",
+        ),
+    ),
+    (
+        "look",
+        (
+            "screen reading",
+            "vm_look or vm_ground",
+            "do not call vm_look",
+        ),
+    ),
+    (
+        "key",
+        (
+            "keyboard chords",
+            "flooding vm_key",
+            "do not call vm_key",
+            "exact key",
+            "vm_key is paused",
+        ),
+    ),
+    (
+        "click",
+        (
+            "pointer clicks",
+            "do not call vm_click",
+            "clicking chrome",
+            "vm_click is paused",
+        ),
+    ),
+    (
+        "shell",
+        (
+            "shell use",
+            "pointer-injection shells",
+            "driving the gui from the shell",
+            "pointer-injection shells are paused",
+        ),
+    ),
+)
+_STEER_PRIORITY = {
+    "guard": 100,
+    "secret": 95,
+    "chat_shot": 90,
+    "surface": 85,
+    "hop": 80,
+    "finish": 75,
+    "look": 50,
+    "key": 40,
+    "click": 40,
+    "shell": 35,
+    "other": 10,
+}
+
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _steer_kind(text: str) -> str:
+    low = (text or "").lower()
+    for kind, needles in _STEER_RANK:
+        for needle in needles:
+            if needle.lower() in low:
+                return kind
+    return "other"
+
+
+def merge_steers(steers: list[str]) -> str | None:
+    """Collapse queued host steers into one user message (priority order).
+
+    Higher-priority kinds (chat-shot / surface / hop) appear first. Near-
+    duplicate bodies are dropped. Returns None when nothing remains.
+    """
+    cleaned: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for order, raw in enumerate(steers):
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        key = " ".join(text.lower().split())
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append((order, text))
+    if not cleaned:
+        return None
+    if len(cleaned) == 1:
+        return cleaned[0][1]
+    ranked = sorted(
+        cleaned,
+        key=lambda item: (
+            -_STEER_PRIORITY.get(_steer_kind(item[1]), 10),
+            item[0],
+        ),
+    )
+    return "\n\n".join(text for _, text in ranked)
 
 
 class AgentRuntime:
@@ -148,14 +282,19 @@ class AgentRuntime:
             self._steers.clear()
         return found
 
+    def _append_merged_steers(self) -> None:
+        """Drain the steer queue into at most one user message before `_complete`."""
+        merged = merge_steers(self._take_steers())
+        if merged:
+            self.store.append({"role": "user", "content": merged})
+
     def _run_turn(self, message: str, images: Any) -> None:
         aborted = False
         try:
             self._freeze_system()
             self.store.append(self._user_message(message, images))
             while not self.abort_event.is_set() and not self._closed:
-                for steer in self._take_steers():
-                    self.store.append({"role": "user", "content": steer})
+                self._append_merged_steers()
                 self._maybe_compact()
                 if self.abort_event.is_set():
                     aborted = True
@@ -339,7 +478,7 @@ class AgentRuntime:
                 home=self.home, bot=self.bot, model_ref=self.model
             ),
         )
-        messages = cap_messages(self._provider_messages(), cap)
+        messages = cap_tool_results(cap_messages(self._provider_messages(), cap))
         tools = tool_specs()
         payload = {
             "model": endpoint.model_id,

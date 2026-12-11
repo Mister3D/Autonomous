@@ -45,6 +45,8 @@ SHORT = {
     "calc-screenshot": "calc",
     "calc-screenshot-product": "calcprod",
     "paint-blue-circle": "paint",
+    "png-blue-circle": "pngcirc",
+    "gimp-red-triangle": "gimptri",
     "desktop-rename-folder": "rename",
     "epub-les-miserables": "epub",
     "spreadsheet-sum": "sheet",
@@ -70,21 +72,31 @@ def api(method, path, body=None, timeout=120.0, raw=False):
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = resp.read()
-            if raw:
-                return resp.status, payload
-            return resp.status, (json.loads(payload) if payload else None)
-    except urllib.error.HTTPError as e:
-        payload = e.read()
-        if raw:
-            return e.code, payload
+    last_exc: Exception | None = None
+    for attempt in range(4):
+        req = urllib.request.Request(
+            BASE + path, data=data, headers=headers, method=method
+        )
         try:
-            return e.code, json.loads(payload.decode(errors="replace"))
-        except Exception:
-            return e.code, {"error": payload[:400].decode(errors="replace")}
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = resp.read()
+                if raw:
+                    return resp.status, payload
+                return resp.status, (json.loads(payload) if payload else None)
+        except urllib.error.HTTPError as e:
+            payload = e.read()
+            if raw:
+                return e.code, payload
+            try:
+                return e.code, json.loads(payload.decode(errors="replace"))
+            except Exception:
+                return e.code, {"error": payload[:400].decode(errors="replace")}
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+            last_exc = exc
+            time.sleep(0.4 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"api {method} {path} failed without exception")
 
 
 def list_bots() -> list[dict]:

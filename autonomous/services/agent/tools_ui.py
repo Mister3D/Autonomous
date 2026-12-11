@@ -176,6 +176,73 @@ def _tool_timed_out(
 _SHARE_IMG_MD = re.compile(
     r"!\[[^\]]*\]\(/api/v1/bots/[^/\s\)]+/files/raw\?path=[^)]+\)"
 )
+_ANY_IMG_MD = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+# Absolute host/VM paths models invent instead of pasting files/raw markdown.
+_ABS_FS_IMG = re.compile(
+    r"^/(?:tmp|home|var|usr|etc|root|opt|mnt|media)(?:/|$)",
+    re.IGNORECASE,
+)
+
+
+def _is_valid_share_image_url(url: str) -> bool:
+    raw = str(url or "").strip()
+    return bool(
+        re.match(r"^/api/v1/bots/[^/\s]+/files/raw\?path=", raw, flags=re.I)
+    )
+
+
+def content_has_valid_share_image(text: str) -> bool:
+    """True when the bubble contains real ``files/raw`` image markdown."""
+    return bool(_SHARE_IMG_MD.search(str(text or "")))
+
+
+def repair_assistant_image_markdown(
+    content: str, fallbacks: list[str] | None = None
+) -> str:
+    """Replace hallucinated image URLs with real share markdown.
+
+    Models often paste ``![…](/tmp/autonomous-capture/….png)`` or a bare
+    filename instead of the ``files/raw`` line from ``vm_screenshot`` /
+    ``files_share_image``. When *fallbacks* (pending share markdown) are
+    available, swap those broken links so the chat ``<img>`` resolves.
+    """
+    text = str(content or "")
+    unused: list[str] = []
+    for item in fallbacks or []:
+        md = str(item or "").strip()
+        if md.startswith("![") and "/files/raw?path=" in md and md not in unused:
+            unused.append(md)
+    if not unused and not _ANY_IMG_MD.search(text):
+        return text
+
+    def _repl(match: re.Match[str]) -> str:
+        url = str(match.group(2) or "").strip()
+        if _is_valid_share_image_url(url):
+            # Consume a matching fallback so we do not append a duplicate.
+            for i, md in enumerate(unused):
+                if md == match.group(0) or url in md:
+                    unused.pop(i)
+                    break
+            return match.group(0)
+        # Absolute filesystem path → always wrong for chat serving.
+        if _ABS_FS_IMG.match(url) or (
+            url.startswith("/") and not url.startswith("/api/")
+        ):
+            if unused:
+                return unused.pop(0)
+            return match.group(0)
+        # Relative / other non-share links: only rewrite when we still owe a
+        # chat screenshot (fallbacks present) — otherwise leave workspace paths.
+        if unused and not url.startswith("/api/"):
+            return unused.pop(0)
+        return match.group(0)
+
+    repaired = _ANY_IMG_MD.sub(_repl, text)
+    extras = [md for md in unused if md and md not in repaired]
+    if extras:
+        repaired = (repaired.rstrip() + "\n\n" + "\n\n".join(extras)).strip()
+    return repaired
+
 
 def _mcp_image_markdowns(result: Any) -> list[str]:
     """Chat markdown for images an MCP tool returned (details.images_md)."""

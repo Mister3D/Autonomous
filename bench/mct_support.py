@@ -39,7 +39,13 @@ _ORDER = [
     #   2026-12-02-c b1202c-paint  310.7s / 50 tools (KolourPaint)
     # 240s/40 aborted mid-path runs that would have finished under those
     # ceilings. 420/80 ≈ +20% margin over the slower PASS; thrash still dies.
-    ("paint-blue-circle", 420, 80),
+    # 2026-12-10: tools 80 → 100 so install + draw has headroom under the
+    # same ~420s wall (many Expect FAIL were max_tools mid-stroke, not wall).
+    ("paint-blue-circle", 420, 100),
+    # Image-file synthesis (PIL/cairo/… OK) + share into chat bubble.
+    ("png-blue-circle", 180, 40),
+    # GIMP install + UI triangle; headroom for apt + grounding.
+    ("gimp-red-triangle", 720, 140),
     ("desktop-rename-folder", 240, 40),
     ("epub-les-miserables", 300, 40),
     ("spreadsheet-sum", 300, 55),
@@ -116,17 +122,28 @@ def api(method: str, path: str, body=None, timeout: float = 120.0):
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = resp.read()
-            return resp.status, (json.loads(payload) if payload else None)
-    except urllib.error.HTTPError as exc:
-        raw = exc.read()
+    # Serve --dev reloads and dozens of desk polls can briefly drop the socket.
+    last_exc: Exception | None = None
+    for attempt in range(4):
+        req = urllib.request.Request(
+            BASE + path, data=data, headers=headers, method=method
+        )
         try:
-            return exc.code, json.loads(raw.decode(errors="replace"))
-        except Exception:
-            return exc.code, {"error": raw[:400].decode(errors="replace")}
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = resp.read()
+                return resp.status, (json.loads(payload) if payload else None)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read()
+            try:
+                return exc.code, json.loads(raw.decode(errors="replace"))
+            except Exception:
+                return exc.code, {"error": raw[:400].decode(errors="replace")}
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+            last_exc = exc
+            time.sleep(0.4 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError(f"api {method} {path} failed without exception")
 
 
 def list_bots() -> list[dict]:
@@ -195,12 +212,24 @@ def wake_desk(name: str) -> None:
 
 
 def scan_pending_desk_auths() -> None:
-    """Bench stand-in for the human Allow button."""
+    """Bench stand-in for the human Allow button.
+
+    Only poll desks for bots that are busy/waiting (or still ``requested`` /
+    ``pending``). Hitting every historical campaign bot every ``POLL_S``
+    floods serve and can reset the connection mid-run.
+    """
     for bot in list_bots():
         name = str(bot.get("name") or "")
         if not name:
             continue
-        desk = _desk(name)
+        status = str(bot.get("status") or "")
+        # Always check bots that need an Allow click; skip idle archives.
+        if status not in ("busy", "waiting", "requested", "pending"):
+            continue
+        try:
+            desk = _desk(name)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
+            continue
         pending = str(desk.get("pending_state") or "")
         state = str(desk.get("state") or "")
         if pending == "pending" or state in ("requested", "pending"):

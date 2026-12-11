@@ -449,8 +449,17 @@ def _chat_note(
     phase: str,
     loop: int | None = None,
     answer: str | None = None,
+    instruction: str | None = None,
+    sent: str | None = None,
+    raw: str | None = None,
     enabled: bool = True,
 ) -> None:
+    """Post a grounding loop note.
+
+    ``sent`` / ``raw`` are optional structured fields so the chat UI can show
+    clearly what was asked of the grounder/verifier vs what came back (not
+    only a green/red border on a jumbled line).
+    """
     if not enabled:
         return
     meta: dict[str, Any] = {
@@ -462,7 +471,21 @@ def _chat_note(
         meta["loop"] = loop
     if answer:
         meta["answer"] = answer
-    chat_svc.create_message(bot, content, role="event", meta=meta, home=home)
+    instr = (instruction or "").strip()
+    if instr:
+        meta["instruction"] = instr
+    sent_txt = (sent or "").strip()
+    if sent_txt:
+        meta["sent"] = sent_txt
+    raw_txt = (raw or "").strip()
+    if raw_txt:
+        meta["raw"] = raw_txt
+    body = content
+    # Keep the raw reply in the message body for older UIs / search, under the
+    # summary line, when the caller did not already append it.
+    if raw_txt and raw_txt not in content:
+        body = f"{content.rstrip()}\n{raw_txt}"
+    chat_svc.create_message(bot, body, role="event", meta=meta, home=home)
 
 
 def _chat_image(
@@ -595,6 +618,9 @@ def locate(
             home=home,
             phase="existence",
             answer=existence["answer"],
+            instruction=instruction,
+            sent=f"Is « {instruction} » visible on this screenshot?",
+            raw=existence.get("raw"),
             enabled=chat,
         )
         if existence["answer"] == "NO":
@@ -630,6 +656,8 @@ def locate(
             home=home,
             phase="grounder",
             loop=loop_n,
+            instruction=instruction,
+            sent=prompt,
             enabled=chat,
         )
 
@@ -649,6 +677,9 @@ def locate(
                 home=home,
                 phase="missing",
                 loop=loop_n,
+                instruction=instruction,
+                sent=prompt,
+                raw=g.get("raw"),
                 enabled=chat,
             )
             loops.append(loop_rec)
@@ -669,10 +700,13 @@ def locate(
             loops.append(loop_rec)
             _chat_note(
                 bot,
-                f"Grounding · boucle {loop_n} · sortie illisible : {g['raw']!r}",
+                f"Grounding · boucle {loop_n} · sortie illisible",
                 home=home,
                 phase="parse_error",
                 loop=loop_n,
+                instruction=instruction,
+                sent=prompt,
+                raw=g.get("raw"),
                 enabled=chat,
             )
             continue
@@ -732,6 +766,9 @@ def locate(
                 home=home,
                 phase="unverified",
                 loop=loop_n,
+                instruction=instruction,
+                sent=prompt,
+                raw=f"Proposed point ({x},{y}) — verify disabled",
                 enabled=chat,
             )
             loops.append(loop_rec)
@@ -774,12 +811,16 @@ def locate(
         loop_rec["verifier"] = result["verifier"]
         _chat_note(
             bot,
-            f"Grounding · boucle {loop_n} · confirmation → {verdict['answer']}"
-            + (f"\n{(verdict.get('raw') or '')[:280]}" if verdict.get("raw") else ""),
+            f"Grounding · boucle {loop_n} · confirmation → {verdict['answer']}",
             home=home,
             phase="verify",
             loop=loop_n,
             answer=verdict["answer"],
+            instruction=instruction,
+            sent=(
+                f"Is the hollow cross centered on « {instruction} »?"
+            ),
+            raw=(verdict.get("raw") or "")[:800] or None,
             enabled=chat,
         )
 
@@ -818,6 +859,11 @@ def locate(
                 home=home,
                 phase="nudge",
                 loop=loop_n,
+                instruction=instruction,
+                sent=(
+                    f"Suggest one corrective move for the rejected cross on « {instruction} »."
+                ),
+                raw=(nudge.get("raw") or "")[:800] or None,
                 enabled=chat,
             )
             n_points = [(nx, ny)]
@@ -850,6 +896,11 @@ def locate(
                 phase="verify_nudge",
                 loop=loop_n,
                 answer=n_verdict["answer"],
+                instruction=instruction,
+                sent=(
+                    f"After nudge: is the hollow cross centered on « {instruction} »?"
+                ),
+                raw=(n_verdict.get("raw") or "")[:800] or None,
                 enabled=chat,
             )
             loop_rec["nudge"] = {
@@ -892,6 +943,9 @@ def locate(
         f"Grounding · échec après {max_loops} boucle(s) — {last_error or 'rejeté'}",
         home=home,
         phase="failed",
+        instruction=instruction,
+        sent=instruction,
+        raw=last_error or "rejected",
         enabled=chat,
     )
     return {

@@ -1713,6 +1713,14 @@ function rewriteWorkspaceImages(content, botName) {
         return full;
       }
       if (raw.startsWith("/api/")) return full;
+      // Absolute host/VM paths (/tmp/…, /home/…) are model hallucinations —
+      // never rewrite them into files/raw (that produced 404 <img> tags).
+      if (
+        /^\/(tmp|home|var|usr|etc|root|opt|mnt|media)(\/|$)/i.test(raw) ||
+        (raw.startsWith("/") && !raw.startsWith("/api/"))
+      ) {
+        return full;
+      }
       // Local-ish path: renard.svg, files/x.png, shared/x.png, ./foo.jpg
       const path = raw
         .replace(/^\/+/, "")

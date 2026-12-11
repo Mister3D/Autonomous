@@ -28,16 +28,27 @@ from autonomous.services.agent.guard.gate import (
 from autonomous.services.agent.guard.phase import RunPhase
 from autonomous.services.agent.slot import touch_run_progress
 from autonomous.services.agent.spin_latch import (
+    bump_chat_shot_post_tools,
+    clear_chat_shot_pending,
+    note_chat_shot_pending,
+    note_chat_shot_verify_needed,
     note_click_gate,
+    note_click_verify_gate,
     note_hop_gate,
     note_key_gate,
     note_shell_gate,
+    note_shot_needs_look,
+    note_stroke_gate,
     note_vision_gate,
     remember_spin_latch,
 )
 from autonomous.services.agent.steers import (
+    _CHAT_SHOT_DELIVER_STEER,
     _approach_steer_for,
     _maybe_reformulate_secret_leak,
+    note_click_verify_after_look,
+    note_desk_setup_after_look,
+    note_empty_surface_after_stroke,
     onboarding_memory_should_abort,
     spin_should_abort,
 )
@@ -54,6 +65,8 @@ from autonomous.services.agent.tools_ui import (
     _tool_result_details,
     _tool_result_text,
     _tool_timed_out,
+    content_has_valid_share_image,
+    repair_assistant_image_markdown,
 )
 from autonomous.services.events import BUS
 from autonomous.services.pi_rpc import MANAGER
@@ -69,7 +82,8 @@ _POST_TOOLS_STALL_SEC = 90.0
 # reply, a high tool count means the model is thrashing (look/shell/click)
 # instead of answering. Abort so the bot can idle with the evidence already
 # in chat. Shell-only marathons (no screenshot) are unaffected.
-_SHOT_NO_REPLY_ABORT_AT = 100
+# Chat-shot deliverable latch soft-gates earlier; this remains a hard backstop.
+_SHOT_NO_REPLY_ABORT_AT = 60
 
 
 def _async_steer(bot: str, message: str) -> None:
@@ -238,21 +252,41 @@ class RunSession:
             "auto_retry_end": self.on_auto_retry_end,
         }
 
+    def _image_fallbacks(self) -> list[str]:
+        """Pending share markdown + last chat-shot line (even after a flush)."""
+        out: list[str] = []
+        for item in list(self.ctx.get("pending_images_md") or []):
+            md = str(item or "").strip()
+            if md.startswith("![") and md not in out:
+                out.append(md)
+        last = str(self.ctx.get("last_chat_shot_md") or "").strip()
+        if last.startswith("![") and last not in out:
+            out.append(last)
+        return out
+
     def flush_pending_images(self, *, persist: bool = False) -> None:
         """Ensure shared-image markdown stays in the assistant text.
 
         The list is kept until the bubble closes. ``message_end`` replaces
         the draft with the model's text, and this puts the image back when
-        the model did not paste it.
+        the model did not paste it (or pasted a hallucinated ``/tmp/…`` URL).
         """
-        pending = list(self.ctx.get("pending_images_md") or [])
-        if not pending:
+        fallbacks = self._image_fallbacks()
+        if not fallbacks:
             return
         content = self.ctx.get("content") or ""
-        extras = [md for md in pending if md and md not in content]
-        if not extras:
+        merged = repair_assistant_image_markdown(content, fallbacks)
+        # Still append any fallback not present after repair (no broken link
+        # to replace — model forgot the image entirely).
+        extras = [
+            md
+            for md in fallbacks
+            if md and md not in merged and "/files/raw?path=" in md
+        ]
+        if extras:
+            merged = (merged.rstrip() + "\n\n" + "\n\n".join(extras)).strip()
+        if merged == content:
             return
-        merged = (content.rstrip() + "\n\n" + "\n\n".join(extras)).strip()
         self.ctx["content"] = merged
         msg_id = self.ctx.get("msg_id")
         if persist and msg_id:
@@ -335,9 +369,18 @@ class RunSession:
             self.ctx["pending_images_md"] = []
             return
         chat_svc.finalize_assistant(self.bot, msg_id, content, home=self.home, meta=meta)
+        # Drop only share lines that actually landed in this bubble (valid
+        # files/raw). Keep the rest — the next model turn may still invent a
+        # /tmp path and need repair.
+        final = str(content or "")
+        still = [
+            md
+            for md in list(self.ctx.get("pending_images_md") or [])
+            if md and md not in final
+        ]
+        self.ctx["pending_images_md"] = still
         self.ctx["msg_id"] = None
         self.ctx["content"] = ""
-        self.ctx["pending_images_md"] = []
 
     def note_compaction(self, record: dict[str, Any]) -> None:
         notice = compaction_notice(record)
@@ -609,25 +652,45 @@ class RunSession:
         # Pi often sends empty args on end — keep those from start.
         args = end_args or dict(self.ctx["tool_args"].get(call_id) or {})
         is_error = bool(record.get("isError"))
+        chat_shot_host_delivered = False
         if not is_error:
             pending = self.ctx.setdefault("pending_images_md", [])
             found: list[str] = []
-            # Desk captures (vm_screenshot): the model pastes share
-            # markdown into its reply — do not host-auto-embed them.
-            # Only files_share_image / MCP images are auto-embedded.
-            if tool_name == "files_share_image":
-                md = _extract_share_image_markdown(record.get("result"))
-                if md:
-                    found.append(md)
+            # files_share_image + show_in_chat vm_screenshot: host keeps the
+            # markdown on the assistant bubble if the model forgets to paste
+            # (Expect / GUI tasks need the image in chat, not only the tool row).
+            if tool_name in ("files_share_image", "vm_screenshot"):
+                show = True
+                if tool_name == "vm_screenshot" and isinstance(args, dict):
+                    if "show_in_chat" in args:
+                        show = args.get("show_in_chat") is not False
+                if show:
+                    md = _extract_share_image_markdown(record.get("result"))
+                    if md:
+                        found.append(md)
             found.extend(_mcp_image_markdowns(record.get("result")))
             for md in found:
                 if md not in pending:
                     pending.append(md)
+                # Remember the latest share line so a later model turn that
+                # invents /tmp/… can still be repaired after pending was flushed.
+                if md:
+                    self.ctx["last_chat_shot_md"] = md
             if found:
                 # Open/reuse assistant bubble so the image can appear even
                 # before the model writes surrounding text.
                 self.ensure_assistant()
                 self.flush_pending_images(persist=True)
+                if tool_name == "vm_screenshot":
+                    chat_shot_host_delivered = True
+                    # Delivered into the bubble — clear undelivered latch, but
+                    # require a verifying look before another chat screenshot.
+                    self.ctx["chat_shot_pending"] = False
+                    self.ctx.pop("chat_shot_verify_used", None)
+                    self.ctx.pop("chat_shot_post_tools", None)
+                    self.ctx["chat_shot_verify_needed"] = True
+                    clear_chat_shot_pending(self.bot)
+                    note_chat_shot_verify_needed(self.bot, True)
         if (
             tool_name in ("bot_tell", "bot_ask", "bot_delegate")
             and not is_error
@@ -674,6 +737,88 @@ class RunSession:
             if approach_steer:
                 # Never RPC-wait on the Pi stdout thread (deadlocks the agent).
                 _async_steer(self.bot, approach_steer)
+            elif not is_error and tool_name == "vm_look":
+                look_text = _tool_result_text(record.get("result"))
+                look_details = _tool_result_details(record.get("result"))
+                click_verify_steer = note_click_verify_after_look(
+                    self.ctx,
+                    tool_name,
+                    look_text,
+                    details=look_details,
+                )
+                if click_verify_steer:
+                    note_click_verify_gate(
+                        self.bot,
+                        bool(self.ctx.get("spin_click_verify_pending")),
+                    )
+                    _async_steer(self.bot, click_verify_steer)
+                    remember_spin_latch(self.bot, self.ctx)
+                else:
+                    setup_steer = note_desk_setup_after_look(
+                        self.ctx,
+                        tool_name,
+                        look_text,
+                        details=look_details,
+                    )
+                    # Setup may clear key/click/stroke gates without a new steer.
+                    note_key_gate(
+                        self.bot, bool(self.ctx.get("spin_key_gated"))
+                    )
+                    note_click_gate(
+                        self.bot, bool(self.ctx.get("spin_click_gated"))
+                    )
+                    note_stroke_gate(
+                        self.bot,
+                        bool(self.ctx.get("spin_stroke_gated")),
+                    )
+                    remember_spin_latch(self.bot, self.ctx)
+                    if setup_steer:
+                        _async_steer(self.bot, setup_steer)
+                    elif self.ctx.get("desk_setup_open"):
+                        # Splash / New dialog still open — skip empty-surface
+                        # stroke-gating (no canvas to drag yet).
+                        pass
+                    else:
+                        user_goal = ""
+                        try:
+                            for msg in reversed(
+                                chat_svc.list_messages(
+                                    self.bot, limit=40, home=self.home
+                                )
+                            ):
+                                if msg.get("role") == "user" and not (
+                                    msg.get("meta") or {}
+                                ).get("kind"):
+                                    user_goal = str(msg.get("content") or "")
+                                    break
+                        except Exception:
+                            user_goal = ""
+                        empty_steer = note_empty_surface_after_stroke(
+                            self.ctx,
+                            tool_name,
+                            look_text,
+                            details=look_details,
+                            user_goal=user_goal,
+                        )
+                        if empty_steer:
+                            note_chat_shot_verify_needed(self.bot, True)
+                            # Do not arm stroke-gate over an undelivered chat shot.
+                            if not self.ctx.get("chat_shot_pending"):
+                                note_stroke_gate(self.bot, True)
+                            _async_steer(self.bot, empty_steer)
+                            remember_spin_latch(self.bot, self.ctx)
+                        else:
+                            # Sync latch from ctx — verify clears only on positive
+                            # goal confirmation inside note_empty_surface_after_stroke.
+                            note_chat_shot_verify_needed(
+                                self.bot,
+                                bool(self.ctx.get("chat_shot_verify_needed")),
+                            )
+                            note_stroke_gate(
+                                self.bot,
+                                bool(self.ctx.get("spin_stroke_gated")),
+                            )
+                            remember_spin_latch(self.bot, self.ctx)
             # Soft look/key/click/shell gates after last spin steers; hop
             # hard-gate after the 2nd setsid. Cleared only on real pointer
             # progress (type / non-micro non-duplicate drag) — not toolbar clicks.
@@ -696,6 +841,53 @@ class RunSession:
                 bool(self.ctx.get("spin_hop_gated")),
                 launches=int(self.ctx.get("gui_launch_count") or 0),
             )
+            note_stroke_gate(self.bot, bool(self.ctx.get("spin_stroke_gated")))
+            note_shot_needs_look(
+                self.bot, bool(self.ctx.get("spin_shot_needs_look"))
+            )
+            note_click_verify_gate(
+                self.bot, bool(self.ctx.get("spin_click_verify_pending"))
+            )
+            # Undelivered show_in_chat screenshot: steer once, latch until paste.
+            # Skip when host already queued markdown onto the assistant bubble.
+            if (
+                tool_name == "vm_screenshot"
+                and not is_error
+                and not chat_shot_host_delivered
+            ):
+                show_in_chat = True
+                if "show_in_chat" in (args or {}):
+                    show_in_chat = args.get("show_in_chat") is not False
+                if show_in_chat and not self.ctx.get("chat_shot_pending"):
+                    self.ctx["chat_shot_pending"] = True
+                    self.ctx["chat_shot_verify_used"] = False
+                    self.ctx["chat_shot_post_tools"] = 0
+                    note_chat_shot_pending(self.bot, True)
+                    _async_steer(self.bot, _CHAT_SHOT_DELIVER_STEER)
+                elif show_in_chat:
+                    note_chat_shot_pending(self.bot, True)
+            elif not is_error:
+                bump_chat_shot_post_tools(self.bot, tool_name)
+                if self.ctx.get("chat_shot_pending"):
+                    try:
+                        self.ctx["chat_shot_post_tools"] = int(
+                            self.ctx.get("chat_shot_post_tools") or 0
+                        ) + (
+                            1
+                            if tool_name
+                            in (
+                                "vm_click",
+                                "vm_drag",
+                                "vm_key",
+                                "vm_hotkey",
+                                "vm_ground",
+                                "vm_look",
+                                "vm_clipboard_paste",
+                            )
+                            else 0
+                        )
+                    except Exception:
+                        pass
             if spin_should_abort(self.ctx) and not self.ctx.get("spin_aborted"):
                 # Look/ground and pointer-shell share one ceiling — stop the
                 # run so a vision or xdotool loop cannot keep the bot busy.
@@ -794,6 +986,14 @@ class RunSession:
         # Pack ended the turn with a review still due (no next tool wave).
         if self.ctx.get("review_due_count") and self.ctx.get("guard_gate") != "awaiting":
             _open_deferred_review(self.bot, state=self.ctx, home=self.home)
+        # Flush any show_in_chat / share images the model never pasted.
+        if self.ctx.get("pending_images_md"):
+            try:
+                self.ensure_assistant()
+                self.flush_pending_images(persist=True)
+                self.close_assistant()
+            except Exception:
+                log.exception("flush pending images on settle failed for %s", self.bot)
         self.ctx["settled"].set()
 
     def on_message_end(self, record: dict[str, Any]) -> None:
@@ -810,9 +1010,20 @@ class RunSession:
             # tools land so the thread reads wave → bubble → wave (streamed live).
             # assistant_replied stays False — settle still needs a final reply.
             if (text or "").strip():
+                # Repair hallucinated /tmp/… (or bare) image links using the
+                # last share markdown before we decide the shot was delivered.
+                repaired = repair_assistant_image_markdown(
+                    text, self._image_fallbacks()
+                )
+                if content_has_valid_share_image(repaired):
+                    # Model pasted (or we repaired into) real files/raw markdown.
+                    self.ctx["chat_shot_pending"] = False
+                    self.ctx.pop("chat_shot_verify_used", None)
+                    self.ctx.pop("chat_shot_post_tools", None)
+                    clear_chat_shot_pending(self.bot)
                 if _message_has_tool_calls(message_obj):
                     self.ctx["assistant_replied"] = False
-                    self.ctx["content"] = text
+                    self.ctx["content"] = repaired
                     if not self.ctx["msg_id"]:
                         self.ensure_assistant()
                     try:
@@ -827,7 +1038,7 @@ class RunSession:
                         self.ensure_assistant()
                     # Set content *after* ensure_assistant (it must not wipe the
                     # draft when opening a fresh placeholder).
-                    self.ctx["content"] = text
+                    self.ctx["content"] = repaired
                     self.flush_pending_images(persist=True)
             if self.ctx.get("guard_gate") == "awaiting" and text:
                 if _wants_guard_continue(text):

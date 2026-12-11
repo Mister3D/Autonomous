@@ -7,8 +7,12 @@ import threading
 from autonomous.services import bots as bots_svc
 from autonomous.services.agent_runtime.catalog import load_catalogue
 from autonomous.services.agent_runtime.llm import Completion
-from autonomous.services.agent_runtime.loop import AgentRuntime
+from autonomous.services.agent_runtime.loop import AgentRuntime, merge_steers
 from autonomous.services.agent_runtime.tools import ToolRunner, known_tool_names
+from autonomous.services.agent_runtime.vision import (
+    TOOL_RESULT_OMIT,
+    cap_tool_results,
+)
 from autonomous.services.agent_runtime.web_search import search_web
 
 
@@ -163,3 +167,136 @@ def test_turn_streams_tools_and_settles_without_pi(home, monkeypatch):
     )
     assert "Bonjour" in blob and "Fini" in blob
     assert runtime.busy is False
+
+
+def test_merge_steers_collapses_to_one_priority_ordered_message():
+    look = (
+        "APPROACH — screen reading (vm_look/vm_ground) ran 4 times without "
+        "finishing the task.\nStop another vm_look or vm_ground."
+    )
+    hop = (
+        "APPROACH — you already launched more than one desktop app for this task.\n"
+        "Stop hopping. Kill overlapping windows of the same kind."
+    )
+    chat = (
+        "HOST — you just captured a desktop screenshot for the user. Paste that "
+        "image markdown into your assistant reply now."
+    )
+    key = (
+        "APPROACH — keyboard chords (vm_key) ran 4 times without a pointer stroke "
+        "or typed text.\nStop flooding vm_key."
+    )
+    merged = merge_steers([look, hop, chat, key, look])
+    assert merged is not None
+    assert merged.count("APPROACH — screen reading") == 1  # dedupe
+    # chat-shot / hop before look / key
+    assert merged.index("captured a desktop screenshot") < merged.index("Stop hopping")
+    assert merged.index("Stop hopping") < merged.index("screen reading")
+    assert merged.index("screen reading") < merged.index("keyboard chords")
+    assert merge_steers([]) is None
+    assert merge_steers(["  ", ""]) is None
+    assert merge_steers([look]) == look
+
+
+def test_cap_tool_results_omits_older_and_truncates_long():
+    msgs = [{"role": "system", "content": "sys"}]
+    for i in range(15):
+        msgs.append(
+            {
+                "role": "tool",
+                "tool_call_id": f"c{i}",
+                "content": f"output-{i} " + ("x" * 100),
+            }
+        )
+    capped = cap_tool_results(msgs, keep=3, max_chars=80)
+    tool_bodies = [m["content"] for m in capped if m.get("role") == "tool"]
+    assert len(tool_bodies) == 15
+    assert tool_bodies[0] == TOOL_RESULT_OMIT
+    assert tool_bodies[-4] == TOOL_RESULT_OMIT
+    assert tool_bodies[-3].startswith("output-12")
+    assert "truncated" in tool_bodies[-1]
+    # Session-shaped list content is rewritten the same way.
+    listed = cap_tool_results(
+        [
+            {
+                "role": "tool",
+                "tool_call_id": "old",
+                "content": [{"type": "text", "text": "ancient"}],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "new",
+                "content": [{"type": "text", "text": "fresh"}],
+            },
+        ],
+        keep=1,
+        max_chars=1000,
+    )
+    assert listed[0]["content"] == [{"type": "text", "text": TOOL_RESULT_OMIT}]
+    assert listed[1]["content"] == [{"type": "text", "text": "fresh"}]
+
+
+def test_steers_merge_into_one_user_message_before_complete(home, monkeypatch):
+    bots_svc.create_bot("steerbot", home=home)
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.resolve_endpoint",
+        lambda ref: _Endpoint(),
+    )
+    seen: list[list[dict]] = []
+
+    def fake_stream(endpoint, messages, tools, **kwargs):
+        del endpoint, tools, kwargs
+        seen.append(list(messages))
+        return Completion(
+            text="ok",
+            stop_reason="stop",
+            prompt_tokens=1,
+            completion_tokens=1,
+            model="demo",
+        )
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.llm_mod.stream_chat",
+        fake_stream,
+    )
+    events: list[dict] = []
+    settled = threading.Event()
+
+    def emit(record: dict) -> None:
+        events.append(record)
+        if record.get("type") == "agent_settled":
+            settled.set()
+
+    runtime = AgentRuntime(
+        "steerbot",
+        session_id="sess-steer",
+        model="local/demo",
+        home=home,
+        emit=emit,
+    )
+    runtime.handle(
+        "steer",
+        {
+            "message": (
+                "APPROACH — screen reading (vm_look) ran 4 times without "
+                "finishing the task."
+            )
+        },
+    )
+    runtime.handle(
+        "steer",
+        {
+            "message": (
+                "HOST — you just captured a desktop screenshot for the user. "
+                "Paste that image markdown into your assistant reply now."
+            )
+        },
+    )
+    runtime.handle("prompt", {"message": "continue"})
+    assert settled.wait(8), [e.get("type") for e in events]
+    assert seen, "provider was not called"
+    users = [m for m in seen[0] if m.get("role") == "user"]
+    # prompt + one merged steer (not two separate steers)
+    assert len(users) == 2
+    assert "captured a desktop screenshot" in str(users[1].get("content") or "")
+    assert "screen reading" in str(users[1].get("content") or "")

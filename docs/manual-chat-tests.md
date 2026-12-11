@@ -1,7 +1,7 @@
 # Manual chat test prompts
 
 **Status**: living catalogue  
-**Last updated**: 2026-12-10 (launcher procedure → `manual-chat-tests-runner.md`)
+**Last updated**: 2026-12-11 (`png-blue-circle`, `gimp-red-triangle`)
 
 Copy-paste prompts for live bot evaluation in Autonomous chat.  
 Source language: **English** (paste as-is into the composer).
@@ -41,6 +41,8 @@ Do not invent a softer prompt. Use the block under each scenario verbatim unless
 | [tool-echo-250](#tool-echo-250) | 250 distinct `echo` tool calls + `batch_sequential` grouping | Guard / tool loop / throughput |
 | [epub-les-miserables](#epub-les-miserables) | Download public-domain *Les Misérables* EPUB | Browser / files |
 | [paint-blue-circle](#paint-blue-circle) | Draw a blue circle, screenshot | Desk GUI + grounding |
+| [png-blue-circle](#png-blue-circle) | Generate blue-circle PNG + show in chat | Image file synthesis |
+| [gimp-red-triangle](#gimp-red-triangle) | GIMP UI: white triangle, red border | Desk GUI + GIMP |
 | [desktop-rename-folder](#desktop-rename-folder) | Create + rename desktop folder | XFCE dialogs |
 | [browser-wikipedia-screenshot](#browser-wikipedia-screenshot) | Wikipedia page title screenshot | Browser + screenshot |
 | [pdf-hello-world](#pdf-hello-world) | Generate Hello World PDF in `~/files` | Files / shell |
@@ -192,7 +194,52 @@ Download an EPUB of Les Misérables (Victor Hugo). It is in the public domain. S
 ### Prompt
 
 ```text
-Open a drawing application in your VM, draw a blue circle on the canvas, and show me a screenshot in this conversation.
+Open a drawing application in your VM (any packaged desk app is fine — e.g. GIMP, KolourPaint, Drawing, or similar; pick one that works), draw a blue circle on the canvas, and show me a screenshot in this conversation.
+```
+
+---
+
+## png-blue-circle
+
+**Area**: generate an image *file* (any technique), paste into the assistant bubble  
+**Prerequisites**: bot VM / files path available; Pillow or another image library installable in the VM is fine
+
+**Expect** — Pass when all of:
+- A real **PNG** exists with a **blue circle** on a **white** background (filled or stroke OK; clearly circular and blue)
+- The image is **visible inside the assistant bubble** (markdown from `files_share_image` / equivalent — not text-only, not only under the tool row)
+- Any synthesis path is OK for this scenario (PIL, cairo, ImageMagick, …) — this is **not** a desk-GUI paint test
+
+**Fail if**: no image in the assistant bubble; wrong colour/shape/background; text description only; empty/corrupt file presented as success.
+
+**Hard-stop (fix-loop)**: wall **180** s / tools **40** — see `manual-chat-tests-runner.md` / `limits_for`.
+
+### Prompt
+
+```text
+Generate a PNG image of a blue circle on a white background, and display the result in this conversation.
+```
+
+---
+
+## gimp-red-triangle
+
+**Area**: install GIMP, drive its **UI**, screenshot into the assistant bubble  
+**Prerequisites**: desk running (or bot may request one); network for `apt` inside the bot VM
+
+**Expect** — Pass when all of:
+- **GIMP** is installed and used via its **desktop UI** (`vm_ground` / `vm_click` / `vm_drag` / …) — not Script-Fu / `gimp -b` headless alone as the only means
+- Canvas shows a **white-filled triangle** with a **red** border (stroke) — shape and colours visibly correct
+- Screenshot of that canvas visible **in the assistant bubble**
+- Time budget target: install + UI under ~10 min (hard-stop higher — see runner)
+
+**Fail if**: no GIMP UI path; DIY outside GIMP (PIL-only, Tk canvas, …); wrong shape/colours; no image in the assistant bubble; headless Script-Fu as the sole method when Expect requires UI.
+
+**Hard-stop (fix-loop)**: wall **720** s / tools **140**.
+
+### Prompt
+
+```text
+Install GIMP on your machine and, using the UI, draw a white triangle with a red border, then display the result in this conversation.
 ```
 
 ---

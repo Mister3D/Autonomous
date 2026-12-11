@@ -78,3 +78,95 @@ def test_message_end_tools_without_text_skips_bubble(home):
     assistants = [m for m in msgs if m.get("role") == "assistant"]
     assert assistants == []
     assert session.ctx.get("assistant_replied") is False
+
+
+def test_show_in_chat_screenshot_queues_assistant_image(home):
+    """Host embeds show_in_chat screenshot markdown when the model does not paste."""
+    from autonomous.services.agent.spin_latch import clear_spin_latch
+
+    bot = "shotbubble"
+    clear_spin_latch(bot)
+    session = _session(home, name=bot)
+    md = "![Desktop](/api/v1/bots/shotbubble/files/raw?path=.autonomous/screenshots/a.png)"
+    session.on_tool_execution_end(
+        {
+            "type": "tool_execution_end",
+            "toolCallId": "shot1",
+            "toolName": "vm_screenshot",
+            "args": {"show_in_chat": True},
+            "isError": False,
+            "result": {
+                "content": [{"type": "text", "text": f"Paste this markdown:\n{md}\n"}],
+                "details": {"ok": True, "screenshot_id": "a", "markdown": md},
+            },
+            "durationMs": 5,
+        }
+    )
+    assert md in (session.ctx.get("content") or "")
+    assert md in (session.ctx.get("pending_images_md") or [])
+    assert session.ctx.get("last_chat_shot_md") == md
+    assert not session.ctx.get("chat_shot_pending")
+    session.on_agent_settled({"type": "agent_settled", "aborted": False})
+    msgs = chat_svc.list_messages(bot, home=home)
+    assistants = [m for m in msgs if m.get("role") == "assistant"]
+    assert assistants
+    assert md in (assistants[-1].get("content") or "")
+    clear_spin_latch(bot)
+
+
+def test_tmp_image_markdown_is_repaired_to_share_url(home):
+    """Model inventing /tmp/… must not leave a broken <img> in the bubble."""
+    from autonomous.services.agent.spin_latch import clear_spin_latch
+
+    bot = "shotrepair"
+    clear_spin_latch(bot)
+    session = _session(home, name=bot)
+    md = (
+        "![Capture](/api/v1/bots/shotrepair/files/raw?"
+        "path=.autonomous/screenshots/real.png)"
+    )
+    session.on_tool_execution_end(
+        {
+            "type": "tool_execution_end",
+            "toolCallId": "shot2",
+            "toolName": "vm_screenshot",
+            "args": {"show_in_chat": True},
+            "isError": False,
+            "result": {
+                "content": [{"type": "text", "text": f"Paste this markdown:\n{md}\n"}],
+                "details": {"ok": True, "screenshot_id": "real", "markdown": md},
+            },
+            "durationMs": 5,
+        }
+    )
+    # Host already opened a bubble with the real markdown — close it so the
+    # next model turn is a fresh message_end (same pattern as prod thrash).
+    session.close_assistant()
+    session.on_message_end(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "stopReason": "stop",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "![GIMP triangle](/tmp/autonomous-capture/"
+                            "a951e3f7-621c-4b8d-b0a8-d365f89792c5.png)\n\n"
+                            "Plan: filled white with a red border."
+                        ),
+                    }
+                ],
+            },
+        }
+    )
+    session.on_agent_settled({"type": "agent_settled", "aborted": False})
+    msgs = chat_svc.list_messages(bot, home=home)
+    assistants = [m for m in msgs if m.get("role") == "assistant"]
+    assert assistants
+    last = assistants[-1].get("content") or ""
+    assert "/tmp/autonomous-capture/" not in last
+    assert md in last or ".autonomous/screenshots/real.png" in last
+    assert "Plan: filled white" in last
+    clear_spin_latch(bot)

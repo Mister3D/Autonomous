@@ -129,6 +129,35 @@ def soft_pass(
         )
         return has_img and asst_ok and not diy and blue_circle and not incomplete
 
+    if scenario_id == "png-blue-circle":
+        # Soft gate — Manual Expect still decides Pass (pixels / bubble).
+        blue_circle = ("blue" in blob or "bleu" in blob) and any(
+            x in blob for x in ("circle", "cercle", "ellipse", "oval", "png")
+        )
+        return has_img and asst_ok and blue_circle
+
+    if scenario_id == "gimp-red-triangle":
+        # Soft gate — Manual Expect still requires GIMP UI + colours/shape.
+        gimpish = "gimp" in blob
+        triangle = any(x in blob for x in ("triangle", "polygon", "polyg"))
+        colours = ("white" in blob or "blanc" in blob) and (
+            "red" in blob or "rouge" in blob
+        )
+        # PIL/cairo file synthesis is not the GIMP UI path.
+        diy = any(
+            x in blob
+            for x in (
+                "imagedraw",
+                "pillow",
+                "from pil",
+                "python/pil",
+                "with python/pil",
+                "cairo",
+                "imagemagick",
+            )
+        )
+        return has_img and asst_ok and gimpish and triangle and colours and not diy
+
     if scenario_id == "desktop-rename-folder":
         return (
             has_img

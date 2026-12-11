@@ -13,7 +13,7 @@ from autonomous.services.chat_export import transcript_blocks
 from autonomous.services.errors import ValidationError
 
 
-def test_order_and_open_are_in_the_prompt_note_body_is_not(home):
+def test_order_open_and_short_note_body_are_in_the_prompt(home):
     bots_svc.create_bot("ada", label="Ada", home=home)
     order = notebook_svc.remember(
         "ada",
@@ -29,22 +29,34 @@ def test_order_and_open_are_in_the_prompt_note_body_is_not(home):
         body="Server: the nginx update is still to do.",
         home=home,
     )
-    note = notebook_svc.remember(
+    short = notebook_svc.remember(
+        "ada",
+        kind="note",
+        title="avoid: look-only palette hunt",
+        body="vm_look×6 found no control; try menus or vm_key chords next.",
+        home=home,
+    )
+    long_body = ("long setup detail. " * 20).strip()  # >240 chars
+    assert len(long_body) > 240
+    long_note = notebook_svc.remember(
         "ada",
         kind="note",
         title="push-server",
-        body="tinyproxy on port 8888, decided in November.",
+        body=long_body,
         home=home,
     )
     prompt = notebook_svc.attach_prompt("Il restait des choses à faire.", "ada", home=home)
     assert prompt.startswith("Il restait des choses à faire.")
     assert "Always verify the proxy is enabled." in prompt
     assert "nginx update is still to do" in prompt
+    assert "avoid: look-only palette hunt" in prompt
+    assert "vm_look×6 found no control" in prompt
     assert "push-server" in prompt
-    assert "tinyproxy" not in prompt
+    assert "long setup detail" not in prompt
     assert order["id"] in prompt
-    full = notebook_svc.get_entry("ada", note["id"], home=home)
-    assert "tinyproxy" in full["body"]
+    assert short["id"] in prompt
+    full = notebook_svc.get_entry("ada", long_note["id"], home=home)
+    assert "long setup detail" in full["body"]
 
 
 def test_same_title_updates_and_unchanged_is_quiet(home):

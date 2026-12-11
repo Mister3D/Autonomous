@@ -275,8 +275,10 @@ export default function (pi: ExtensionAPI) {
         text += `Paste this markdown into your reply:\n${markdown}\n`;
       }
       text +=
-        "NEXT REQUIRED: call vm_look (ask colour, shape, and on-screen text) " +
-        "before describing what this capture shows — you never see the pixels.\n";
+        "NEXT REQUIRED: paste that markdown into your assistant reply now. " +
+        "You never see the pixels — one optional vm_look (colour / shape / on-screen text) " +
+        "is enough before you describe the capture; do not stack another chat screenshot " +
+        "or keep clicking/dragging until the user sees this one.\n";
     } else {
       text += "Silent capture (show_in_chat=false) — not for the user reply.\n";
     }
@@ -293,10 +295,11 @@ export default function (pi: ExtensionAPI) {
       "Capture this bot's desktop (X11) for the user. Requires a running desk. " +
       "show_in_chat=true (default): paste that markdown into your assistant reply " +
       "(host does not insert it; do not tell the user to open the tool row). " +
-      "You never see the pixels — call vm_look (color, shape, on-screen text) before " +
-      "describing what the capture shows; never invent colour/shape/result from a " +
-      "gesture you meant to make, exit_code=0, or memory of the toolbar. " +
-      "GUI tasks end with this capture + a short reply. show_in_chat=false: silent chain.",
+      "You never see the pixels — one optional vm_look (color, shape, on-screen text) " +
+      "before describing; never invent colour/shape/result from a gesture you meant " +
+      "to make, exit_code=0, or memory of the toolbar. Paste the capture before more " +
+      "GUI thrash or another chat screenshot. GUI tasks end with this capture + a " +
+      "short reply. show_in_chat=false: silent chain.",
     parameters: Type.Object({
       show_in_chat: Type.Optional(
         Type.Boolean({
@@ -361,6 +364,9 @@ export default function (pi: ExtensionAPI) {
       "(page, visible errors/dialogs, blockers, form state). Not first and not before " +
       "every click — refused while the latest snapshot lists controls (vm_click those " +
       "screen= points). " +
+      "If the app window is small or not filling the desk, maximize it " +
+      "(wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz — not fullscreen/F11) before " +
+      "further looks — a small window hurts reading the UI. " +
       "Use when that read is empty/inconclusive, after an unverified gesture, or before " +
       "reporting failure. No two calls with no gesture between. On a block page: one look " +
       "to confirm, then stop or one reset — do not thrash. Spreadsheet: Name Box or " +
@@ -418,15 +424,20 @@ export default function (pi: ExtensionAPI) {
       "Slow (~10 s); one good ground beats blind loops. Native app (no DOM): normal finder, " +
       "then vm_click / vm_type / vm_key — no browser_snapshot first. Browser: only if " +
       "browser_snapshot / browser_frames_snapshot lack the control; else vm_click screen=. " +
+      "If the target window is not maximized / not filling the desk, maximize it first " +
+      "(wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz — not fullscreen/F11) — " +
+      "a small window hurts localization. " +
       "Never xdotool or guessed coords. Do not ground digits one-by-one — focus once, " +
       "vm_type the whole value. Instruction in English; set action_hint. ok=false → do not " +
       "click or invent coords. Then click→vm_click, drag→vm_drag. Spreadsheet cells: " +
       "Name Box or keyboard, then vm_type — not one ground per cell. Canvas or drawing: " +
       "ground once, then vm_drag or vm_click; never a shell pointer. Toolbar/palette icons: " +
-      "after two failed or uncertain grounds, use that app's menus or keyboard shortcuts, " +
-      "use that app's menus or vm_key chords (Ctrl+N, Alt+F, …) — do not keep grounding the " +
-      "same icons. Switch packaged app only after one vm_look shows this UI cannot finish " +
-      "the task; kill the old process first; at most one switch.",
+      "after two failed or uncertain grounds, use that app's menus or vm_key chords " +
+      "(Ctrl+N, Alt+F, …) — do not keep grounding the same icons. After ground→click on a " +
+      "tool/mode control, ONE vm_look must confirm the mode before vm_drag. Switch packaged " +
+      "app only after one vm_look shows this UI cannot finish the task and only while you " +
+      "have not already launched two desktop apps; kill the old process first; at most one " +
+      "switch — after two launches, menus/chords only.",
     parameters: Type.Object({
       instruction: Type.String({
         description:
@@ -544,7 +555,8 @@ export default function (pi: ExtensionAPI) {
       "points. Do not re-snapshot / wait_load / browser_text unless that read is empty. " +
       "No change → snapshot once, then vm_look. Never repeat the same action more than twice. " +
       "Canvas clicks are this tool after vm_ground; strokes are vm_drag. Never a shell pointer. " +
-      "Toolbar/palette: after two misses, use menus or vm_key chords — do not hop apps yet.",
+      "Toolbar/palette: after ground→click, ONE vm_look to confirm the mode before vm_drag; " +
+      "after two misses, use menus or vm_key chords — do not hop apps yet.",
     parameters: Type.Object({
       x: Type.Number({ description: "X pixel on the original screenshot / desk" }),
       y: Type.Number({ description: "Y pixel on the original screenshot / desk" }),
@@ -577,7 +589,13 @@ export default function (pi: ExtensionAPI) {
         d.button === "move"
           ? `Moved the pointer to (${d.x},${d.y}) (hover).`
           : `Clicked ${d.button || "left"} at (${d.x},${d.y}).`;
-      return textResult(head + (d.page ? "\n\n" + d.page : ""), {
+      const tip =
+        d.button === "move"
+          ? ""
+          : "\nNEXT: if this click selected a toolbar/palette/tool control, " +
+            "ONE vm_look to confirm the mode before vm_drag. Wrong mode → " +
+            "menus/vm_key chords — do not re-ground the same icon strip.";
+      return textResult(head + tip + (d.page ? "\n\n" + d.page : ""), {
         ok: true,
         x: d.x,
         y: d.y,
@@ -779,7 +797,10 @@ export default function (pi: ExtensionAPI) {
       "`sudo apt-get install -y …` (bare apt-get lock ≠ policy block). Never invent a " +
       "permission barrier or ask to authorize apt. GUI: `command -v` first — prefer an " +
       "already-installed packaged app of the right kind before `apt-get install` — then " +
-      "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a`. " +
+      "`DISPLAY=:1 setsid …` (first try: keep stderr) → confirm process → `wmctrl -a` → " +
+      "maximize (`wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz` — not " +
+      "fullscreen/F11). Always maximize desktop app windows (fill the desk) — a small " +
+      "window hurts UI grounding and pointer work. " +
       "A terminal emulator (xterm, gnome-terminal, …) is not a substitute for that desktop " +
       "app. Install+launch with known args: one response + batch_sequential. Shell installs/" +
       "launches/checks only — GUI gestures are vm_ground → vm_click/vm_drag/vm_type/vm_key, " +
@@ -790,15 +811,24 @@ export default function (pi: ExtensionAPI) {
       "Spreadsheet cells: Name Box or keyboard in the GUI, then vm_type — not the shell " +
       "and not a look loop. Graphical tasks stay in the GUI (empty `libreoffice --calc`, " +
       "never a hand-built .ods, never gimp -b / Script-Fu / --headless export to fake the " +
-      "desktop). When the task needs a desktop app (calculator, drawing, " +
+      "desktop; the in-app Script-Fu / Python-Fu console is the same bypass — close it and " +
+      "draw with pointer tools). When the task needs a desktop app (calculator, drawing, " +
       "spreadsheet, …), install/launch a real packaged application — never write a one-off " +
-      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. If that app's UI is " +
+      "Tk/Qt/pygame/scripted-canvas mini-app that fakes that tool. Generating an image " +
+      "file the user asked for (PIL/cairo/ImageMagick/… → PNG then files_share_image) is " +
+      "fine when no desktop app is in play — once you launched a packaged GUI app for " +
+      "this task, do not fall back to shell image synthesis; stay in the UI or switch " +
+      "packaged apps once. If that app's UI is " +
       "unusable after menus/keyboard chords and one verifying vm_look, kill/close that " +
-      "process first, then install/launch another packaged app of the same kind once — " +
-      "do not thrash Escape/click on the broken UI, do not leave two overlapping apps of " +
-      "the same kind, hop apps repeatedly, or fall back to a DIY script. Prefer " +
+      "process first, then install/launch another packaged app of the same kind once " +
+      "(gui launch budget: at most two setsid desktop apps — after that, menus/chords " +
+      "only; a third setsid is refused) — do not thrash Escape/click on the broken UI, " +
+      "do not leave two overlapping apps of the same kind, hop apps repeatedly, or fall " +
+      "back to a DIY GUI script or PIL/cairo PNG. Prefer " +
       "vm_screenshot (paste markdown) over saving " +
-      "gnome-screenshot / scrot files for the user-facing capture. Do not analyse desktop " +
+      "gnome-screenshot / scrot files for the user-facing capture — once a " +
+      "desktop app is active, scrot / gnome-screenshot are refused (use " +
+      "vm_screenshot). Do not analyse desktop " +
       "screenshots with PIL, ImageMagick, or python pixel loops to choose clicks — that is " +
       "vm_look / vm_ground territory. " +
       "NOT for signup/login/download walls or on-page challenges: use browser_* + vm_* — " +
@@ -812,6 +842,8 @@ export default function (pi: ExtensionAPI) {
         description:
           "Shell command, e.g. 'uname -a' or 'ls -la'. " +
           "Do not hide stderr with >/dev/null 2>&1 on a first GUI launch attempt. " +
+          "After launching a desktop app, maximize the window " +
+          "(wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz — not fullscreen/F11). " +
           "xdotool, ydotool, xte, and xvkbd are refused, including apt/pip installs.",
       }),
       timeout: Type.Optional(

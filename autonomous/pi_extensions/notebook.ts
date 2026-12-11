@@ -133,7 +133,9 @@ export default function (pi: ExtensionAPI) {
       "to this bot and survives compaction; the host appends it to each new message. " +
       "kind=order: a lasting rule the user stated, one short sentence, stable title. " +
       "kind=open: one short line of work still unfinished. Write it before leaving the subject. " +
-      "kind=note: a decision or setup to keep (title + body). " +
+      "kind=note: a decision or setup to keep (title + body). For a dead-end approach, use a " +
+      "stable title like avoid:… and a short body (≤240 chars: what failed + what to try instead); " +
+      "short note bodies appear in the next prompt trailer without notebook_get. " +
       "Reuse the same title to update. Pass id to update that row. Do not store secrets. " +
       "Facts about the household, for every bot (name, tastes, shared rules): memory_propose.",
     parameters: Type.Object({

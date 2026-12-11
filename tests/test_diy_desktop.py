@@ -5,9 +5,13 @@ from __future__ import annotations
 import pytest
 
 from autonomous.services.diy_desktop import (
+    DESK_CAPTURE_SHELL_REFUSAL,
     DIY_DESKTOP_REFUSAL,
+    DIY_IMAGE_AFTER_GUI_REFUSAL,
+    desk_capture_shell_text,
     diy_desktop_refusal,
     diy_desktop_refusal_for_content,
+    image_file_synth_text,
 )
 from autonomous.services.errors import AutonomousError
 from autonomous.services import bots as bots_svc
@@ -68,16 +72,12 @@ surface.write_to_png("out.png")
     [
         TK_APP,
         PYGAME_APP,
-        PIL_APP,
         SCRIPT_FU,
-        CAIRO_APP,
         "from tkinter import Canvas\nc = Canvas(None)\nc.create_oval(1,2,3,4)",
         "import PyQt5.QtWidgets as w\napp = w.QApplication([])\nw.QMainWindow().show()",
         "DISPLAY=:1 setsid gimp -i -b '(gimp-quit 0)'",
         "gimp -b '(script-fu-draw)' -b '(gimp-quit 0)'",
         "inkscape --export-type=png drawing.svg",
-        "convert -size 800x600 xc:white -fill blue -draw 'circle 400,300 550,300' out.png",
-        "from wand.image import Image\nwith Image(width=100, height=100) as img:\n    img.save(filename='x.png')",
     ],
 )
 def test_diy_content_is_detected(blob):
@@ -102,6 +102,11 @@ def test_diy_content_is_detected(blob):
         "python3 -c \"from PIL import Image, ImageDraw; print('pil ok')\"",
         "sudo apt-get install -y python3-pil",
         "convert input.png -resize 50% out.png",
+        # Image file synthesis for the user is allowed (not a desktop GUI fake).
+        PIL_APP,
+        CAIRO_APP,
+        "convert -size 800x600 xc:white -fill blue -draw 'circle 400,300 550,300' out.png",
+        "from wand.image import Image\nwith Image(width=100, height=100) as img:\n    img.save(filename='x.png')",
     ],
 )
 def test_ordinary_content_is_allowed(blob):
@@ -124,6 +129,55 @@ def test_files_write_tk_is_refused(home):
     with pytest.raises(AutonomousError) as exc:
         files_svc.write_text("diy-files", "draw.py", TK_APP, home=home)
     assert exc.value.code == "diy_desktop_refused"
+
+
+def test_files_write_pil_image_script_ok(home):
+    """User-requested PNG synthesis is not a desktop-tool usurpation."""
+    bots_svc.create_bot("diy-pil", home=home)
+    entry = files_svc.write_text("diy-pil", "make_circle.py", PIL_APP, home=home)
+    assert entry.get("path") == "make_circle.py" or "make_circle.py" in str(entry)
+
+
+def test_image_synth_allowed_until_desk_gui_active():
+    assert image_file_synth_text(PIL_APP)
+    assert image_file_synth_text(CAIRO_APP)
+    assert diy_desktop_refusal(PIL_APP) is None
+    assert diy_desktop_refusal(PIL_APP, desk_gui_active=True) == DIY_IMAGE_AFTER_GUI_REFUSAL
+    assert (
+        diy_desktop_refusal_for_content(CAIRO_APP, desk_gui_active=True)
+        == DIY_IMAGE_AFTER_GUI_REFUSAL
+    )
+    # Import-only / install still OK even with desk active.
+    assert (
+        diy_desktop_refusal(
+            'python3 -c "from PIL import Image, ImageDraw; print(\'pil ok\')"',
+            desk_gui_active=True,
+        )
+        is None
+    )
+    assert diy_desktop_refusal("sudo apt-get install -y python3-pil", desk_gui_active=True) is None
+
+
+def test_scrot_refused_when_desk_gui_active():
+    """User-facing captures must use vm_screenshot once a GUI app is open."""
+    assert desk_capture_shell_text("scrot ~/files/gimp14.png")
+    assert desk_capture_shell_text("gnome-screenshot -f /tmp/out.png")
+    assert not desk_capture_shell_text("command -v scrot")
+    assert not desk_capture_shell_text("sudo apt-get install -y scrot")
+    assert diy_desktop_refusal("scrot out.png") is None
+    assert (
+        diy_desktop_refusal("scrot out.png", desk_gui_active=True)
+        == DESK_CAPTURE_SHELL_REFUSAL
+    )
+    assert (
+        diy_desktop_refusal("command -v scrot", desk_gui_active=True) is None
+    )
+    assert (
+        diy_desktop_refusal(
+            "sudo apt-get install -y gnome-screenshot", desk_gui_active=True
+        )
+        is None
+    )
 
 
 def test_files_write_ordinary_script_ok(home):

@@ -89,6 +89,11 @@ def test_pointer_invocation_is_detected(command):
         'bash -c "wmctrl -a Calc"',
         "DISPLAY=:1 wmctrl -a Drawing",
         "sudo wmctrl -a Calculator",
+        "wmctrl -r :ACTIVE: -b add,fullscreen",
+        "wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz",
+        "wmctrl -i -r 0x0123456 -b add,fullscreen",
+        "DISPLAY=:1 wmctrl -r Drawing -b add,fullscreen",
+        "wmctrl -a Calc && wmctrl -r :ACTIVE: -b add,fullscreen",
     ],
 )
 def test_mentioning_a_pointer_tool_is_not_an_invocation(command):
@@ -218,6 +223,24 @@ def test_wmctrl_activate_does_not_spin():
     assert int(state.get("spin_shell_total") or 0) == 0
 
 
+def test_wmctrl_fullscreen_does_not_spin():
+    from autonomous.services.agent.steers import command_is_window_focus_only
+
+    fill = "wmctrl -r :ACTIVE: -b add,fullscreen"
+    maxed = "wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz"
+    chain = "wmctrl -a Calc && wmctrl -r :ACTIVE: -b add,fullscreen"
+    assert command_is_window_focus_only(fill)
+    assert command_is_window_focus_only(maxed)
+    assert command_is_window_focus_only(chain)
+    state: dict = {}
+    for i in range(20):
+        assert _shell(state, fill, code=0) is None
+        assert _shell(state, maxed, code=0) is None
+        _turn(state)
+    assert not spin_should_abort(state)
+    assert int(state.get("spin_shell_total") or 0) == 0
+
+
 def test_look_spin_steer_names_pointer_tools_only():
     state: dict = {}
     switch = None
@@ -243,11 +266,27 @@ def test_look_spin_steer_names_pointer_tools_only():
     assert "ONE screenshot" in last
     assert "vm_key" in last or "keyboard" in last.lower()
     assert "Do NOT call vm_look" in last
+    # Default: no setsid launches yet → hop wording still allowed.
     assert "switch once" in last.lower() or "packaged" in last.lower()
     last_l = last.lower()
     assert "different tool" not in last_l
     assert "shell" not in last_l
     assert "xdotool" not in last_l
+
+
+def test_look_spin_last_blocks_hop_wording_after_two_launches():
+    state: dict = {"gui_launch_count": 2, "spin_hop_gated": True}
+    last = None
+    for _ in range(6):
+        last = _look(state)
+        _turn(state)
+    assert last
+    assert "Do NOT call vm_look" in last
+    low = last.lower()
+    assert "menus" in low or "keyboard" in low or "chord" in low
+    assert "do not launch" in low or "setsid" in low
+    assert "switch once" not in low
+    assert "another packaged" not in low
 
 
 def test_looks_between_xdotool_do_not_reset_the_shell_streak():
@@ -600,3 +639,438 @@ def test_failed_vm_key_counts_toward_key_spin():
     )
     assert text and "keyboard chords" in text
     assert state["spin_key_count"] == 4
+
+
+def test_ground_click_arms_click_verify_before_drag():
+    from autonomous.services.agent.steers import note_click_verify_after_look
+
+    state: dict = {}
+    assert (
+        _call(
+            state,
+            "vm_ground",
+            {"instruction": "the ellipse tool on the toolbar"},
+            details={"ok": True, "action": "click", "x": 20, "y": 80},
+        )
+        is None
+    )
+    assert state.get("pending_control_click")
+    _turn(state)
+    tip = _call(
+        state, "vm_click", {"x": 20, "y": 80}, details={"ok": True}
+    )
+    assert tip and "confirm the UI mode" in tip
+    assert state.get("spin_click_verify_pending") is True
+    # Confirming look clears the latch.
+    _turn(state)
+    assert (
+        note_click_verify_after_look(
+            state,
+            "vm_look",
+            "Toolbar shows Ellipse tool selected and active.",
+        )
+        is None
+    )
+    assert not state.get("spin_click_verify_pending")
+
+
+def test_click_verify_miss_twice_steers_menus_not_re_ground():
+    from autonomous.services.agent.steers import note_click_verify_after_look
+
+    state: dict = {
+        "spin_click_verify_pending": True,
+        "click_verify_expect": "the rectangle tool on the toolbar",
+        "click_verify_misses": 0,
+    }
+    miss = note_click_verify_after_look(
+        state, "vm_look", "Pencil tool is selected. Blank canvas."
+    )
+    assert miss and "does not show the control" in miss
+    assert state["click_verify_misses"] == 1
+    assert state.get("spin_click_verify_pending") is True
+    _turn(state)
+    last = note_click_verify_after_look(
+        state, "vm_look", "Still the Pencil tool. Nothing drawn."
+    )
+    assert last and "two verifying looks" in last
+    assert "Do not re-ground" not in last or "Stop grounding" in last
+    assert state.get("spin_click_verify_pending") is True
+    # Menus/key clear the latch.
+    _turn(state)
+    assert _call(state, "vm_key", {"key": "Alt+T"}, details={"ok": True}) is None
+    assert not state.get("spin_click_verify_pending")
+
+
+def test_dialog_and_focus_grounds_skip_click_verify():
+    state: dict = {}
+    assert (
+        _call(
+            state,
+            "vm_ground",
+            {"instruction": "the No button"},
+            details={"ok": True, "action": "click"},
+        )
+        is None
+    )
+    assert not state.get("pending_control_click")
+    _turn(state)
+    assert (
+        _call(
+            state,
+            "vm_ground",
+            {"instruction": "the Name Box"},
+            details={"ok": True, "action": "click"},
+        )
+        is None
+    )
+    assert not state.get("pending_control_click")
+    _turn(state)
+    tip = _call(state, "vm_click", {"x": 1, "y": 1}, details={"ok": True})
+    # No pending control → no verify tip / latch (may still click-spin later).
+    assert tip is None or "confirm the UI mode" not in tip
+    assert not state.get("spin_click_verify_pending")
+
+
+def test_two_ground_strip_rejects_steer_menus():
+    state: dict = {}
+    first = _call(
+        state,
+        "vm_ground",
+        {"instruction": "the ellipse tool on the toolbar"},
+        details={"ok": False},
+        is_error=True,
+    )
+    assert first is None or "same control family" not in first
+    _turn(state)
+    second = _call(
+        state,
+        "vm_ground",
+        {"instruction": "ellipse tool on the toolbar again"},
+        details={"ok": False},
+        is_error=True,
+    )
+    assert second and "same control family" in second
+    assert "Do NOT call vm_ground on that icon strip" in second
+    assert state.get("ground_reject_count") == 2
+
+
+def test_look_confirms_goal_and_verify_latch():
+    from autonomous.services.agent.steers import (
+        _look_confirms_goal,
+        goal_look_mismatch,
+        note_empty_surface_after_stroke,
+    )
+
+    assert _look_confirms_goal(
+        "draw a blue circle", "a blue circle sits in the middle"
+    )
+    assert not _look_confirms_goal(
+        "draw a blue circle", "some drawing on the canvas"
+    )
+    assert goal_look_mismatch(
+        "draw a blue circle", "a red diagonal line across the canvas"
+    )[0]
+
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+        "chat_shot_verify_needed": True,
+    }
+    # Inconclusive look: no mismatch steer, verify stays.
+    assert (
+        note_empty_surface_after_stroke(
+            state,
+            "vm_look",
+            "some drawing on the canvas",
+            user_goal="draw a blue circle",
+        )
+        is None
+    )
+    assert state.get("chat_shot_verify_needed") is True
+
+    # Positive confirm clears verify.
+    assert (
+        note_empty_surface_after_stroke(
+            state,
+            "vm_look",
+            "a blue circle in the center",
+            user_goal="draw a blue circle",
+        )
+        is None
+    )
+    assert "chat_shot_verify_needed" not in state
+
+    # Mismatch sets incomplete + stroke gate.
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+        "chat_shot_verify_needed": True,
+    }
+    steer = note_empty_surface_after_stroke(
+        state,
+        "vm_look",
+        "a red diagonal line across the canvas",
+        user_goal="draw a blue circle",
+    )
+    assert steer and "does not match" in steer
+    assert state.get("desk_surface_incomplete") is True
+    assert state.get("spin_stroke_gated") is True
+
+
+def test_desk_setup_look_clears_key_click_gates():
+    """Splash / New dialog must not soft-gate keys that confirm the dialog."""
+    from autonomous.services.agent.steers import (
+        note_desk_setup_after_look,
+        _note_key_spin,
+    )
+
+    state = {
+        "desk_gui_active": True,
+        "spin_key_gated": True,
+        "spin_key_count": 6,
+        "spin_click_gated": True,
+        "spin_click_count": 6,
+        "spin_stroke_gated": True,
+        "approach_sent": {},
+    }
+    steer = note_desk_setup_after_look(
+        state,
+        "vm_look",
+        "GIMP splash screen is visible; no image document is open yet.",
+    )
+    assert steer and "not ready to draw" in steer
+    assert state.get("desk_setup_open") is True
+    assert state.get("spin_key_gated") is False
+    assert state.get("spin_click_gated") is False
+    assert "spin_stroke_gated" not in state
+    # Further keys do not re-arm the flood gate while setup is open.
+    assert _note_key_spin(state, state["approach_sent"]) is None
+    assert state.get("spin_key_count") == 0
+
+    # Modal New dialog likewise.
+    state2 = {
+        "desk_gui_active": True,
+        "spin_key_gated": True,
+        "approach_sent": {},
+    }
+    steer2 = note_desk_setup_after_look(
+        state2,
+        "vm_look",
+        'A modal dialog titled "Create a New Image" is open; OK button visible.',
+    )
+    assert steer2 and ("dialog" in steer2.lower() or "Ctrl+N" in steer2)
+    assert state2.get("desk_setup_open") is True
+    assert state2.get("spin_key_gated") is False
+
+    # Canvas ready clears the latch.
+    state3 = {
+        "desk_gui_active": True,
+        "desk_setup_open": True,
+        "approach_sent": {"spin:desk_setup": 1},
+    }
+    assert (
+        note_desk_setup_after_look(
+            state3,
+            "vm_look",
+            "Untitled image 800x600 canvas is open with a white background.",
+        )
+        is None
+    )
+    assert "desk_setup_open" not in state3
+
+
+def test_desk_colour_dialog_triage():
+    """FG picker → set+OK; filter dialogs → Cancel then swatches."""
+    from autonomous.services.agent.steers import note_desk_setup_after_look
+
+    picker = {
+        "desk_gui_active": True,
+        "approach_sent": {},
+    }
+    steer = note_desk_setup_after_look(
+        picker,
+        "vm_look",
+        'A "Change Foreground Color" dialog is open with RGB sliders.',
+    )
+    assert steer and "colour dialog" in steer.lower()
+    assert "do not Escape" in steer
+    assert picker["approach_sent"].get("spin:desk_colour_picker") == 1
+
+    filt = {
+        "desk_gui_active": True,
+        "approach_sent": {},
+    }
+    steer_f = note_desk_setup_after_look(
+        filt,
+        "vm_look",
+        "A Color Balance dialog is open over the canvas.",
+    )
+    assert steer_f and "filter dialog" in steer_f.lower()
+    assert "Cancel" in steer_f
+    assert "FG/BG" in steer_f
+    assert filt["approach_sent"].get("spin:desk_colour_filter") == 1
+
+    # Generic clipboard dialog still dismisses.
+    other = {
+        "desk_gui_active": True,
+        "approach_sent": {},
+    }
+    steer_o = note_desk_setup_after_look(
+        other,
+        "vm_look",
+        "A modal dialog is open asking about the clipboard.",
+    )
+    assert steer_o and "Dismiss" in steer_o
+
+
+def test_desk_script_console_steer():
+    """Script-Fu / Python-Fu console → Escape then pointer draw."""
+    from autonomous.services.agent.steers import note_desk_setup_after_look
+
+    state = {
+        "desk_gui_active": True,
+        "approach_sent": {},
+    }
+    steer = note_desk_setup_after_look(
+        state,
+        "vm_look",
+        "The Script-Fu Console window is open with a text entry field focused.",
+    )
+    assert steer and "Script-Fu" in steer
+    assert "Escape" in steer
+    assert "Free Select" in steer
+    assert state.get("spin_stroke_gated") is True
+    assert state["approach_sent"].get("spin:desk_script_console") == 1
+
+
+def test_open_path_is_shape_mismatch_and_steers_fill_stroke():
+    """Open/incomplete path vs shape goal → gate + Fill/Stroke Path steer."""
+    from autonomous.services.agent.steers import (
+        goal_look_mismatch,
+        note_empty_surface_after_stroke,
+    )
+
+    look = (
+        "GIMP Paths tool is active. The path is open, not a closed triangle. "
+        "Paths panel shows Selection from Path, Fill Path, and Stroke Path. "
+        "Foreground swatch is black."
+    )
+    assert goal_look_mismatch(
+        "draw a white triangle with a red border", look
+    ) == (True, "shape")
+    # "no closed triangle" also mismatches.
+    assert goal_look_mismatch(
+        "white triangle red border",
+        "There is no closed triangle path on the canvas.",
+    )[0] is True
+
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+        "approach_sent": {},
+    }
+    steer = note_empty_surface_after_stroke(
+        state,
+        "vm_look",
+        look,
+        user_goal="draw a white triangle with a red border",
+    )
+    assert steer and "Fill Path" in steer
+    assert state.get("spin_stroke_gated") is True
+    assert state.get("desk_surface_incomplete") is True
+
+
+def test_closed_path_ready_steers_fill_stroke_not_more_drags():
+    """Closed triangle path without colours → Fill/Stroke Path, not drag."""
+    from autonomous.services.agent.steers import note_empty_surface_after_stroke
+
+    look = (
+        "Yes, there is a closed triangle path with three nodes on the canvas. "
+        "Fill Path and Stroke Path buttons are visible in the Paths tool options. "
+        "The canvas interior still looks blank white; foreground is black."
+    )
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+        "approach_sent": {},
+    }
+    steer = note_empty_surface_after_stroke(
+        state,
+        "vm_look",
+        look,
+        user_goal="draw a white triangle with a red border",
+    )
+    assert steer and "closed" in steer.lower()
+    assert "Fill Path" in steer
+    assert "Do NOT drag" in steer
+    assert state.get("spin_stroke_gated") is True
+
+
+def test_paintbrush_wrong_tool_for_filled_shape_goal():
+    """Paintbrush + blank vs filled-shape goal → Free Select/fill steer."""
+    from autonomous.services.agent.steers import note_empty_surface_after_stroke
+
+    look = (
+        "GIMP shows a blank white canvas. The Paintbrush tool is active. "
+        "Tool Options heading: Paintbrush. Foreground is black."
+    )
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+        "approach_sent": {},
+    }
+    steer = note_empty_surface_after_stroke(
+        state,
+        "vm_look",
+        look,
+        user_goal="draw a white triangle with a red border",
+    )
+    assert steer and "Free Select" in steer
+    assert "paintbrush" in steer.lower()
+    assert "do not stop to ask" in steer.lower()
+
+
+def test_selection_outline_is_not_empty_surface():
+    """White canvas + marching ants / selection = WIP, not blank-gate."""
+    from autonomous.services.agent.steers import (
+        goal_look_mismatch,
+        note_empty_surface_after_stroke,
+    )
+
+    look = (
+        "GIMP shows a blank white canvas with a triangular selection outline "
+        "(marching ants) on the left side. Free Select tool is active."
+    )
+    assert goal_look_mismatch(
+        "draw a white triangle with a red border", look
+    )[0] is False
+
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+    }
+    assert (
+        note_empty_surface_after_stroke(
+            state,
+            "vm_look",
+            look,
+            user_goal="draw a white triangle with a red border",
+        )
+        is None
+    )
+    assert "desk_surface_incomplete" not in state
+    assert "spin_stroke_gated" not in state
+
+    # Truly empty (no selection) still gates.
+    state = {
+        "desk_gui_active": True,
+        "spin_progress_drag": True,
+    }
+    steer = note_empty_surface_after_stroke(
+        state,
+        "vm_look",
+        "the canvas is completely blank and empty with nothing drawn",
+        user_goal="draw a white triangle with a red border",
+    )
+    assert steer and "empty" in steer.lower()
+    assert state.get("spin_stroke_gated") is True

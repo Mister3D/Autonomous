@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/notebook.py`, `autonomous/api/bots.py`, `autonomous/pi_extensions/notebook.ts`, `autonomous/migrations/026_bot_notebook.sql`, `frontend/src/components/DetailsPane.vue`, `frontend/src/components/ChatPane.vue`  
-**Last updated**: 2026-11-30 (notebook procedure on tools; core only points at notebook_*)
+**Last updated**: 2026-12-10 (short note bodies in trailer; avoid:… nudge on spin LAST)
 
 ## User behaviour
 
@@ -10,7 +10,7 @@
 - Three kinds:
   - **Orders** — a lasting rule the human stated (« always verify the proxy is enabled »). One short sentence. The bot saves it immediately, no Confirm card.
   - **Open lines** — work left unfinished (« Server: the nginx update is still to do »). The bot writes the line before it leaves the subject, and removes it when the work is done.
-  - **Notes** — a decision or a setup to keep (title + body). The title is listed every turn. The body is read with `notebook_get` when the subject comes back.
+  - **Notes** — a decision or a setup to keep (title + body). Short note bodies (≤240 characters) are listed in the prompt trailer every turn; longer notes stay title-only and need `notebook_get`. After an approach fails or spins repeatedly, the bot is steered / prompted to `notebook_remember` a short note (stable title `avoid:…`) so it does not redo the same loop (generic — not task-specific).
 - A small centred **notebook card** appears in the thread (same width band as guard / tools): label « Added to notebook · Order / Still to do / Note » or « Removed from notebook », plus the entry text and time. Soft paper/ink styling, book icon. The tool call itself stays hidden.
 - Details, just above Manager, has a one-line row **Bot notebook**. An eye in a round orb on the right (`UiOrb`, same control as MCP add) opens a dialog with the orders, open lines, and notes. An empty notebook still shows the short hint under the title. The bot writes and closes entries. The panel has no add or delete control.
 - Chat clear does not wipe the notebook. Deleting the bot does.
@@ -20,7 +20,9 @@
 - Table `bot_notebook` (`bot` = UUID). Caps: 12 orders, 10 open lines, 30 notes. Order/open body max 240 characters. Note body max 4000. Title max 80. The same title in the same kind updates that row.
 - Vault secrets are refused (`notebook_secret`).
 - `PiAgent.start_run` appends `attach_prompt` to the text sent to Pi. The chat bubble is unchanged. An empty notebook adds nothing. The block is not part of `--append-system-prompt` (that prefix stays frozen for the Pi process).
-- Tools: `notebook_list`, `notebook_get`, `notebook_remember`, `notebook_close`. Hidden in the thread and in the PDF export. Core only points at `notebook_*`; procedure is on those tool descriptions.
+- Trailer: orders / open lines always include body; notes with body ≤240 include `title: body` inline; longer notes are title-only (`notebook_get`).
+- Soft-gate LAST steers (look/ground spin, key, click, shell-pointer) nudge `notebook_remember` with an `avoid:…` title when the loop may recur — still no host auto-write, no paint/MCT special-case.
+- Tools: `notebook_list`, `notebook_get`, `notebook_remember`, `notebook_close`. Hidden in the thread and in the PDF export. Core only points at `notebook_*`; procedure is on those tool descriptions (`avoid:…` + short body for dead-ends).
 - API: `GET/POST /bots/:name/notebook`, `GET/DELETE /bots/:name/notebook/:id`.
 - A `system` message `meta.kind=notebook` is the thread line. The UI translates it from `meta.tier` / `meta.action`.
 
