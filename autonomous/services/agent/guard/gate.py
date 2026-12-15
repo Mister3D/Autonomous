@@ -32,15 +32,19 @@ def _resolve_action_limit(bot_row: dict[str, Any], *, home: Path | None) -> int:
     return max(1, min(100_000, limit))
 
 def _resolve_review_every(bot_row: dict[str, Any], *, home: Path | None) -> int:
-    """Ask the LLM to self-check every N tools (0 = disabled). Default 100."""
+    """Ask the LLM to self-check every N tools (0 = disabled). Default 250.
+
+    100 was too chatty on long legitimate tool batches (shell packs, GUI
+    work): each review aborts queued tools and forces a GUARD:CONTINUE turn.
+    """
     guard = bot_row.get("guard") if isinstance(bot_row.get("guard"), dict) else {}
     raw = guard.get("review_every")
     if raw is None:
-        raw = settings_svc.get("guard.review_every", home=home, default=100)
+        raw = settings_svc.get("guard.review_every", home=home, default=250)
     try:
         n = int(raw)
     except (TypeError, ValueError):
-        n = 100
+        n = 250
     return max(0, min(100_000, n))
 
 def _wants_guard_stop(text: str) -> bool:

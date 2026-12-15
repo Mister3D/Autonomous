@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 from typing import Any
 
 from autonomous.services import bots as bots_svc
@@ -184,6 +185,24 @@ def _message_has_tool_calls(message_obj: dict[str, Any]) -> bool:
             continue
         if part.get("type") in ("toolCall", "tool_use", "tool_call"):
             return True
+    return False
+
+
+def _last_assistant_has_text(
+    bot: str, text: str, *, home: Path | None = None
+) -> bool:
+    """True when the newest assistant bubble already carries this prose."""
+    want = (text or "").strip()
+    if not want:
+        return False
+    try:
+        recent = chat_svc.list_messages(bot, limit=12, home=home)
+    except Exception:
+        return False
+    for msg in reversed(recent):
+        if msg.get("role") != "assistant":
+            continue
+        return (msg.get("content") or "").strip() == want
     return False
 
 
@@ -1013,15 +1032,34 @@ class RunSession:
                     note_chat_shot_verify_needed(self.bot, True)
                 if _message_has_tool_calls(message_obj):
                     self.ctx["assistant_replied"] = False
-                    self.ctx["content"] = repaired
-                    if not self.ctx["msg_id"]:
-                        self.ensure_assistant()
-                    try:
-                        self.close_assistant()
-                    except Exception:
-                        log.exception(
-                            "finalize mid-run assistant failed for %s", self.bot
-                        )
+                    # Built-in runtime streams text_delta then toolcall_start,
+                    # which already close_assistant()'s the live bubble. A second
+                    # ensure+close here reopened the same prose as a duplicate
+                    # message. Only persist when a bubble is still open (or none
+                    # was opened yet and we still need to show the mid-run text).
+                    if self.ctx["msg_id"]:
+                        self.ctx["content"] = repaired
+                        try:
+                            self.close_assistant()
+                        except Exception:
+                            log.exception(
+                                "finalize mid-run assistant failed for %s",
+                                self.bot,
+                            )
+                    elif (repaired or "").strip() and not _last_assistant_has_text(
+                        self.bot, repaired, home=self.home
+                    ):
+                        self.ctx["content"] = repaired
+                        try:
+                            self.ensure_assistant()
+                            self.close_assistant()
+                        except Exception:
+                            log.exception(
+                                "finalize mid-run assistant failed for %s",
+                                self.bot,
+                            )
+                    else:
+                        self.ctx["content"] = ""
                 else:
                     self.ctx["assistant_replied"] = True
                     if not self.ctx["msg_id"]:

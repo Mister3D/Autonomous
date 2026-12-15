@@ -80,6 +80,65 @@ def test_message_end_tools_without_text_skips_bubble(home):
     assert session.ctx.get("assistant_replied") is False
 
 
+def test_stream_then_toolcall_start_does_not_duplicate_bubble(home):
+    """Runtime streams text, closes on toolcall_start, then message_end+tools.
+
+    message_end must not open a second bubble with the same prose.
+    """
+    session = _session(home, name="middup")
+    session.on_message_update(
+        {
+            "type": "message_update",
+            "assistantMessageEvent": {
+                "type": "text_delta",
+                "delta": "Je trace le triangle…",
+            },
+        }
+    )
+    assert session.ctx.get("msg_id")
+    session.on_message_update(
+        {
+            "type": "message_update",
+            "assistantMessageEvent": {
+                "type": "toolcall_start",
+                "toolCall": {"id": "c1", "name": "vm_click"},
+            },
+        }
+    )
+    assert session.ctx.get("msg_id") is None
+    first = [
+        m
+        for m in chat_svc.list_messages("middup", home=home)
+        if m.get("role") == "assistant"
+    ]
+    assert len(first) == 1
+    session.on_message_end(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "stopReason": "toolUse",
+                "content": [
+                    {"type": "text", "text": "Je trace le triangle…"},
+                    {
+                        "type": "toolCall",
+                        "id": "c1",
+                        "name": "vm_click",
+                        "arguments": {},
+                    },
+                ],
+            },
+        }
+    )
+    assistants = [
+        m
+        for m in chat_svc.list_messages("middup", home=home)
+        if m.get("role") == "assistant"
+    ]
+    assert len(assistants) == 1
+    assert "triangle" in (assistants[0].get("content") or "")
+
+
 def test_show_in_chat_screenshot_waits_for_llm_reply_bubble(home):
     """Host queues markdown but does not open an image-only bubble mid-tool."""
     from autonomous.services.agent.spin_latch import clear_spin_latch

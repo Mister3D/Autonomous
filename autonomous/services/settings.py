@@ -50,7 +50,33 @@ _OBSOLETE_KEYS = (
     "llm.heavy_token_threshold",
     # Moved to per-model ``autonomous.defaultThinking`` in models.json.
     "bots.default_thinking",
+    # Marshmallow SettingsSchema field names accidentally persisted by PUT
+    # (load → attr name, then set_many wrote both attr + dotted body keys).
+    "guard_review_every",
+    "guard_max_actions",
+    "guard_max_images_per_prompt",
+    "grounding_max_loops",
+    "update_channel",
+    "update_remote_url",
+    "companions_enabled",
+    "bots_default_model",
+    "files_zip_max_bytes",
+    "files_zip_max_entries",
 )
+
+# PUT /settings may pass Marshmallow attr names; store only dotted product keys.
+_SCHEMA_ATTR_ALIASES = {
+    "guard_review_every": "guard.review_every",
+    "guard_max_actions": "guard.max_actions",
+    "guard_max_images_per_prompt": "guard.max_images_per_prompt",
+    "grounding_max_loops": "grounding.max_loops",
+    "update_channel": "update.channel",
+    "update_remote_url": "update.remote_url",
+    "companions_enabled": "companions.enabled",
+    "bots_default_model": "bots.default_model",
+    "files_zip_max_bytes": "files.zip_max_bytes",
+    "files_zip_max_entries": "files.zip_max_entries",
+}
 
 
 def ensure_defaults(home: Path | None = None) -> None:
@@ -103,6 +129,7 @@ def set_many(values: dict[str, Any], home: Path | None = None) -> dict[str, Any]
 
     with get_db(home) as conn:
         for key, value in values.items():
+            key = _SCHEMA_ATTR_ALIASES.get(key, key)
             if key in _OBSOLETE_KEYS:
                 conn.execute("DELETE FROM settings WHERE key = ?", (key,))
                 continue

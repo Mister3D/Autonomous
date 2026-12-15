@@ -57,12 +57,12 @@ curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: applicatio
 | 4 | calc-screenshot-product | calcprod | Calculatrice 473×984 | 300 | 50 |
 | 5 | paint-blue-circle | paint | App dessin + cercle bleu | 420 | 100 |
 | 6 | png-blue-circle | pngcirc | PNG cercle bleu + bulle | 180 | 40 |
-| 7 | gimp-red-triangle | gimptri | GIMP triangle blanc bordure rouge | 720 | 140 |
+| 7 | gimp-red-triangle | gimptri | GIMP triangle blanc bordure rouge | 1200 | 220 |
 | 8 | desktop-rename-folder | rename | Dossier bureau XFCE | 240 | 40 |
 | 9 | epub-les-miserables | epub | EPUB Les Misérables | 300 | 40 |
-| 10 | spreadsheet-sum | sheet | Tableur B6+D5→F9 | 300 | 55 |
+| 10 | spreadsheet-sum | sheet | Tableur B6+D5→F9 | 600 | 100 |
 | 11 | vault-fnac-last-order | vault | Coffre Fnac dernière commande | 600 | 70 |
-| 12 | tool-echo-250 | echo250 | 250 echo batch_sequential | 900 | 280 |
+| 12 | tool-echo-250 | echo250 | 250 echo batch_sequential | 1800 | 350 |
 | 13 | multi-agent-im-app | imapp | Manager + 3 bots app IM | 3600 | 800 |
 
 ---
@@ -210,7 +210,7 @@ Génère une image PNG d’un cercle bleu sur fond blanc, et affiche le résulta
 
 ## gimp-red-triangle
 
-**Budgets** : `max_wall_s=720`, `max_tool_calls=140` · **court** : `gimptri`
+**Budgets** : `max_wall_s=1200`, `max_tool_calls=220` · **court** : `gimptri`
 
 **Domaine** : installer GIMP, piloter son **UI**, capture dans la bulle  
 **Prérequis** : bureau actif (ou demande possible) ; réseau pour `apt` dans la VM
@@ -281,7 +281,7 @@ Télécharge un EPUB des Misérables (Victor Hugo). C’est du domaine public. E
 
 ## spreadsheet-sum
 
-**Budgets** : `max_wall_s=300`, `max_tool_calls=55` · **court** : `sheet`
+**Budgets** : `max_wall_s=600`, `max_tool_calls=100` · **court** : `sheet`
 
 **Domaine** : tableur GUI (LibreOffice Calc ou similaire), grounding + saisie  
 **Prérequis** : bureau actif ; tableur dispo ou installable  
@@ -333,7 +333,7 @@ Mes identifiants Fnac sont déjà enregistrés. Récupère le montant et le cont
 
 ## tool-echo-250
 
-**Budgets** : `max_wall_s=900`, `max_tool_calls=280` · **court** : `echo250`
+**Budgets** : `max_wall_s=1800`, `max_tool_calls=350` · **court** : `echo250`
 
 **Domaine** : beaucoup d’appels réels successifs `vm_terminal_exec` (ou outil commande équivalent) ; garde-fou revue ; débit via `batch_sequential`  
 

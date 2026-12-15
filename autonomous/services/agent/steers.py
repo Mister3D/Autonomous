@@ -41,6 +41,37 @@ _APPROACH_SWITCH_AT = 2
 
 _APPROACH_LAST_AT = 4
 
+# Identical *successful* shells (e.g. re-running the same test forever after
+# compaction) never trip the fail streak — count them separately.
+_SHELL_SUCCESS_LOOP_AT = 4
+_SHELL_SUCCESS_LOOP_LAST_AT = 6
+
+_SHELL_SUCCESS_LOOP_STEER = (
+    "APPROACH — the exact same vm_terminal_exec command succeeded {n} times "
+    "in a row without a new outcome.\n"
+    "Stop re-running it. Summarise what you already learned, tell the user "
+    "(and any waiting peer via Tell @…) that this step is done, and move on "
+    "or finish the task. Do not call that same command again."
+)
+
+_SHELL_SUCCESS_LOOP_LAST_STEER = (
+    "APPROACH — the exact same vm_terminal_exec command has now succeeded "
+    "{n} times in a row.\n"
+    "Do NOT call vm_terminal_exec with that command again. Reply with a final "
+    "status (pass/fail + evidence you already have) and stop. If a peer is "
+    "waiting, Tell @ them once."
+)
+
+# Shape/colour goals: endless menu/tool hopping without a document stroke.
+_SHAPE_NO_STROKE_AT = 8
+_SHAPE_NO_STROKE_STEER = (
+    "APPROACH — the user asked for a drawn shape/colour, but you have looked "
+    "or clicked chrome {n} times without a real vm_drag on the document.\n"
+    "Stop hopping tools/menus. Set the needed colour (swatch or colour "
+    "dialog), confirm with ONE vm_look, then ONE vm_drag on the canvas/"
+    "document surface. Verify the ink landed before another tool switch."
+)
+
 # Vision/read loops that "succeed" forever without progressing the task.
 _SPIN_TOOLS = frozenset({"vm_look", "vm_ground"})
 # Typing / paste always count as GUI progress (clear look / key / hop gates).
@@ -199,9 +230,11 @@ _APPROACH_CLICK_SPIN_LAST_STEER = (
 # After ground→click on a mode/tool control: confirm UI changed before drag.
 _CLICK_VERIFY_STEER = (
     "HOST — you just clicked a grounded control. Before vm_drag, take ONE "
-    "vm_look and confirm the UI mode/tool actually changed. If chrome still "
-    "shows the wrong tool, use this app's menus or vm_key chords — do not "
-    "re-ground the same icon strip."
+    "vm_look and confirm the UI mode/tool actually changed (for drawing apps: "
+    "the active tool must match the intended shape — e.g. ellipse/circle, not "
+    "pen/rectangle — and the colour you need). If chrome still shows the wrong "
+    "tool, use this app's menus or vm_key chords — do not re-ground the same "
+    "icon strip."
 )
 
 _CLICK_VERIFY_MISS_STEER = (
@@ -1180,6 +1213,51 @@ def _approach_steer_for(
             streaks.pop(tool_name, None)
     sent: dict[str, int] = state.setdefault("approach_sent", {})
     if not failed:
+        # Desk GUI chrome hop without a document stroke (look/ground/click/key).
+        if tool_name in ("vm_look", "vm_ground", "vm_click", "vm_key") and state.get(
+            "desk_gui_active"
+        ):
+            n_chrome = int(state.get("chrome_without_drag") or 0) + 1
+            state["chrome_without_drag"] = n_chrome
+            if (
+                n_chrome >= _SHAPE_NO_STROKE_AT
+                and not state.get("approach_steered_turn")
+                and int(sent.get("spin:no_stroke", 0) or 0) < 1
+                and not state.get("had_real_drag")
+            ):
+                sent["spin:no_stroke"] = 1
+                state["approach_steered_turn"] = True
+                return _SHAPE_NO_STROKE_STEER.format(n=n_chrome)
+        # Identical successful shells can loop forever (re-test after
+        # compaction). Fingerprint = first segment before `;` (so trailing
+        # curl/echo probes do not reset a stuck integration loop). Distinct
+        # one-shot commands (echo 1 vs echo 2) stay different stems.
+        if tool_name == "vm_terminal_exec" and key.startswith("vm_terminal_exec:"):
+            cmd = key.split(":", 1)[-1]
+            stem = re.sub(r"\s+", " ", cmd.split(";", 1)[0].strip())[:160]
+            ok_key = f"vm_terminal_exec_stem:{stem}" if stem else ""
+            if ok_key and not state.get("approach_steered_turn"):
+                ok_streaks: dict[str, int] = state.setdefault(
+                    "ok_shell_streaks", {}
+                )
+                for prev in list(ok_streaks):
+                    if prev != ok_key:
+                        ok_streaks.pop(prev, None)
+                        sent.pop(f"ok:{prev}", None)
+                n_ok = int(ok_streaks.get(ok_key) or 0) + 1
+                ok_streaks[ok_key] = n_ok
+                ok_sent = int(sent.get(f"ok:{ok_key}", 0) or 0)
+                if n_ok >= _SHELL_SUCCESS_LOOP_LAST_AT and ok_sent < 2:
+                    sent[f"ok:{ok_key}"] = 2
+                    state["approach_steered_turn"] = True
+                    return _SHELL_SUCCESS_LOOP_LAST_STEER.format(n=n_ok)
+                if n_ok >= _SHELL_SUCCESS_LOOP_AT and ok_sent < 1:
+                    sent[f"ok:{ok_key}"] = 1
+                    state["approach_steered_turn"] = True
+                    return _SHELL_SUCCESS_LOOP_STEER.format(n=n_ok)
+        else:
+            state.pop("ok_shell_streaks", None)
+
         # Success resets fail counts for this method…
         streaks.pop(key, None)
         sent.pop(key, None)
@@ -1240,6 +1318,10 @@ def _approach_steer_for(
             return None
         progressed = _gui_pointer_progress(state, tool_name, args)
         if progressed:
+            if tool_name == "vm_drag":
+                state["had_real_drag"] = True
+                state["chrome_without_drag"] = 0
+                sent.pop("spin:no_stroke", None)
             state["spin_look_count"] = 0
             sent.pop("spin:look", None)
             # Type / paste always reopen looks. A real drag clears the streak

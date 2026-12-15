@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/setup_config.py`, `autonomous/services/llm_heavy_gate.py`, `autonomous/pi_extensions/llm_heavy_gate.ts`, `autonomous/services/chat_attachments.py`, `frontend/src/components/LlmSettings.vue`  
-**Last updated**: 2026-11-28 (Cloudflare 1010 / browser UA on provider fetches)
+**Last updated**: 2026-12-15 (Settings dump: dotted keys win over Marshmallow attr ghosts)
 
 ## User behaviour
 
@@ -48,9 +48,11 @@
 - Two models on the **same** GPU each have their own pool: set both cards (e.g. 1+1) yourself — Autonomous does not merge pools by `baseUrl`.
 - Parallel + heavy together: a call waits until **both** applicable caps have room (e.g. max parallel 3 and max heavy 1 → three small OK, a fourth large waits even if a parallel slot is free).
 - Future Autonomous code must not rewrite the Pi system prefix every message (no per-turn “now” / fresh memory in system) — see [pi-agent.md](./pi-agent.md) pitfalls.
+- **`bots.default_model` (and other dotted settings)**: `SettingsSchema` field names are underscores (`bots_default_model`). A dirty PUT used to persist **both** the Marshmallow attr name and the dotted body key; `GET /settings` then preferred the stale attr value via `pre_dump` (`name not in out`). Fix: dotted key always wins on dump; `set_many` remaps attr aliases to dotted keys; `ensure_defaults` deletes the underscore ghosts. Do not reintroduce “only copy dotted → attr when attr missing”.
 
 ## Quick check
 
 ```bash
-pytest tests/test_llm_heavy_gate.py tests/test_llm_models_limits.py tests/test_setup_models.py tests/test_pi_runtime_settings.py -q
+pytest tests/test_llm_heavy_gate.py tests/test_llm_models_limits.py tests/test_setup_models.py tests/test_pi_runtime_settings.py tests/test_settings_schema_keys.py -q
 ```
+

@@ -8,7 +8,7 @@
 - `frontend/src/components/DetailsPane.vue`
 - MCT runners: `auto_approve: true` at bot create (`numbered_run.py` ; catalogue = [`bench/README.md`](../../bench/README.md))
 
-**Last updated**: 2026-12-11 (desk: approve card before create job)
+**Last updated**: 2026-12-11 (household peers inherit manager auto_approve + budgets)
 
 ## User behaviour
 
@@ -38,4 +38,5 @@ Manual chat test runners create campaign bots with `auto_approve: true` so the a
 
 - Do **not** auto-fill secrets or invent clarify answers.
 - Default stays **off** for interactive household bots.
+- Peers created via Manager `bot_create` / household API **inherit** the manager's `auto_approve`, `max_tool_calls`, and `max_wall_s` (spec may override).
 - Distinct from MCT Expect scoring: Pass/Fail is judged by a Cursor agent (or human), not by this flag.

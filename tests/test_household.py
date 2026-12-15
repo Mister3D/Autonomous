@@ -31,6 +31,22 @@ def test_create_bots_uses_settings_default_only(manager, home):
     assert bots_svc.get_bot("beta", home=home)["model"] == "test/provider:fixture"
 
 
+def test_create_bots_inherits_auto_approve_and_budgets(manager, home):
+    bots_svc.patch_bot(
+        "assistant",
+        {"auto_approve": True, "max_tool_calls": 80, "max_wall_s": 600},
+        home=home,
+    )
+    created = household_svc.create_bots(
+        "assistant", [{"name": "Peer One"}], home=home
+    )
+    assert created[0]["name"] == "peer-one"
+    peer = bots_svc.get_bot("peer-one", home=home)
+    assert peer["auto_approve"] is True
+    assert peer["max_tool_calls"] == 80
+    assert peer["max_wall_s"] == 600
+
+
 def test_create_requires_manager(home):
     settings_svc.set_value("bots.default_model", "test/provider:fixture", home=home)
     bots_svc.create_bot("Worker", home=home)

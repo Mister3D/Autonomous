@@ -459,12 +459,14 @@ class SettingsSchema(Schema):
     def _expose_dotted_keys(self, data, **kwargs):
         # Stored keys are dotted (`guard.review_every`). Field names are not,
         # and a dotted `attribute` would be read as a nested path.
+        # Prefer the dotted product key when both it and a stale Marshmallow
+        # attr name (e.g. bots_default_model) are present in the KV row set.
         if not isinstance(data, dict):
             return data
         out = dict(data)
         for name, field in self.fields.items():
             key = field.data_key or name
-            if key in data and name not in out:
+            if key in data:
                 out[name] = data[key]
         return out
     agent_backend = fields.Str()

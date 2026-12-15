@@ -62,6 +62,14 @@ def create_bots(
             "No default model.",
             code="model_required",
         )
+    # Peers inherit the manager's request/budget posture so desk Allow and
+    # vault access work without a second human click when the manager already
+    # opted in (e.g. MCT auto_approve). Specs may still override explicitly.
+    mgr = bots_svc.get_bot(manager, home=home)
+    inherit_auto = bool(mgr.get("auto_approve"))
+    inherit_tools = int(mgr.get("max_tool_calls") or 0)
+    inherit_wall = int(mgr.get("max_wall_s") or 0)
+
     created: list[dict[str, Any]] = []
     errors: list[str] = []
     for spec in specs:
@@ -70,6 +78,22 @@ def create_bots(
             errors.append("empty name")
             continue
         try:
+            spec_aa = (spec or {}).get("auto_approve")
+            auto_approve = (
+                bool(spec_aa) if spec_aa is not None else inherit_auto
+            )
+            try:
+                max_tool_calls = int(
+                    (spec or {}).get("max_tool_calls", inherit_tools) or 0
+                )
+            except (TypeError, ValueError):
+                max_tool_calls = inherit_tools
+            try:
+                max_wall_s = int(
+                    (spec or {}).get("max_wall_s", inherit_wall) or 0
+                )
+            except (TypeError, ValueError):
+                max_wall_s = inherit_wall
             bot = bots_svc.create_bot(
                 name,
                 label=(spec or {}).get("label"),
@@ -77,6 +101,9 @@ def create_bots(
                 internet=bool((spec or {}).get("internet", True)),
                 memory_access=bool((spec or {}).get("memory_access", True)),
                 is_manager=False,
+                auto_approve=auto_approve,
+                max_tool_calls=max(0, max_tool_calls),
+                max_wall_s=max(0, max_wall_s),
                 model=model,
                 avatar=(spec or {}).get("avatar"),
                 avatar_color=(spec or {}).get("avatar_color"),
