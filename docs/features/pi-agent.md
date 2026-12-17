@@ -2,13 +2,13 @@
 
 **Status**: in place. The engine is the built-in runtime — see [agent-runtime.md](./agent-runtime.md). This note keeps the thread / guard / queue behaviour. Pi is not spawned.  
 **Key files**: `autonomous/services/agent_runtime/`, `autonomous/services/agent/`, `autonomous/services/{pi_rpc,pi_status,chat,bots,terminal}.py`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-15 (no duplicate mid-run bubble after toolcall_start)  
+**Last updated**: 2026-12-17 (home: drop Pi package update rows)  
 **Previously updated**: 2026-12-02 (no MCT host special-case; generic vm_type / spin steers; bench soft_pass hardened; no assistant bubble while tool calls pending; finish-after-abort; rail preview skips « LLM turn »)
 
 ## User behaviour
 
 - Bottom left: **round settings button** (no more flag). Menu = open settings, log out. **Delete all bots** is under Settings → Générale, same arm → check (`.action-confirm`) pattern as the bot Details manage list — tooltip says Confirm? only. Each bot: same `DELETE` (Pi session + desktop + dir wipe).
-- Home page (Autonomous brand): banner if Pi is not ready → link to model/provider config docs. Each Pi install and npm plugin is a row (name, version, refresh, **Up to date** pill). A newer release shows `→ {latest}` and **Update** on that row only (`POST /setup/pi-packages/apply`). On a narrow card the version is hidden and a long name ends with an ellipsis. See [setup.md](./setup.md).
+- Home page (Autonomous brand): banner if the agent/LLM gate is not ready → link to model/provider config docs. Status card shows **Autonomous** git channel/version + refresh / **Up to date** (self-update only). Pi package / npm plugin update rows were removed (built-in runtime). See [setup.md](./setup.md).
 - Each bot = one **Pi session** on the **host** machine (`data/bots/<name>/pi/`). Pi id = `autonomous-<uuid>`; the chat ↔ session link is `bots.pi_session_id` (not the slug).
 - Web messages → Pi prompt; assistant tokens over **SSE** (`message.delta` then `message.updated`).
 - Emoji reaction: the `react` tool puts an emoji on the turn's user bubble (`meta.reactions`), without a tool card, only when it is justified (thanks, a joke, good news). Most turns get none; a plain question does not get one just because it was answered. It does not end the turn: the reply text follows if needed. See [`reactions.md`](./reactions.md).

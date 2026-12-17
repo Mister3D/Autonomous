@@ -348,9 +348,4 @@ export const api = {
   checkUpdate: () => request("/setup/update/check", { method: "POST", body: {} }),
   applyUpdate: (force = false) =>
     request("/setup/update/apply", { method: "POST", body: force ? { force: true } : {} }),
-  piPackages: (force = false) =>
-    request(`/setup/pi-packages${force ? "?force=1" : ""}`),
-  checkPiPackages: () => request("/setup/pi-packages?force=1"),
-  applyPiPackages: (items) =>
-    request("/setup/pi-packages/apply", { method: "POST", body: { items } }),
 };

@@ -127,47 +127,6 @@
           <pre v-if="updateLog.length" class="setup-log">{{ updateLog.join("\n") }}</pre>
           <p v-if="updateError" class="vault-error">{{ updateError }}</p>
         </div>
-        <p v-if="piChecking && !piItems.length" class="home-quiet">{{ t("piPackages.checking") }}</p>
-        <ul v-else-if="piItems.length" class="home-status-list" :aria-label="t('piPackages.title')">
-          <li v-for="item in piItems" :key="item.id" class="home-status">
-            <span class="home-status-title" :title="item.label">{{ item.label }}</span>
-            <span class="home-status-meta">
-              {{ item.current || "—" }}
-              <span v-if="item.update && item.latest" class="home-status-jump">→ {{ item.latest }}</span>
-            </span>
-            <span class="home-status-side">
-              <button
-                type="button"
-                class="home-refresh"
-                :class="{ 'is-busy': piChecking }"
-                :disabled="piBusy"
-                :aria-label="t('update.check')"
-                :title="t('update.check')"
-                @click="loadPiPackages(true)"
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 12a9 9 0 0 0-9-9 9.2 9.2 0 0 0-6.4 2.6L3 8" />
-                  <path d="M3 3v5h5" />
-                  <path d="M3 12a9 9 0 0 0 9 9 9.2 9.2 0 0 0 6.4-2.6L21 16" />
-                  <path d="M21 21v-5h-5" />
-                </svg>
-              </button>
-              <span v-if="!item.update && !item.error" class="home-pill">{{ t("update.upToDateShort") }}</span>
-              <button
-                v-else-if="item.update"
-                type="button"
-                class="home-apply"
-                :disabled="piBusy"
-                @click="runPiUpdates([item.id])"
-              >
-                {{ piBusy ? t("piPackages.applying") : t("piPackages.apply") }}
-              </button>
-            </span>
-            <p v-if="item.error" class="home-status-note">{{ item.error }}</p>
-          </li>
-        </ul>
-        <p v-if="piError" class="vault-error">{{ piError }}</p>
-        <pre v-if="piLog.length" class="setup-log">{{ piLog.join("\n") }}</pre>
       </section>
     </template>
     <!-- Updates must stay reachable during incomplete setup (checklist), not only on the ready home. -->
@@ -286,13 +245,6 @@ const updateApplying = ref(false);
 const updateError = ref("");
 const updateLog = ref([]);
 let updateJobId = "";
-const piPackages = ref(null);
-const piBusy = ref(false);
-const piChecking = ref(false);
-const piError = ref("");
-const piLog = ref([]);
-let piJobId = "";
-const piItems = computed(() => piPackages.value?.items || []);
 /** job kind → { id, state, log[] } */
 const logs = reactive({});
 let timer = 0;
@@ -402,54 +354,6 @@ const updateMeta = computed(() => {
   }
   return "";
 });
-
-async function loadPiPackages(force = false) {
-  piChecking.value = true;
-  try {
-    const data = force ? await api.checkPiPackages() : await api.piPackages(false);
-    piPackages.value = data;
-    piError.value = "";
-  } catch (e) {
-    piError.value = e.message || String(e);
-  } finally {
-    piChecking.value = false;
-  }
-}
-
-async function runPiUpdates(ids) {
-  const wanted = (Array.isArray(ids) ? ids : []).filter(Boolean);
-  if (piBusy.value || !wanted.length) return;
-  piBusy.value = true;
-  piError.value = "";
-  piLog.value = [];
-  try {
-    const job = await api.applyPiPackages(wanted);
-    piJobId = job.id;
-    piLog.value = job.log || [];
-    pollPiJob();
-  } catch (e) {
-    piError.value = e.message || String(e);
-    piBusy.value = false;
-  }
-}
-
-async function pollPiJob() {
-  if (!piJobId) return;
-  try {
-    const job = await api.getJob(piJobId);
-    piLog.value = job.log || [];
-    if (job.state === "pending" || job.state === "running") {
-      setTimeout(pollPiJob, 1200);
-      return;
-    }
-    piBusy.value = false;
-    const failed = job.state === "failed" ? job.error || t("piPackages.failed") : "";
-    await loadPiPackages(true);
-    if (failed) piError.value = failed;
-  } catch {
-    setTimeout(pollPiJob, 2000);
-  }
-}
 
 async function loadUpdate(force = false) {
   if (!force) {
@@ -871,7 +775,6 @@ onMounted(async () => {
     refreshSetup(route.name === "setup"),
     refreshFirstChatGate(),
     loadUpdate(false),
-    loadPiPackages(false),
   ]);
   poll();
 });
