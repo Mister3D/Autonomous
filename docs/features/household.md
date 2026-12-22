@@ -9,7 +9,7 @@
 - `frontend/src/components/{BotDeleteCard,LlmSettings}.vue`
 - settings key `bots.default_model`; thinking from that model’s `autonomous.defaultThinking`
 
-**Last updated**: 2026-11-19 (Manager bots inherit the default model’s thinking)
+**Last updated**: 2026-12-22 (stall watch must not abort a pending delete card)
 
 ## User behaviour
 
@@ -35,6 +35,7 @@
 - Created bots are never Managers (`is_manager=false`).
 - Resolve body: `{ action: "confirm"|"deny", bots?: string[] }` — UI sends the checked slugs.
 - Never allow a chat message to cancel a pending delete card.
+- The 90 s post-tools stall watch must not abort while a delete card is pending. If a stall abort already idled the Manager, confirming or denying the card still auto-resumes.
 
 ## Quick check
 

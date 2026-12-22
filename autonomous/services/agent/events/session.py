@@ -73,9 +73,9 @@ from autonomous.services.pi_rpc import MANAGER
 
 log = logging.getLogger("autonomous.agent.events")
 
-# After the last tool of a wave finishes, if Pi emits no further events we
-# abort so the host can settle (Pi can hang after writing the final turn to
-# the session file without sending agent_settled on the RPC pipe).
+# After the last tool of a wave finishes, if the runtime emits no further
+# events we abort so the host can settle. A blocking human card is a wait,
+# not a stall — see stall_watch_should_abort.
 _POST_TOOLS_STALL_SEC = 90.0
 
 # When the run already captured a screenshot but never wrote an assistant
@@ -206,30 +206,68 @@ def _last_assistant_has_text(
     return False
 
 
-def _schedule_post_tools_stall_watch(bot: str, settled: threading.Event) -> None:
-    """If Pi goes silent after tools, abort so the worker can idle."""
+def stall_watch_should_abort(
+    bot: str,
+    settled: threading.Event,
+    *,
+    tools_in_flight: int = 0,
+    home: Path | None = None,
+) -> bool:
+    """True when a post-tools silence is a real stall, not a live wait.
+
+    A blocking human card (clarify / vault / approval / desk) emits no
+    runtime events while the user thinks. A tool still in flight is the
+    same: silence is expected. Neither case is an abort.
+    """
+    from autonomous.services.agent.slot import (
+        _LAST_PROGRESS,
+        _PROGRESS_LOCK,
+        run_in_progress,
+    )
+
+    if settled.is_set() or not run_in_progress(bot):
+        return False
+    if int(tools_in_flight or 0) > 0:
+        return False
+    try:
+        from autonomous.services.agent.waits import has_pending_human_wait
+
+        if has_pending_human_wait(bot, home=home):
+            return False
+    except Exception:
+        log.exception("stall watch: pending-wait check failed for %s", bot)
+    with _PROGRESS_LOCK:
+        last = float(_LAST_PROGRESS.get(bot) or 0.0)
+    import time as _time
+
+    if last and (_time.monotonic() - last) < (_POST_TOOLS_STALL_SEC - 5.0):
+        # Fresh events arrived after this watch was armed — leave it.
+        return False
+    return True
+
+
+def _schedule_post_tools_stall_watch(
+    bot: str,
+    settled: threading.Event,
+    *,
+    ctx: dict[str, Any] | None = None,
+    home: Path | None = None,
+) -> None:
+    """If the runtime goes silent after tools, abort so the worker can idle."""
 
     def _watch() -> None:
         if settled.wait(timeout=_POST_TOOLS_STALL_SEC):
             return
         try:
-            from autonomous.services.agent.slot import (
-                _LAST_PROGRESS,
-                _PROGRESS_LOCK,
-                run_in_progress,
-            )
-
-            if not run_in_progress(bot) or settled.is_set():
-                return
-            with _PROGRESS_LOCK:
-                last = float(_LAST_PROGRESS.get(bot) or 0.0)
-            import time as _time
-
-            if last and (_time.monotonic() - last) < (_POST_TOOLS_STALL_SEC - 5.0):
-                # Fresh events arrived after this watch was armed — leave it.
+            in_flight = 0
+            if ctx is not None:
+                in_flight = int(ctx.get("tools_in_flight") or 0)
+            if not stall_watch_should_abort(
+                bot, settled, tools_in_flight=in_flight, home=home
+            ):
                 return
             log.warning(
-                "Pi silent for %.0fs after tools for bot=%s — aborting stalled run",
+                "Runtime silent for %.0fs after tools for bot=%s — aborting stalled run",
                 _POST_TOOLS_STALL_SEC,
                 bot,
             )
@@ -243,7 +281,7 @@ def _schedule_post_tools_stall_watch(bot: str, settled: threading.Event) -> None
             log.exception("post-tools stall watch failed for %s", bot)
 
     threading.Thread(
-        target=_watch, name=f"pi-stall-{bot}", daemon=True
+        target=_watch, name=f"run-stall-{bot}", daemon=True
     ).start()
 
 
@@ -940,7 +978,12 @@ class RunSession:
         if int(self.ctx.get("tools_in_flight") or 0) == 0 and not self.ctx[
             "settled"
         ].is_set():
-            _schedule_post_tools_stall_watch(self.bot, self.ctx["settled"])
+            _schedule_post_tools_stall_watch(
+                self.bot,
+                self.ctx["settled"],
+                ctx=self.ctx,
+                home=self.home,
+            )
         if tool_name not in _HIDDEN_TOOL_CARDS:
             result_text = _tool_result_text(record.get("result"))
             details = _tool_result_details(record.get("result"))

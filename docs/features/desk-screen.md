@@ -9,7 +9,7 @@
 - `autonomous/wsproxy.py` (WS → websockify)
 - `docker/desktop/*`
 
-**Last updated**: 2026-12-11 (desk_request: Bureau autorisé before VM create)
+**Last updated**: 2026-12-22 (stall watch must not abort a pending desk card)
 
 ## User behaviour
 
@@ -57,6 +57,7 @@
 - Containers created before the `~/files` mount: `serve` start links `~/files` → `workspace` on desks already running, before Pi recovery. Sleeping desks get the link on wake. `~/shared` may still exist (Chrome). New desks bind all three names. The prompt tells the bot not to use `~/shared`.
 - Stale Docker image ≠ `docker/desktop/` sources on the host → rebuild or `docker cp` the scripts (`bot-chrome`, `xstartup`, etc.). Chrome is on-demand (`ensure_bot_chrome`); see [`chrome-desktop-image.md`](./chrome-desktop-image.md).
 - Never add an authorization timeout or let a chat message cancel a pending desk card.
+- The 90 s post-tools stall watch must not abort while a desk card is pending, and must not post « Le modèle a été interrompu… ».
 
 ## Quick check
 

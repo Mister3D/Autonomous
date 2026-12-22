@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/clarifies.py`, `autonomous/api/clarify_routes.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/clarify.ts`, `frontend/src/components/{ClarifyCard,ChatPane}.vue`  
-**Last updated**: 2026-12-05 (waiting banner + jump to pending card)
+**Last updated**: 2026-12-22 (stall watch must not abort a pending clarify)
 
 ## User behaviour
 
@@ -32,13 +32,16 @@
 - `allow_text` omitted: true if there are no choices, false if there are.
 - Pi session dies while waiting → `mark_interrupted_after_wait` **auto-resumes** (Resume card only if retry cannot start).
 - Do not add a polling deadline to `ask_clarify`: a long human absence is normal, not a tool error. The previous one-hour timeout returned control to the model while the card was still pending, causing misleading “message expired” replies.
+- The 90 s post-tools stall watch must **not** abort while a clarify (or other human card) is pending, and must not post « Le modèle a été interrompu… ». Silence during that wait is expected. If a stall abort already idled the bot, answering the card still auto-resumes.
 - Do not let a composer message cancel a pending card. Queue it instead and keep the agent waiting for the card.
 - `POST /bots/:name/stop` cancels every pending clarify for that bot (`cancel_pending_for_bot`) so Stop does not leave an orphan « EN ATTENTE » card.
 
 ## Quick check
 
 ```bash
-pytest tests/test_clarifies.py -q
+pytest tests/test_clarifies.py tests/test_stall_watch_human_wait.py -q
 ```
 
 2026-11-16 check: with a clarify card pending, a composer message is queued (`meta.queued`) while the card stays `pending` and the bot remains `waiting`.
+
+2026-12-22 check: after `files_list` then a pending clarify, waiting more than 90 s left the card pending and the bot `waiting` — no « Le modèle a été interrompu… » bubble.

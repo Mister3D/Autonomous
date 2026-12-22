@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{vault,crypto_box,vault_inject,vnc_type_worker}.py`, `autonomous/api/{vault_routes,bots}.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/vault.ts`, `frontend/src/components/{VaultRequestCard,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-11 (`auto_approve` grants `kind=access` only)
+**Last updated**: 2026-12-22 (stall watch must not abort a pending vault card)
 
 ## User behaviour
 
@@ -82,6 +82,7 @@
 - The relaunch must **never** send the secret value back to the model; it must **finish the useful task** without being patronising.
 - `POST /bots/:name/messages` + vault secret → 400 `secret_disclosure` **before** insert.
 - Don't allow a chat message to cancel a vault form. Queue it instead and keep the agent waiting for the form.
+- The 90 s post-tools stall watch must not abort while a vault card is pending, and must not post « Le modèle a été interrompu… ». If a stall abort already idled the bot, submitting or declining the form still auto-resumes.
 - Push / approval on another device ≠ OTP: the agent must not open a code form; if it did, the user's message + `human_redirect` corrects course.
 - `fields[].id`: `^[a-z][a-z0-9_]{0,31}$`; at least one `secret: true` field.
 - `GET /vault/entries` without `?bot=` = admin; with `?bot=` = grants only.

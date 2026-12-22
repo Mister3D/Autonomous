@@ -426,7 +426,15 @@ class PiAgent:
                         user_q_interrupt = False
                 # Empty settle after aborted LLM (or other error): always leave a
                 # visible closing bubble — never a silent tool strip with no reply.
-                if not soft_busy and not silent_abort:
+                # A pending human card is a real wait, not a model abort.
+                pending_human_wait = False
+                try:
+                    pending_human_wait = has_pending_human_wait(bot, home=home)
+                except Exception:
+                    pending_human_wait = False
+                if pending_human_wait:
+                    state["error"] = None
+                elif not soft_busy and not silent_abort:
                     _ensure_empty_settle_error(
                         state, user_queue_interrupt=user_q_interrupt
                     )
@@ -532,7 +540,10 @@ class PiAgent:
                         log.exception(
                             "close_running_tools failed for %s", bot
                         )
-                    bots_svc.patch_bot(bot, {"status": "idle"}, home=home)
+                    if pending_human_wait:
+                        bots_svc.patch_bot(bot, {"status": "waiting"}, home=home)
+                    else:
+                        bots_svc.patch_bot(bot, {"status": "idle"}, home=home)
                     try:
                         from autonomous.services import run_budgets as budget_svc
 
@@ -684,7 +695,11 @@ class PiAgent:
                             )
                         # RPC timeout / provider ⚠️ left idle with no queue —
                         # retry soon (scheduler is a backstop only).
-                        if not drained and state.get("error"):
+                        if (
+                            not drained
+                            and state.get("error")
+                            and not pending_human_wait
+                        ):
                             threading.Thread(
                                 target=_kick_retryable_failure_run,
                                 args=(bot, home),

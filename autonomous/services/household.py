@@ -386,8 +386,7 @@ def resolve_delete_request(
 
 def _resume_or_unstick(bot: str, *, home: Path | None = None) -> None:
     bot_row = bots_svc.get_bot(bot, home=home)
-    if bot_row.get("status") not in ("waiting", "busy"):
-        return
+    status = str(bot_row.get("status") or "")
     alive = False
     try:
         from autonomous.services.pi_rpc import MANAGER
@@ -397,10 +396,11 @@ def _resume_or_unstick(bot: str, *, home: Path | None = None) -> None:
     except Exception:
         alive = False
     if alive:
-        if bot_row.get("status") == "waiting":
+        if status == "waiting":
             bots_svc.patch_bot(bot, {"status": "busy"}, home=home)
         return
-    chat_svc.mark_interrupted_after_wait(bot, home=home)
+    if status in ("waiting", "busy", "idle"):
+        chat_svc.mark_interrupted_after_wait(bot, home=home)
 
 
 def purge_for_bot(bot_id: str, *, home: Path | None = None) -> int:
