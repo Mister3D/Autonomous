@@ -2902,8 +2902,10 @@ const lastTurnFailed = computed(() => {
 });
 
 /**
- * Busy run with an error/abort bubble. Silence is not stuck: a thinking model
- * can sit for minutes with no visible token. The Working orb covers that.
+ * Busy run whose last activity is still an error/abort bubble.
+ * Tools, Réflexion rows, and later replies after that bubble mean the
+ * agent is working again — Relancer must stay hidden while it answers.
+ * Silence alone is not stuck: a thinking model can sit with no token.
  */
 const stuckBusy = computed(() => {
   if (!busy.value || waitingHuman.value || hasRunningTools.value) return false;
@@ -2915,8 +2917,9 @@ const stuckBusy = computed(() => {
     if (m?.role !== "assistant") continue;
     const meta = m.meta || {};
     const text = String(m.content || "").trim();
-    if (isHardFailureText(text, meta)) return true;
-    return false;
+    if (!isHardFailureText(text, meta)) return false;
+    // A later tool / llm_turn / resume card means the run continued.
+    return i === all.length - 1;
   }
   return false;
 });
