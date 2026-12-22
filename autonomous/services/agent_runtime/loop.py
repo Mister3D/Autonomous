@@ -411,8 +411,9 @@ class AgentRuntime:
         details: dict[str, Any] = {}
         try:
             def summarize(prompt: str) -> str:
-                if self.abort_event.is_set():
-                    raise RuntimeError("aborted")
+                # Compaction must finish even if the turn is soft-aborted
+                # (queued composer message, Stop after the fact). Context is
+                # already full — cancelling the summary leaves the session stuck.
                 comp = llm_mod.stream_chat(
                     endpoint,
                     [
@@ -424,7 +425,7 @@ class AgentRuntime:
                     ],
                     None,
                     thinking=self.thinking,
-                    abort=self.abort_event,
+                    abort=None,
                     max_tokens=2048,
                 )
                 if comp.error and not comp.text:
@@ -451,11 +452,13 @@ class AgentRuntime:
             "estimatedTokensAfter": after,
             "details": details,
         }
+        # Never mark compaction as user-cancelled: soft abort during/after
+        # summarize must not surface as « résumé annulé ».
         self._emit(
             {
                 "type": "compaction_end",
                 "reason": "threshold",
-                "aborted": self.abort_event.is_set(),
+                "aborted": False,
                 "errorMessage": error,
                 "result": result,
             }

@@ -40,6 +40,62 @@ def consume_silent_abort(bot: str) -> bool:
             return True
         return False
 
+
+# Composer parked a user message while a run was live → abort current turn so
+# the new instruction can drain next (see lifecycle empty-settle + chat drain).
+_USER_QUEUE_INTERRUPT: set[str] = set()
+_USER_QUEUE_INTERRUPT_LOCK = threading.Lock()
+# After that settle bubble, wrap the drained prompt with a continuity HOST note.
+_QUEUE_CONTINUE: set[str] = set()
+_QUEUE_CONTINUE_LOCK = threading.Lock()
+
+
+def mark_user_queue_interrupt(bot: str) -> None:
+    name = str(bot or "").strip()
+    if not name:
+        return
+    with _USER_QUEUE_INTERRUPT_LOCK:
+        _USER_QUEUE_INTERRUPT.add(name)
+
+
+def consume_user_queue_interrupt(bot: str) -> bool:
+    name = str(bot or "").strip()
+    if not name:
+        return False
+    with _USER_QUEUE_INTERRUPT_LOCK:
+        if name in _USER_QUEUE_INTERRUPT:
+            _USER_QUEUE_INTERRUPT.discard(name)
+            return True
+        return False
+
+
+def peek_user_queue_interrupt(bot: str) -> bool:
+    name = str(bot or "").strip()
+    if not name:
+        return False
+    with _USER_QUEUE_INTERRUPT_LOCK:
+        return name in _USER_QUEUE_INTERRUPT
+
+
+def mark_queue_continue(bot: str) -> None:
+    name = str(bot or "").strip()
+    if not name:
+        return
+    with _QUEUE_CONTINUE_LOCK:
+        _QUEUE_CONTINUE.add(name)
+
+
+def consume_queue_continue(bot: str) -> bool:
+    name = str(bot or "").strip()
+    if not name:
+        return False
+    with _QUEUE_CONTINUE_LOCK:
+        if name in _QUEUE_CONTINUE:
+            _QUEUE_CONTINUE.discard(name)
+            return True
+        return False
+
+
 _ABORT_PLACEHOLDER_RE = re.compile(
     r"(?is)^\s*(?:⚠️\s*)?(?:This operation was aborted|operation was aborted|"
     r"⏹\s*Stopped\.?|Run interrompu)\s*$"

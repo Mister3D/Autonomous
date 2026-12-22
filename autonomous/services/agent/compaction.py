@@ -5,8 +5,9 @@ from typing import Any
 def compaction_notice(record: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     """Chat line for a Pi compaction event. None when the record is unrelated.
 
-    The full summary stays inside the Pi session. The thread only records that
-    a summary started, finished, failed, or was cancelled, plus token counts.
+    The full summary stays inside the session. The thread only records that
+    a summary started, finished, or failed, plus token counts. Compaction is
+    not user-cancellable — a stale ``aborted`` flag is treated as failure.
     """
     rtype = record.get("type")
     if rtype not in ("compaction_start", "compaction_end"):
@@ -20,12 +21,13 @@ def compaction_notice(record: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
     result = record.get("result") if isinstance(record.get("result"), dict) else {}
     aborted = bool(record.get("aborted"))
     error = str(record.get("errorMessage") or "").strip()
-    if aborted:
-        status = "aborted"
-        text = "Le résumé de la conversation a été annulé."
-    elif error:
+    # Compaction is not cancellable. Stale ``aborted`` events (soft interrupt
+    # while summarizing) are shown as failures, not cancellations.
+    if aborted or error:
         status = "error"
         text = "Le résumé de la conversation a échoué."
+        if aborted and not error:
+            error = "compaction interrupted"
     else:
         status = "done"
         text = "L'agent a résumé la conversation."

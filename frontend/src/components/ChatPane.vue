@@ -2352,8 +2352,9 @@ function compactionItem(m) {
     text = t("chat.compactionError");
     icon = "!";
   } else if (status === "aborted") {
-    text = t("chat.compactionAborted");
-    icon = "–";
+    // Legacy: compaction is not cancellable — same copy as a failed summary.
+    text = t("chat.compactionError");
+    icon = "!";
   }
   const bits = [];
   if (reason) bits.push(reason);

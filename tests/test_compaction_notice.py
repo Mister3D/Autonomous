@@ -44,3 +44,20 @@ def test_compaction_end_error_and_unrelated_records():
     assert meta["error"] == "model overloaded"
     assert "échoué" in text
     assert compaction_notice({"type": "message_end"}) is None
+
+
+def test_compaction_end_aborted_is_failure_not_cancel():
+    """Soft abort during summarize must not read as a user cancellation."""
+    text, meta = compaction_notice(
+        {
+            "type": "compaction_end",
+            "reason": "threshold",
+            "aborted": True,
+            "errorMessage": "",
+            "result": {"tokensBefore": 100000, "estimatedTokensAfter": 100000},
+        }
+    )
+    assert meta["status"] == "error"
+    assert "annulé" not in text
+    assert "échoué" in text
+    assert meta["error"] == "compaction interrupted"

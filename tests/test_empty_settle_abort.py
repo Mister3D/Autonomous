@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from autonomous.services.agent.lifecycle import (
     _EMPTY_ABORT_CLOSING,
+    _USER_QUEUE_INTERRUPT_CLOSING,
     _ensure_empty_settle_error,
 )
 
@@ -21,6 +22,22 @@ def test_empty_settle_sets_error_after_llm_abort():
     assert state["error"] == _EMPTY_ABORT_CLOSING
     assert state["aborted"] is True
     assert state["empty_settle_abort_detail"] == "This operation was aborted"
+
+
+def test_empty_settle_user_queue_interrupt_wording():
+    state = {
+        "content": "",
+        "assistant_replied": False,
+        "llm_abort_count": 0,
+        "error": None,
+        "aborted": False,
+    }
+    assert (
+        _ensure_empty_settle_error(state, user_queue_interrupt=True) is True
+    )
+    assert state["error"] == _USER_QUEUE_INTERRUPT_CLOSING
+    assert state["user_queue_interrupt"] is True
+    assert state["aborted"] is True
 
 
 def test_empty_settle_keeps_existing_error():

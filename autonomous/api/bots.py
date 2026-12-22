@@ -13,6 +13,7 @@ from autonomous.models.schemas import (
     BotCreateSchema,
     BotPackageUsageSchema,
     BotPatchSchema,
+    SessionResetSchema,
     BotSchema,
     BrowserClickSelectorSchema,
     BrowserEvalSchema,
@@ -278,6 +279,17 @@ class BotMessages(MethodView):
         try:
             n = chat_svc.clear_messages(name, home=g.home)
             return {"ok": True, "message": f"deleted {n}"}
+        except AutonomousError as exc:
+            _handle(exc)
+
+
+@blp.route("/<string:name>/session/reset")
+class BotSessionReset(MethodView):
+    @blp.response(200, SessionResetSchema)
+    def post(self, name):
+        """Rotate agent JSONL session; keep the chat thread and seed from it."""
+        try:
+            return chat_svc.reset_agent_session(name, home=g.home)
         except AutonomousError as exc:
             _handle(exc)
 

@@ -540,6 +540,14 @@ class OkSchema(Schema):
     message = fields.Str()
 
 
+class SessionResetSchema(Schema):
+    ok = fields.Bool(required=True)
+    pi_session_id = fields.Str()
+    backed_up = fields.Integer()
+    seeded = fields.Bool()
+    notice_id = fields.Str()
+
+
 class BotPackageUsageSchema(Schema):
     """Disk footprint of one bot package (Details panel)."""
 

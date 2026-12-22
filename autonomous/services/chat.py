@@ -284,9 +284,9 @@ def send_message(
                 meta["queued"] = True
             message["meta"] = meta
 
-        # Agent already working → always FIFO queue from the composer.
-        # Mid-run steer is reserved for botmail/peers — a rapid 7/8/9/10 must
-        # never let a later bubble jump into the live turn.
+        # Agent already working → FIFO queue from the composer (still no mid-run
+        # steer). Parking aborts the live turn so the queued bubble drains next
+        # with a continuity HOST note (unless the text looks like a stop).
         if blocked:
             # Busy, waiting for a card, or desk creating: never cancel the card
             # and never start a second agent turn from the composer.
@@ -310,8 +310,9 @@ def send_message(
         if started == "busy":
             if hold_until_idle:
                 meta["hold"] = True
+            # Race: start_run said busy — park + interrupt like _park_queued.
             return _finish(
-                _mark_queued(bot, msg_id, content, meta, home=home)
+                _park_queued(bot, msg_id, content, meta, message, home=home)
             )
         return _finish(message)
     return message
@@ -339,13 +340,33 @@ def _park_queued(
     *,
     home: Path | None = None,
 ) -> dict[str, Any]:
-    """Keep or stamp ``meta.queued`` (composer FIFO — no mid-run)."""
+    """Keep or stamp ``meta.queued`` (composer FIFO).
+
+    When a live run is in progress, abort it so this message can drain next
+    (continuity HOST note on drain — see ``drain_queued_user_messages``).
+    """
     if meta.get("queued"):
         if meta.get("mail_kind") == "route_intent":
-            return update_message(bot, msg_id, content, home=home, meta=meta)
-        message["meta"] = meta
-        return message
-    return _mark_queued(bot, msg_id, content, meta, home=home)
+            out = update_message(bot, msg_id, content, home=home, meta=meta)
+        else:
+            message["meta"] = meta
+            out = message
+    else:
+        out = _mark_queued(bot, msg_id, content, meta, home=home)
+    # Park while the agent is live → interrupt the current turn (idempotent flag).
+    try:
+        from autonomous.services.agent.slot import (
+            mark_user_queue_interrupt,
+            run_in_progress,
+        )
+        from autonomous.services.pi_rpc import MANAGER
+
+        if run_in_progress(bot):
+            mark_user_queue_interrupt(bot)
+            MANAGER.abort(bot)
+    except Exception:
+        log.exception("queue-interrupt abort failed for %s", bot)
+    return out
 
 
 def _start_agent_for_user_message(
@@ -437,6 +458,26 @@ def clear_queued_flags(
     return n
 
 
+_STOP_LIKE_RE = re.compile(
+    r"(?is)^\s*(?:stop|arr[êe]te(?:r|z)?|stoppe(?:r|z)?|annule(?:r|z)?|"
+    r"cancel|halt|cesse(?:r|z)?)\b"
+)
+_QUEUE_CONTINUE_HOST = (
+    "HOST — Prior work was paused so this new user message could be handled now. "
+    "Unless the user clearly asks to stop or cancel that earlier task, continue it "
+    "and incorporate this new information.\n\n"
+)
+_QUEUE_STOP_HOST = (
+    "HOST — Prior work was paused because of this new user message. "
+    "The user is asking to stop or cancel — do not continue the earlier task; "
+    "acknowledge briefly and idle.\n\n"
+)
+
+
+def _looks_like_stop_instruction(text: str) -> bool:
+    return bool(_STOP_LIKE_RE.match(str(text or "").strip()))
+
+
 def drain_queued_user_messages(bot: str, *, home: Path | None = None) -> bool:
     """Start the oldest queued user message if the bot is idle. Returns True if started."""
     if bot_run_blocked(bot, home=home):
@@ -449,6 +490,20 @@ def drain_queued_user_messages(bot: str, *, home: Path | None = None) -> bool:
     meta.pop("queued", None)
     meta.pop("hold", None)
     agent_text = (meta.get("agent_prompt") or target.get("content") or "").strip()
+    user_visible = (target.get("content") or "").strip()
+    try:
+        from autonomous.services.agent.slot import consume_queue_continue
+
+        if consume_queue_continue(bot):
+            body = agent_text or user_visible
+            if _looks_like_stop_instruction(user_visible):
+                agent_text = _QUEUE_STOP_HOST + body
+            else:
+                agent_text = _QUEUE_CONTINUE_HOST + body
+            meta["agent_prompt"] = agent_text
+            meta["queue_continue"] = True
+    except Exception:
+        log.exception("queue-continue wrap failed for %s", bot)
     # Stamp as "sent now" so the bubble lands after the previous turn in the UI.
     update_message(
         bot,
@@ -460,7 +515,7 @@ def drain_queued_user_messages(bot: str, *, home: Path | None = None) -> bool:
     )
     _start_agent_for_user_message(
         bot,
-        agent_text or (target.get("content") or ""),
+        agent_text or user_visible,
         target.get("attachments") or [],
         home=home,
         message_id=target["id"],
@@ -1046,13 +1101,19 @@ _USER_STOP_MARKERS = (
 
 def _assistant_failure_is_user_stop(msg: dict[str, Any]) -> bool:
     """True when the user (or GUARD:STOP) ended the turn on purpose."""
+    meta = msg.get("meta") or {}
+    # Composer interrupt to drain a new message — not an infra failure to retry.
+    if meta.get("kind") == "user_queue_interrupt":
+        return True
     content = (msg.get("content") or "").strip()
     if content in _USER_STOP_MARKERS or content.startswith("⏹ Stopped"):
         return True
     if "GUARD:STOP" in content:
         return True
-    err = str((msg.get("meta") or {}).get("error") or "")
+    err = str(meta.get("error") or "")
     if "GUARD:STOP" in err:
+        return True
+    if "Traitement stoppé pour traiter une nouvelle consigne" in content:
         return True
     return False
 
@@ -1162,3 +1223,130 @@ def clear_messages(bot: str, home: Path | None = None) -> int:
         pass
     BUS.publish("message.cleared", {"bot": bot, "deleted": deleted}, bot=bot)
     return deleted
+
+
+def _checkpoint_from_chat(bot: str, *, home: Path | None = None) -> str:
+    """Build a short agent-session seed from durable chat (user + last assistants)."""
+    with get_db(home) as conn:
+        rows = conn.execute(
+            """
+            SELECT role, content, created_at FROM messages
+            WHERE bot = ? AND conversation_id = 'main'
+              AND role IN ('user', 'assistant')
+            ORDER BY created_at ASC
+            """,
+            (bot,),
+        ).fetchall()
+    users: list[str] = []
+    assistants: list[str] = []
+    for row in rows:
+        text = (row["content"] or "").strip()
+        if not text or text.startswith("⚠️"):
+            continue
+        if row["role"] == "user":
+            users.append(text[:800])
+        else:
+            assistants.append(text[:1200])
+    recent = assistants[-8:]
+    lines = [
+        "[restored session checkpoint]",
+        "The chat thread was preserved. Agent JSONL was rotated after a failed "
+        "compaction / oversized context. Continue the task from this checkpoint.",
+        "",
+        "## User instructions (chronological)",
+    ]
+    if users:
+        for i, u in enumerate(users, 1):
+            lines.append(f"{i}. {u}")
+    else:
+        lines.append("(none found in chat)")
+    lines.append("")
+    lines.append("## Recent assistant progress")
+    if recent:
+        for block in recent:
+            lines.append(f"- {block}")
+    else:
+        lines.append("(none)")
+    lines.append("")
+    lines.append("Do not repeat this checkpoint. Resume the work with tools.")
+    return "\n".join(lines)
+
+
+def reset_agent_session(
+    bot: str,
+    *,
+    home: Path | None = None,
+    seed_from_chat: bool = True,
+) -> dict[str, Any]:
+    """Rotate the agent JSONL session **without** deleting chat messages.
+
+    Use when compaction fails and the context is stuck oversized: the visible
+    thread stays; a new session is seeded from chat so the model can continue.
+    Old session files are renamed ``*.bak`` (not deleted) for forensic restore.
+    """
+    from autonomous.paths import bot_pi_dir
+    from autonomous.services.agent_runtime.session_store import SessionStore
+
+    bots_svc.get_bot(bot, home=home)
+    MANAGER.stop(bot)
+    sessions = bot_pi_dir(bot, home) / "sessions"
+    backed = 0
+    if sessions.is_dir():
+        for path in list(sessions.iterdir()):
+            if not path.is_file():
+                continue
+            if path.name.endswith(".bak") or path.name.endswith(".tmp"):
+                continue
+            bak = path.with_name(path.name + ".bak")
+            try:
+                if bak.exists():
+                    bak.unlink()
+                path.rename(bak)
+                backed += 1
+            except OSError as exc:
+                log.warning("Could not backup session %s: %s", path, exc)
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    try:
+        from autonomous.services import llm_turns as llm_turns_svc
+
+        llm_turns_svc.purge_turn_files(bot, home=home)
+    except Exception:
+        pass
+    new_id = new_session_id(bot)
+    bots_svc.patch_bot(bot, {"pi_session_id": new_id, "status": "idle"}, home=home)
+    seeded = False
+    if seed_from_chat:
+        checkpoint = _checkpoint_from_chat(bot, home=home)
+        store = SessionStore(bot, new_id, home=home)
+        store.replace_messages(
+            [
+                {"role": "user", "content": checkpoint},
+                {
+                    "role": "assistant",
+                    "content": "Understood. I will continue from the checkpoint.",
+                },
+            ]
+        )
+        seeded = True
+    notice = create_message(
+        bot,
+        "Session agent réinitialisée — la conversation a été conservée.",
+        role="system",
+        meta={"kind": "session_reset", "status": "done", "seeded": seeded},
+        home=home,
+    )
+    BUS.publish(
+        "agent.session_reset",
+        {"bot": bot, "pi_session_id": new_id, "backed_up": backed, "seeded": seeded},
+        bot=bot,
+    )
+    return {
+        "ok": True,
+        "pi_session_id": new_id,
+        "backed_up": backed,
+        "seeded": seeded,
+        "notice_id": notice.get("id"),
+    }

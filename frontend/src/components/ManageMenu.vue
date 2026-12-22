@@ -47,6 +47,11 @@ const rows = computed(() => {
       confirm: t("confirm.clearChat"),
     },
     {
+      id: "sessionReset",
+      label: t("manage.resetAgentSession"),
+      confirm: t("confirm.resetAgentSession"),
+    },
+    {
       id: "export",
       label: exporting.value ? t("manage.exportingPdf") : t("manage.exportPdf"),
       disabled: exporting.value,
@@ -126,6 +131,20 @@ async function clearChat() {
   delete state.previews[name];
 }
 
+async function resetAgentSession() {
+  const name = props.bot.name;
+  await api.resetAgentSession(name);
+  // Keep the thread; a system notice arrives via SSE (reload newest page to show it).
+  try {
+    const page = await api.listMessagePage(name, { limit: 80 });
+    if (Array.isArray(page) && page.length) {
+      state.messages[name] = page;
+    }
+  } catch {
+    /* SSE notice is enough if reload fails */
+  }
+}
+
 async function exportPdf() {
   if (exporting.value) return;
   exporting.value = true;
@@ -152,6 +171,7 @@ async function run(id) {
   busy.value = true;
   try {
     if (id === "clear") await clearChat();
+    else if (id === "sessionReset") await resetAgentSession();
     else if (id === "restart") await api.deskRestart(props.bot.name);
     else if (id === "reset") await api.deskReset(props.bot.name);
     else if (id === "vm") await setCap("none");

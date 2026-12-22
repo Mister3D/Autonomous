@@ -44,6 +44,8 @@ from autonomous.services.agent.slot import (
     _release_run,
     clear_active_run,
     consume_silent_abort,
+    consume_user_queue_interrupt,
+    mark_queue_continue,
     mark_silent_abort,
     touch_run_progress,
 )
@@ -67,6 +69,11 @@ _EMPTY_ABORT_CLOSING = (
     "Le modèle a été interrompu sans produire de réponse. "
     "Reprise automatique…"
 )
+# Composer parked a new user message while this turn was live (we abort so it
+# can drain next) — not a provider failure.
+_USER_QUEUE_INTERRUPT_CLOSING = (
+    "Traitement stoppé pour traiter une nouvelle consigne."
+)
 
 
 def _is_already_processing_error(err: str | None) -> bool:
@@ -75,10 +82,13 @@ def _is_already_processing_error(err: str | None) -> bool:
     return "already processing" in str(err).lower()
 
 
-def _ensure_empty_settle_error(state: dict[str, Any]) -> bool:
+def _ensure_empty_settle_error(
+    state: dict[str, Any], *, user_queue_interrupt: bool = False
+) -> bool:
     """If settle has no reply after abort/error, set ``state['error']`` for a bubble.
 
     Returns True when a closing error was (or already was) set for an empty settle.
+    When ``user_queue_interrupt`` is set, use the composer-interrupt wording.
     """
     has_reply = bool(
         (state.get("content") or "").strip() or state.get("assistant_replied")
@@ -88,10 +98,28 @@ def _ensure_empty_settle_error(state: dict[str, Any]) -> bool:
     if state.get("error"):
         return True
     abort_n = int(state.get("llm_abort_count") or 0)
-    if abort_n <= 0 and not state.get("aborted") and not state.get(
-        "last_llm_abort_error"
+    if (
+        not user_queue_interrupt
+        and abort_n <= 0
+        and not state.get("aborted")
+        and not state.get("last_llm_abort_error")
     ):
         return False
+    if user_queue_interrupt:
+        # Intentional abort so a parked composer message can run next.
+        if abort_n <= 0 and not state.get("aborted") and not state.get(
+            "last_llm_abort_error"
+        ):
+            # Still accept: we may settle before llm_abort_count is stamped.
+            pass
+        detail = str(
+            state.get("last_llm_abort_error") or "user_queue_interrupt"
+        ).strip()
+        state["error"] = _USER_QUEUE_INTERRUPT_CLOSING
+        state["aborted"] = True
+        state["empty_settle_abort_detail"] = detail
+        state["user_queue_interrupt"] = True
+        return True
     detail = str(
         state.get("last_llm_abort_error") or "This operation was aborted"
     ).strip()
@@ -382,16 +410,36 @@ class PiAgent:
                     # Intentional abort (secret scrub): no « ⚠️ aborted » bubble.
                     state["error"] = None
                     state["aborted"] = True
+                # Composer parked a new message and asked us to abort → prefer
+                # that wording even if llm_abort_count is still zero.
+                user_q_interrupt = consume_user_queue_interrupt(bot)
+                if not user_q_interrupt:
+                    try:
+                        user_q_interrupt = bool(
+                            chat_svc.list_queued_user_messages(bot, home=home)
+                        ) and (
+                            int(state.get("llm_abort_count") or 0) > 0
+                            or bool(state.get("aborted"))
+                            or bool(state.get("last_llm_abort_error"))
+                        )
+                    except Exception:
+                        user_q_interrupt = False
                 # Empty settle after aborted LLM (or other error): always leave a
                 # visible closing bubble — never a silent tool strip with no reply.
                 if not soft_busy and not silent_abort:
-                    _ensure_empty_settle_error(state)
+                    _ensure_empty_settle_error(
+                        state, user_queue_interrupt=user_q_interrupt
+                    )
+                if state.get("user_queue_interrupt"):
+                    mark_queue_continue(bot)
                 if state["error"] and not state["msg_id"] and not state["content"]:
                     meta_err = {
                         **state["meta_base"],
                         "error": state["error"],
                         "aborted": bool(state.get("aborted")),
                     }
+                    if state.get("user_queue_interrupt"):
+                        meta_err["kind"] = "user_queue_interrupt"
                     detail = state.get("empty_settle_abort_detail")
                     if detail:
                         meta_err["abort_detail"] = detail

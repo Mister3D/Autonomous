@@ -130,6 +130,9 @@ export const api = {
     });
   },
   clearMessages: (name) => request(`/bots/${name}/messages`, { method: "DELETE" }),
+  /** Rotate agent JSONL; keep chat and seed a checkpoint from it. */
+  resetAgentSession: (name) =>
+    request(`/bots/${encodeURIComponent(name)}/session/reset`, { method: "POST" }),
   /** Cancel a still-queued bubble so it never drains. */
   deleteQueuedMessage: (name, messageId) =>
     request(`/bots/${name}/messages/${encodeURIComponent(messageId)}`, {
