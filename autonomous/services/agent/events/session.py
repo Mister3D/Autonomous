@@ -206,18 +206,35 @@ def _last_assistant_has_text(
     return False
 
 
+def _compaction_card_running(bot: str, *, home: Path | None = None) -> bool:
+    """True while the thread still shows a running compaction card."""
+    try:
+        recent = chat_svc.list_messages(bot, limit=12, home=home)
+    except Exception:
+        return False
+    for msg in reversed(recent):
+        meta = msg.get("meta") if isinstance(msg.get("meta"), dict) else {}
+        if meta.get("kind") != "compaction":
+            continue
+        return str(meta.get("status") or "") == "running"
+    return False
+
+
 def stall_watch_should_abort(
     bot: str,
     settled: threading.Event,
     *,
     tools_in_flight: int = 0,
+    compacting: bool = False,
     home: Path | None = None,
 ) -> bool:
     """True when a post-tools silence is a real stall, not a live wait.
 
     A blocking human card (clarify / vault / approval / desk) emits no
     runtime events while the user thinks. A tool still in flight is the
-    same: silence is expected. Neither case is an abort.
+    same: silence is expected. Compaction is also a wait: summarizing a
+    full context can take minutes with no chat tokens. None of those
+    cases is an abort.
     """
     from autonomous.services.agent.slot import (
         _LAST_PROGRESS,
@@ -228,6 +245,8 @@ def stall_watch_should_abort(
     if settled.is_set() or not run_in_progress(bot):
         return False
     if int(tools_in_flight or 0) > 0:
+        return False
+    if compacting or _compaction_card_running(bot, home=home):
         return False
     try:
         from autonomous.services.agent.waits import has_pending_human_wait
@@ -256,29 +275,39 @@ def _schedule_post_tools_stall_watch(
     """If the runtime goes silent after tools, abort so the worker can idle."""
 
     def _watch() -> None:
-        if settled.wait(timeout=_POST_TOOLS_STALL_SEC):
-            return
-        try:
-            in_flight = 0
-            if ctx is not None:
-                in_flight = int(ctx.get("tools_in_flight") or 0)
-            if not stall_watch_should_abort(
-                bot, settled, tools_in_flight=in_flight, home=home
-            ):
-                return
-            log.warning(
-                "Runtime silent for %.0fs after tools for bot=%s — aborting stalled run",
-                _POST_TOOLS_STALL_SEC,
-                bot,
-            )
+        # Keep watching: a skip (human card, compact, tool still running)
+        # is not the end of the turn. A one-shot check used to abort a
+        # long summarize, then leave the bot idle after the card said done.
+        while not settled.wait(timeout=_POST_TOOLS_STALL_SEC):
             try:
-                MANAGER.abort(bot)
+                in_flight = 0
+                compacting = False
+                if ctx is not None:
+                    in_flight = int(ctx.get("tools_in_flight") or 0)
+                    compacting = bool(ctx.get("compacting"))
+                if not stall_watch_should_abort(
+                    bot,
+                    settled,
+                    tools_in_flight=in_flight,
+                    compacting=compacting,
+                    home=home,
+                ):
+                    continue
+                log.warning(
+                    "Runtime silent for %.0fs after tools for bot=%s — aborting stalled run",
+                    _POST_TOOLS_STALL_SEC,
+                    bot,
+                )
+                try:
+                    MANAGER.abort(bot)
+                except Exception:
+                    log.exception("stall abort failed for %s", bot)
+                if not settled.is_set():
+                    settled.set()
+                return
             except Exception:
-                log.exception("stall abort failed for %s", bot)
-            if not settled.is_set():
-                settled.set()
-        except Exception:
-            log.exception("post-tools stall watch failed for %s", bot)
+                log.exception("post-tools stall watch failed for %s", bot)
+                return
 
     threading.Thread(
         target=_watch, name=f"run-stall-{bot}", daemon=True
@@ -446,7 +475,10 @@ class RunSession:
         text, meta = notice
         status = meta.get("status")
         if status == "running":
+            self.ctx["compacting"] = True
             self.close_assistant()
+        else:
+            self.ctx["compacting"] = False
         msg_id = self.ctx.get("compaction_msg_id")
         try:
             if not msg_id:

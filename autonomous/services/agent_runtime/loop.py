@@ -428,6 +428,12 @@ class AgentRuntime:
                 # Compaction must finish even if the turn is soft-aborted
                 # (queued composer message, Stop after the fact). Context is
                 # already full — cancelling the summary leaves the session stuck.
+                try:
+                    from autonomous.services.agent.slot import touch_run_progress
+
+                    touch_run_progress(self.bot)
+                except Exception:
+                    pass
                 comp = llm_mod.stream_chat(
                     endpoint,
                     [

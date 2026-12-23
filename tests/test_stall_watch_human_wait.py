@@ -61,6 +61,39 @@ def test_stall_watch_skips_tool_in_flight(home):
         clear_active_run("toolbot")
 
 
+def test_stall_watch_skips_running_compaction(home):
+    from autonomous.services import chat as chat_svc
+
+    bots_svc.create_bot("compactbot", home=home, model="test/m")
+    chat_svc.create_message(
+        "compactbot",
+        "L'agent résume la conversation…",
+        role="system",
+        meta={"kind": "compaction", "status": "running", "reason": "threshold"},
+        home=home,
+    )
+    settled = _mark_live("compactbot")
+    try:
+        assert (
+            stall_watch_should_abort(
+                "compactbot", settled, tools_in_flight=0, home=home
+            )
+            is False
+        )
+        assert (
+            stall_watch_should_abort(
+                "compactbot",
+                settled,
+                tools_in_flight=0,
+                compacting=True,
+                home=home,
+            )
+            is False
+        )
+    finally:
+        clear_active_run("compactbot")
+
+
 def test_stall_watch_aborts_true_silence_after_tools(home):
     bots_svc.create_bot("stallbot", home=home, model="test/m")
     settled = _mark_live("stallbot")

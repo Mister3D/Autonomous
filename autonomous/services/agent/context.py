@@ -71,6 +71,7 @@ class RunContext:
             "review_due_count": None,
             "compaction_msg_id": None,
             "compaction_fail_count": 0,
+            "compacting": False,
             "llm_turn_ensured": False,
             "guard_resume_task": False,
             "pending_secret_reformulate": False,
