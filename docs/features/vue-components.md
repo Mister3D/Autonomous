@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `frontend/src/{App,main,router,store,sync,api,i18n}.js|vue`, `frontend/src/views/*`, `frontend/src/components/**`  
-**Last updated**: 2026-12-23 (Relancer hidden while a resumed run is live)
+**Last updated**: 2026-12-23 (rail preview skips a bare GUARD:CONTINUE)
 
 ## Why this note exists
 
@@ -34,7 +34,7 @@ Supporting modules (not components, but always nearby): `store.js` (reactive sta
 |-----------|------|
 | `App.vue` | Root: auth gate → `LoginView` or `HubView`; boots locale + events. Hub toasts sit top-right; click dismisses. |
 | `views/LoginView.vue` | Password login / forced password change. |
-| `views/HubView.vue` | App chrome: bot rail, search, stage tabs (discussion / terminal / screen), split, inspector panels, mobile master–detail. Keeps `ScreenPane` mounted off-tab so noVNC stays alive. |
+| `views/HubView.vue` | App chrome: bot rail, search, stage tabs (discussion / terminal / screen), split, inspector panels, mobile master–detail. Rail preview skips a bare `GUARD:CONTINUE` / `GUARD:STOP` and shows the rest (or the previous user-facing line). Keeps `ScreenPane` mounted off-tab so noVNC stays alive. |
 
 ## Stage panes (per bot)
 
@@ -71,7 +71,7 @@ Supporting modules (not components, but always nearby): `store.js` (reactive sta
 | `AgentResumeCard.vue` | Manual Resume fallback after interrupt (rare; server auto-resumes first). | [`pi-agent.md`](./pi-agent.md) |
 | `BotDeleteCard.vue` | Manager household delete checkboxes. | [`household.md`](./household.md) |
 
-The guard-rail line and the Pi compaction line are not separate components. `ChatPane` renders both as centred cards (`meta.kind` `guard` or `compaction`). Compaction detail may show reason, optional « N passes » when chunked, and token counts. LLM turns are always rows inside `ToolGroup`. See [`pi-agent.md`](./pi-agent.md).
+The guard-rail line and the Pi compaction line are not separate components. `ChatPane` renders both as centred cards (`meta.kind` `guard` or `compaction`). After `GUARD:CONTINUE`, any rest text is a normal assistant bubble under the card (the current-step status). Compaction detail may show reason, optional « N passes » when chunked, and token counts. LLM turns are always rows inside `ToolGroup`. See [`pi-agent.md`](./pi-agent.md).
 
 ## Modals / overlays
 

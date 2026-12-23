@@ -395,6 +395,7 @@ import {
   refreshSetup,
   setupReady,
 } from "../store";
+import { chatPreviewText } from "../chatPreview";
 import { ensureMessageLoaded, loadLatestMessages } from "../threadPages";
 import { api } from "../api";
 import { botPath, normalizeTab } from "../router";
@@ -886,11 +887,11 @@ function previewOf(b) {
     const kind = m?.meta?.kind;
     if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
     if (kind === "llm_turn") {
-      const hint = String(m?.meta?.response || m?.content || "").trim();
+      const hint = chatPreviewText(m?.meta?.response || m?.content || "");
       return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
     }
     if (m?.role === "assistant" || m?.role === "user") {
-      return String(m?.content || "").trim().length > 0;
+      return chatPreviewText(m?.content).length > 0;
     }
     return false;
   });
@@ -902,7 +903,7 @@ function previewOf(b) {
   } else {
     raw = state.previews[b.name] || "";
   }
-  return String(raw || "").replace(/\s+/g, " ").trim();
+  return chatPreviewText(raw);
 }
 
 function selectBot(name) {

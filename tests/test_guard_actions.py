@@ -82,6 +82,27 @@ def test_guard_stop_parse():
     assert not _wants_guard_token("still working")
 
 
+def test_guard_continue_asks_for_user_status():
+    from autonomous.services.agent.guard.gate import (
+        _GUARD_CONTINUE_STATUS,
+        _GUARD_CONTINUE_STEER,
+        _GUARD_GATE_RETRY_STEER,
+        _GUARD_GATE_RUN_PROMPT,
+        _GUARD_RESUME_PROMPT,
+    )
+
+    needle = "one or two short sentences"
+    assert needle in _GUARD_CONTINUE_STATUS
+    assert "user's language" in _GUARD_CONTINUE_STATUS
+    assert needle in _GUARD_GATE_RETRY_STEER
+    assert needle in _GUARD_GATE_RUN_PROMPT
+    assert needle in _GUARD_RESUME_PROMPT
+    assert needle in _GUARD_CONTINUE_STEER
+    # Token stays first; STOP is still allowed without a status paragraph.
+    assert "Nothing else before that token" in _GUARD_GATE_RETRY_STEER
+    assert "GUARD:STOP" in _GUARD_GATE_RUN_PROMPT
+
+
 def test_pending_guard_gate_queue():
     _clear_pending_guard_gate("g-gate")
     _queue_pending_guard_gate("g-gate", count=100, limit=1000, review_every=100)

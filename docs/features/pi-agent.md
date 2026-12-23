@@ -2,8 +2,8 @@
 
 **Status**: in place. The engine is the built-in runtime — see [agent-runtime.md](./agent-runtime.md). This note keeps the thread / guard / queue behaviour. Pi is not spawned.  
 **Key files**: `autonomous/services/agent_runtime/`, `autonomous/services/agent/`, `autonomous/services/{pi_rpc,pi_status,chat,bots,terminal}.py`, `frontend/src/components/{SettingsMenu,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-23 (stall watch skips compaction)  
-**Previously updated**: 2026-12-23 (Relancer hidden while a resumed run is live)
+**Last updated**: 2026-12-23 (guard CONTINUE asks for a user status line)  
+**Previously updated**: 2026-12-23 (stall watch skips compaction)
 
 ## User behaviour
 
@@ -45,7 +45,7 @@
 - **Actions** guard-rail (Settings, saved as soon as the field changes — no button), counter **since the last `user` message** (user, webhook or cron) — **not** the whole conversation, and **not** reset by a desk/vault resume:
   - `guard.review_every` (**250** default, `0` = off): **blocking** Pi steer → the agent must answer `GUARD:CONTINUE` or `GUARD:STOP` before any further tools;
   - `guard.max_actions` (**1000** default): hard stop + system message.
-  - **UI** (`ChatPane.vue`): the review system message (`meta.kind=guard`, `review`) and the assistant reply `GUARD:CONTINUE` / `GUARD:STOP` are rendered as a **bordered centred card**, same width as tool groups: "🧭 Garde-fou : revue à N actions démarrée" / "on continue !" / "l’agent s’arrête". Text after the token stays a normal bubble; the partial token during streaming is hidden. Mid-run `run_text` folding must **not** swallow these tokens into a tool row.
+  - **UI** (`ChatPane.vue`): the review system message (`meta.kind=guard`, `review`) and the assistant reply `GUARD:CONTINUE` / `GUARD:STOP` are rendered as a **bordered centred card**, same width as tool groups: "🧭 Garde-fou : revue à N actions démarrée" / "on continue !" / "l’agent s’arrête". Text after the token stays a normal bubble; the partial token during streaming is hidden. Mid-run `run_text` folding must **not** swallow these tokens into a tool row. After CONTINUE the review steer asks for one or two short sentences in the user's language about the current step — that rest is the bubble under the card. A bare `GUARD:CONTINUE` with no rest leaves only the card, so the rail preview skips the token and shows the previous user-facing line (or the rest when present).
   - **Gate**: after the review milestone, further tools are blocked until `GUARD:CONTINUE` / `STOP`. The gate opens as soon as `GUARD:CONTINUE` streams (same-turn tools are allowed and clear the resume flag). If CONTINUE is accepted and the turn settles with no further tools, settle kicks a **task resume** run (so the bot does not stay idle after a mid-batch abort). Resume text states that queued tools aborted by the gate **did not run**, and may point at the last successful shell command when known. `GUARD:STOP` is honoured as written (no host rewrite). After a mid-batch gate abort + resume, the same `review_every` milestone must **not** re-open if that review card is already in chat (otherwise the review loops forever). If `review_every` is crossed **mid-lot** (parallel or sequential pack), the lot is allowed to finish; the review card + blocking gate open on the **next** tool wave (or on settle) — never when `in_flight` briefly hits 0 while parallel siblings are still starting. Tool-only replies without the token get a silent abort + gate follow-up — **no** “outils bloqués” chat card.
 - After a `stop`, a user message left "queued" is relaunched (immediate drain + delayed retry at 1.5 s / 6 s if the old worker was still holding the slot).
 - `stop_run` also clears the in-memory `_ACTIVE_RUNS` slot (`clear_active_run`). Without that, DB went `idle` while the next `start_run` kept logging « run already in progress » and the chat looked frozen (user bubble only). `start_run` also reclaim a stale slot once when DB status is already `idle`/`waiting`. Deleting a bot clears that slot too (before the row is removed). A recreated slug must not inherit it: the first message would stay `queued` while status is `idle`, and the Relancer bar would sit there because nothing is actually running. A worker that has already lost the slot does not write or drain afterwards. Relancer treats an idle slot as leftover and clears it; a `busy` or `waiting` slot is still a live turn.
@@ -160,4 +160,7 @@ python3 -m pytest tests/test_mid_run_assistant_bubble.py -q
 python3 -m pytest tests/test_compaction_notice.py tests/test_compaction_card_reuse.py tests/test_stall_watch_human_wait.py -q
 # Relancer: busy + abort bubble + a later tool → bar hidden while « En cours… ».
 # Same abort as the last message and status busy → « L’agent semble bloqué ».
+python3 -m pytest tests/test_guard_actions.py -q
+# Guard CONTINUE: the card stays; any rest after the token is a normal bubble.
+# Rail preview must not show a bare GUARD:CONTINUE.
 ```

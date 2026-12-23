@@ -1,6 +1,7 @@
 /** Latest chat page first; older pages only when the reader scrolls up. */
 
 import { api } from "./api";
+import { chatPreviewText } from "./chatPreview";
 import {
   isOptimisticMessageId,
   preferLiveStreamingMessage,
@@ -79,11 +80,11 @@ export async function loadLatestMessages(name) {
       const kind = m?.meta?.kind;
       if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
       if (kind === "llm_turn") {
-        const hint = String(m?.meta?.response || m?.content || "").trim();
+        const hint = chatPreviewText(m?.meta?.response || m?.content || "");
         return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
       }
       if (m?.role === "assistant" || m?.role === "user") {
-        return String(m?.content || "").trim().length > 0;
+        return chatPreviewText(m?.content).length > 0;
       }
       return false;
     });
@@ -92,7 +93,7 @@ export async function loadLatestMessages(name) {
         last?.meta?.kind === "llm_turn"
           ? last.meta.response || last.content || ""
           : last.content || "";
-      state.previews[name] = String(raw).replace(/\s+/g, " ").trim();
+      state.previews[name] = chatPreviewText(raw);
     }
   } catch {
     /* ChatPane stays on what it already has. */

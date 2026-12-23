@@ -236,10 +236,19 @@ def _block_tools_for_guard_gate(
     state["settled"].set()
     del home  # reserved (cards intentionally omitted)
 
+# After CONTINUE the token becomes a centred card; the rest is the only
+# user-facing line until the next mid-run bubble. Ask for that line.
+_GUARD_CONTINUE_STATUS = (
+    "After GUARD:CONTINUE, write one or two short sentences for the user, in "
+    "the user's language, saying what you are doing right now. Do not mention "
+    "the guard token in that text. Then resume tools."
+)
+
 _GUARD_GATE_RETRY_STEER = (
     "GUARD RAIL still open. Do NOT call tools. "
-    "Reply with exactly GUARD:CONTINUE (then resume the task) "
-    "or GUARD:STOP (and stop). Nothing else before that token."
+    "Reply with GUARD:CONTINUE (then a short user-facing status, then resume) "
+    "or GUARD:STOP (and stop). Nothing else before that token. "
+    + _GUARD_CONTINUE_STATUS
 )
 
 _GUARD_GATE_RUN_PROMPT = (
@@ -251,11 +260,13 @@ _GUARD_GATE_RUN_PROMPT = (
     "Reply with exactly one of:\n"
     "GUARD:CONTINUE — you are progressing and will resume the task right after\n"
     "GUARD:STOP — you should stop now\n"
-    "If you choose CONTINUE, put the token first, then immediately emit the next "
-    "required tool calls in that same turn (large sequential batches with "
-    "batch_sequential are fine when arguments are already known). Queued tools "
-    "aborted by this gate DID NOT RUN — resume from the first missing successful "
-    "result; do not skip ahead; do not STOP until the user task is truly done."
+    "Nothing else before that token.\n"
+    "If you choose CONTINUE, put the token first. "
+    + _GUARD_CONTINUE_STATUS
+    + " Large sequential batches with batch_sequential are fine when arguments "
+    "are already known. Queued tools aborted by this gate DID NOT RUN — resume "
+    "from the first missing successful result; do not skip ahead; do not STOP "
+    "until the user task is truly done."
 )
 
 def _steer_progress_review(
@@ -279,9 +290,10 @@ def _steer_progress_review(
         "Reply with exactly one of:\n"
         "GUARD:CONTINUE — still progressing; then take the next useful step\n"
         "GUARD:STOP — stop now, no more tools\n"
-        "Nothing else before that token. After CONTINUE, resume tools in the "
-        "same turn when you can (sequential batches OK if args are known; size "
-        "packs to the next review boundary)."
+        "Nothing else before that token. "
+        + _GUARD_CONTINUE_STATUS
+        + " Resume tools in the same turn when you can (sequential batches OK "
+        "if args are known; size packs to the next review boundary)."
     )
     try:
         chat_svc.create_message(
@@ -310,12 +322,18 @@ def _steer_progress_review(
 _GUARD_RESUME_PROMPT = (
     "GUARD:CONTINUE accepted. Tools aborted by the gate DID NOT RUN. Resume "
     "from the first step without a successful result; do not invent completed "
-    "work. Prefer large batch_sequential packs sized to the next review."
+    "work. Prefer large batch_sequential packs sized to the next review. "
+    "If the CONTINUE reply had no user-facing status, write one or two short "
+    "sentences in the user's language about the current step before the next "
+    "tools."
 )
 
 _GUARD_CONTINUE_STEER = (
     "CONTINUE accepted. Gate-aborted tools DID NOT RUN — resume from the first "
-    "missing successful result; batch_sequential OK up to the next review."
+    "missing successful result; batch_sequential OK up to the next review. "
+    "If you have not already told the user what you are doing, write one or "
+    "two short sentences in the user's language about the current step before "
+    "the next tools."
 )
 
 # bot → last successful shell command string (survives mid-batch gate abort).
