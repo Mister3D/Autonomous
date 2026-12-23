@@ -7,6 +7,10 @@ import threading
 from autonomous.services import bots as bots_svc
 from autonomous.services.agent_runtime.catalog import load_catalogue
 from autonomous.services.agent_runtime.llm import Completion
+from autonomous.services.agent_runtime.goal_check import (
+    GOAL_CHECK_MARK,
+    parse_goal_verdict,
+)
 from autonomous.services.agent_runtime.loop import AgentRuntime, merge_steers
 from autonomous.services.agent_runtime.tools import ToolRunner, known_tool_names
 from autonomous.services.agent_runtime.vision import (
@@ -106,9 +110,18 @@ def test_turn_streams_tools_and_settles_without_pi(home, monkeypatch):
     calls = {"n": 0}
 
     def fake_stream(endpoint, messages, tools, **kwargs):
-        del endpoint, messages, tools
+        del endpoint, tools
         calls["n"] += 1
         on_text = kwargs.get("on_text")
+        last = messages[-1] if messages else {}
+        if GOAL_CHECK_MARK in str(last.get("content") or ""):
+            return Completion(
+                text="YES",
+                stop_reason="stop",
+                prompt_tokens=2,
+                completion_tokens=1,
+                model="demo",
+            )
         if calls["n"] == 1:
             if on_text:
                 on_text("Bonjour")
@@ -160,7 +173,7 @@ def test_turn_streams_tools_and_settles_without_pi(home, monkeypatch):
     assert "tool_execution_start" in kinds
     assert "tool_execution_end" in kinds
     assert kinds[-1] == "agent_settled"
-    assert calls["n"] == 2
+    assert calls["n"] == 3
     blob = " ".join(
         str((e.get("assistantMessageEvent") or {}).get("delta") or "")
         for e in events
@@ -246,6 +259,15 @@ def test_steers_merge_into_one_user_message_before_complete(home, monkeypatch):
 
     def fake_stream(endpoint, messages, tools, **kwargs):
         del endpoint, tools, kwargs
+        last = messages[-1] if messages else {}
+        if GOAL_CHECK_MARK in str(last.get("content") or ""):
+            return Completion(
+                text="YES",
+                stop_reason="stop",
+                prompt_tokens=1,
+                completion_tokens=1,
+                model="demo",
+            )
         seen.append(list(messages))
         return Completion(
             text="ok",
@@ -300,3 +322,89 @@ def test_steers_merge_into_one_user_message_before_complete(home, monkeypatch):
     assert len(users) == 2
     assert "captured a desktop screenshot" in str(users[1].get("content") or "")
     assert "screen reading" in str(users[1].get("content") or "")
+
+
+def test_parse_goal_verdict_yes_no_only():
+    assert parse_goal_verdict("YES") is True
+    assert parse_goal_verdict("oui") is True
+    assert parse_goal_verdict("NO") is False
+    assert parse_goal_verdict("Non.") is False
+    assert parse_goal_verdict("Answer: NO") is False
+    assert parse_goal_verdict("maybe later") is None
+    assert parse_goal_verdict("") is None
+
+
+def test_goal_check_no_continues_the_same_turn(home, monkeypatch):
+    bots_svc.create_bot("goalbot", home=home)
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.resolve_endpoint",
+        lambda ref: _Endpoint(),
+    )
+    calls = {"n": 0, "checks": 0}
+
+    def fake_stream(endpoint, messages, tools, **kwargs):
+        del endpoint, tools, kwargs
+        calls["n"] += 1
+        last = messages[-1] if messages else {}
+        last_text = str(last.get("content") or "")
+        if GOAL_CHECK_MARK in last_text:
+            calls["checks"] += 1
+            verdict = "NO" if calls["checks"] == 1 else "YES"
+            return Completion(
+                text=verdict,
+                stop_reason="stop",
+                prompt_tokens=2,
+                completion_tokens=1,
+                model="demo",
+            )
+        if "objective is not finished" in last_text:
+            return Completion(
+                text="Voici la liste complète.",
+                stop_reason="stop",
+                prompt_tokens=4,
+                completion_tokens=3,
+                model="demo",
+            )
+        return Completion(
+            text="Je commence.",
+            stop_reason="stop",
+            prompt_tokens=3,
+            completion_tokens=2,
+            model="demo",
+        )
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.llm_mod.stream_chat",
+        fake_stream,
+    )
+    events: list[dict] = []
+    settled = threading.Event()
+
+    def emit(record: dict) -> None:
+        events.append(record)
+        if record.get("type") == "agent_settled":
+            settled.set()
+
+    runtime = AgentRuntime(
+        "goalbot",
+        session_id="sess-goal",
+        model="local/demo",
+        home=home,
+        emit=emit,
+    )
+    ack = runtime.handle("prompt", {"message": "liste les fichiers"})
+    assert ack["success"] is True
+    assert settled.wait(8), [e.get("type") for e in events]
+    texts = []
+    for event in events:
+        if event.get("type") != "message_end":
+            continue
+        content = (event.get("message") or {}).get("content") or []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                texts.append(str(block.get("text") or ""))
+    assert "Je commence." in texts
+    assert "Voici la liste complète." in texts
+    assert "YES" not in texts and "NO" not in texts
+    assert calls["checks"] == 2
+    assert runtime.busy is False

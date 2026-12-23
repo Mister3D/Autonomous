@@ -21,6 +21,13 @@ from autonomous.services.agent_runtime.vision import (
     vision_cap,
 )
 from autonomous.services.agent_runtime import llm as llm_mod
+from autonomous.services.agent_runtime.goal_check import (
+    GOAL_CHECK_PROMPT,
+    GOAL_CONTINUE_STEER,
+    MAX_GOAL_CONTINUES,
+    is_guard_token_reply,
+    parse_goal_verdict,
+)
 
 log = logging.getLogger("autonomous.agent_runtime")
 
@@ -186,6 +193,7 @@ class AgentRuntime:
         self._turn: threading.Thread | None = None
         self.store = SessionStore(bot, session_id, home=home)
         self._closed = False
+        self._goal_continues = 0
 
     @property
     def busy(self) -> bool:
@@ -290,6 +298,7 @@ class AgentRuntime:
 
     def _run_turn(self, message: str, images: Any) -> None:
         aborted = False
+        self._goal_continues = 0
         try:
             self._freeze_system()
             self.store.append(self._user_message(message, images))
@@ -311,6 +320,11 @@ class AgentRuntime:
                 if comp.stop_reason == "error" and not comp.tool_calls:
                     break
                 if not comp.tool_calls:
+                    if self._goal_says_continue(comp):
+                        self.store.append(
+                            {"role": "user", "content": GOAL_CONTINUE_STEER}
+                        )
+                        continue
                     break
                 self._run_tools(comp.tool_calls)
                 if self.abort_event.is_set():
@@ -528,6 +542,102 @@ class AgentRuntime:
                 }
             )
         return comp
+
+    def _goal_says_continue(self, comp: Any) -> bool:
+        """Ask YES/NO whether the user objective is done. NO → keep the turn."""
+        if self.abort_event.is_set() or self._closed:
+            return False
+        if self._goal_continues >= MAX_GOAL_CONTINUES:
+            return False
+        if is_guard_token_reply(getattr(comp, "text", "") or ""):
+            return False
+        if self._goal_check_blocked():
+            return False
+        verdict = self._ask_goal_verdict()
+        if self.abort_event.is_set() or self._closed:
+            return False
+        if verdict is False:
+            self._goal_continues += 1
+            log.info(
+                "goal check NO for %s — continue %s/%s",
+                self.bot,
+                self._goal_continues,
+                MAX_GOAL_CONTINUES,
+            )
+            return True
+        return False
+
+    def _goal_check_blocked(self) -> bool:
+        try:
+            from autonomous.services.agent.waits import has_pending_human_wait
+
+            if has_pending_human_wait(self.bot, home=self.home):
+                return True
+        except Exception:
+            log.exception("goal check wait lookup failed for %s", self.bot)
+        try:
+            from autonomous.services import run_budgets as budget_svc
+
+            if budget_svc.pending_card(self.bot, home=self.home):
+                return True
+        except Exception:
+            log.exception("goal check budget lookup failed for %s", self.bot)
+        return False
+
+    def _ask_goal_verdict(self) -> bool | None:
+        """Hidden YES/NO call. Fail open (None) on transport or parse errors."""
+        try:
+            endpoint = resolve_endpoint(self.model)
+        except Exception:
+            return None
+        from autonomous.services import chat_attachments as attach_svc
+
+        cap = vision_cap(
+            self.bot,
+            home=self.home,
+            fallback=attach_svc.max_images_per_prompt(
+                home=self.home, bot=self.bot, model_ref=self.model
+            ),
+        )
+        messages = cap_tool_results(cap_messages(self._provider_messages(), cap))
+        messages.append({"role": "user", "content": GOAL_CHECK_PROMPT})
+        payload = {
+            "model": endpoint.model_id,
+            "messages": messages,
+            "max_tokens": 32,
+        }
+        lease_id = self._acquire_gate(endpoint, payload)
+        try:
+            check = llm_mod.stream_chat(
+                endpoint,
+                messages,
+                None,
+                thinking="off",
+                abort=self.abort_event,
+                on_text=None,
+                max_tokens=32,
+            )
+        except Exception:
+            log.exception("goal check failed for %s", self.bot)
+            return None
+        finally:
+            self._release_gate(lease_id)
+        try:
+            from autonomous.services import bots as bots_svc
+
+            bots_svc.add_token_usage(
+                self.bot,
+                int(check.prompt_tokens or 0),
+                int(check.completion_tokens or 0),
+                home=self.home,
+            )
+        except Exception:
+            log.exception("goal check token usage failed for %s", self.bot)
+        if check.stop_reason == "aborted" or self.abort_event.is_set():
+            return None
+        if check.error and not (check.text or "").strip():
+            return None
+        return parse_goal_verdict(check.text)
 
     def _trace(self, payload: dict[str, Any]) -> None:
         try:

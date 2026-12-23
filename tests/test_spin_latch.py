@@ -170,6 +170,9 @@ def test_latched_vision_is_refused_before_execute(home, monkeypatch):
     def fake_stream(endpoint, messages, tools, **kwargs):
         del endpoint, tools
         seen.append(messages)
+        last = messages[-1] if messages else {}
+        if "GOAL CHECK" in str((last or {}).get("content") or ""):
+            return Completion(text="YES", stop_reason="stop", model="demo")
         if len(seen) == 1:
             return Completion(
                 text="",

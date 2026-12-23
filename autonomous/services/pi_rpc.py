@@ -244,6 +244,11 @@ class PiRpcSession:
         runtime = self._runtime
         return bool(self._alive and runtime is not None and not getattr(runtime, "_closed", False))
 
+    @property
+    def busy(self) -> bool:
+        runtime = self._runtime
+        return bool(runtime is not None and getattr(runtime, "busy", False))
+
     def start(self) -> None:
         with self._lock:
             if self.alive:

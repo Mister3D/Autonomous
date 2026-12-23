@@ -1247,18 +1247,36 @@ class RunSession:
                     )
 
                 def _settle_nudge() -> None:
-                    if self.ctx["settled"].wait(timeout=20.0):
+                    # A terminal bubble can land while the runtime is still
+                    # busy (goal check, then a continued turn). Only treat
+                    # silence as a hang once the session is idle.
+                    idle_s = 0.0
+                    while not self.ctx["settled"].wait(timeout=1.0):
+                        busy = False
+                        try:
+                            sess = MANAGER.get(self.bot)
+                            busy = bool(sess is not None and sess.busy)
+                        except Exception:
+                            busy = False
+                        if busy:
+                            idle_s = 0.0
+                            continue
+                        idle_s += 1.0
+                        if idle_s < 20.0:
+                            continue
+                        log.warning(
+                            "no agent_settled after terminal reply for bot=%s — aborting",
+                            self.bot,
+                        )
+                        try:
+                            MANAGER.abort(self.bot)
+                        except Exception:
+                            log.exception(
+                                "terminal settle abort failed for %s", self.bot
+                            )
+                        if not self.ctx["settled"].is_set():
+                            self.ctx["settled"].set()
                         return
-                    log.warning(
-                        "no agent_settled after terminal reply for bot=%s — aborting",
-                        self.bot,
-                    )
-                    try:
-                        MANAGER.abort(self.bot)
-                    except Exception:
-                        log.exception("terminal settle abort failed for %s", self.bot)
-                    if not self.ctx["settled"].is_set():
-                        self.ctx["settled"].set()
 
                 threading.Thread(
                     target=_settle_nudge,
