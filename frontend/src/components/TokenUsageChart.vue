@@ -55,107 +55,129 @@
       </div>
     </template>
     <template v-else>
-      <ul
-        v-if="series.length"
-        class="token-usage-legend"
-        :aria-label="t('settings.tokensLegend')"
-      >
-        <li v-for="s in series" :key="s.bot" class="token-usage-legend-item">
-          <BotAvatar class="token-usage-legend-av" :bot="legendBot(s)" size="sm" />
-          <span class="token-usage-legend-name" :style="{ color: lineColor(s) }">
-            {{ s.label }}
-          </span>
-        </li>
-      </ul>
+      <section class="token-usage-card">
+        <div class="token-usage-hero">
+          <p class="token-usage-hero-value">{{ formatTokens(windowTotal) }}</p>
+          <p class="token-usage-hero-sub">{{ rangeLabel }}</p>
+        </div>
 
-      <div
-        ref="scrollEl"
-        class="token-usage-scroll"
-        @scroll="onScroll"
-      >
         <div
-          class="token-usage-canvas"
-          :style="{ width: canvasWidth + 'px' }"
+          v-if="ranked.length"
+          class="token-usage-share"
+          role="img"
+          :aria-label="t('settings.tokensShare')"
+        >
+          <span
+            v-for="s in ranked"
+            :key="'bar' + s.bot"
+            class="token-usage-share-seg"
+            :style="{ width: sharePct(s.period) + '%', background: lineColor(s) }"
+            :title="`${s.label} · ${formatShare(s.period)}`"
+          />
+        </div>
+
+        <ul
+          v-if="ranked.length"
+          class="token-usage-legend"
+          :aria-label="t('settings.tokensLegend')"
+        >
+          <li v-for="s in ranked" :key="s.bot" class="token-usage-legend-item">
+            <span class="token-usage-dot" :style="{ background: lineColor(s) }" />
+            <span class="token-usage-legend-copy">
+              <span class="token-usage-legend-name">{{ s.label }}</span>
+              <span class="token-usage-legend-pct">{{ formatShare(s.period) }}</span>
+            </span>
+          </li>
+        </ul>
+
+        <div
+          ref="plotEl"
+          class="token-usage-plot"
           @mousemove="onMove"
           @mouseleave="hover = null"
         >
           <svg
             class="token-usage-svg"
-            :viewBox="`0 0 ${canvasWidth} ${chartH}`"
-            preserveAspectRatio="none"
-            :width="canvasWidth"
-            :height="chartH"
+            :viewBox="`0 0 ${plotW} ${plotH}`"
+            :width="plotW"
+            :height="plotH"
+            preserveAspectRatio="xMidYMid meet"
           >
             <line
-              v-for="(gy, i) in gridYs"
-              :key="'g' + i"
+              v-for="tick in yTicks"
+              :key="'g' + tick.v"
               class="token-usage-grid"
               :x1="pad.l"
-              :x2="canvasWidth - pad.r"
-              :y1="gy"
-              :y2="gy"
+              :x2="plotW - pad.r"
+              :y1="tick.y"
+              :y2="tick.y"
             />
             <path
-              v-for="s in series"
-              :key="s.bot"
-              class="token-usage-line"
-              :d="pathFor(s)"
+              v-for="band in bands"
+              :key="'a' + band.bot"
+              class="token-usage-area"
+              :d="band.area"
+              :fill="band.color"
+            />
+            <path
+              v-for="band in bands"
+              :key="'l' + band.bot"
+              class="token-usage-ridge"
+              :d="band.ridge"
               fill="none"
-              :stroke="lineColor(s)"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              vector-effect="non-scaling-stroke"
+              :stroke="band.color"
             />
-            <circle
-              v-for="s in series"
-              :key="'end' + s.bot"
-              :cx="xAt(nDays - 1)"
-              :cy="yAt(s.cumulative[nDays - 1] || 0)"
-              r="4.5"
-              :fill="lineColor(s)"
-            />
-            <g v-if="hover && maxCumulative">
+            <g v-if="hover && windowTotal">
               <line
                 class="token-usage-guide"
                 :x1="xAt(hover.index)"
                 :x2="xAt(hover.index)"
                 :y1="pad.t"
-                :y2="chartH - pad.b"
-              />
-              <circle
-                v-for="s in series"
-                :key="'d' + s.bot"
-                :cx="xAt(hover.index)"
-                :cy="yAt(s.cumulative[hover.index] || 0)"
-                r="4"
-                :fill="lineColor(s)"
+                :y2="plotH - pad.b"
               />
             </g>
+            <text
+              v-for="tick in yTicks"
+              :key="'yl' + tick.v"
+              class="token-usage-axis"
+              :x="pad.l - 8"
+              :y="tick.y + 3"
+              text-anchor="end"
+            >
+              {{ formatTokens(tick.v) }}
+            </text>
+            <text
+              v-for="tick in xTicks"
+              :key="'xl' + tick.i"
+              class="token-usage-axis"
+              :x="tick.x"
+              :y="plotH - 8"
+              :text-anchor="tick.anchor"
+            >
+              {{ tick.label }}
+            </text>
           </svg>
           <div
-            v-if="hover && maxCumulative"
+            v-if="hover && windowTotal"
             class="token-usage-tip"
             :style="tipStyle"
           >
-            <strong>{{ hover.day }}</strong>
+            <strong>{{ formatNavDate(hover.day) }}</strong>
             <ul>
-              <li v-for="s in series" :key="'t' + s.bot">
-                <span :style="{ color: lineColor(s) }">{{ s.label }}</span>
-                <em>{{ formatTokens(s.cumulative[hover.index] || 0) }}</em>
+              <li v-for="row in hoverRows" :key="'t' + row.bot">
+                <span>
+                  <i :style="{ background: row.color }" />
+                  {{ row.label }}
+                </span>
+                <em>{{ formatExact(row.amount) }}</em>
               </li>
             </ul>
           </div>
-          <div class="token-usage-yaxis">
-            <span>{{ maxCumulative ? formatTokens(yMax) : "0" }}</span>
-            <span>0</span>
-          </div>
-          <p v-if="!maxCumulative" class="token-usage-empty-overlay">
+          <p v-if="!windowTotal" class="token-usage-empty-overlay">
             {{ t("settings.tokensEmpty") }}
           </p>
         </div>
-      </div>
-      <p class="token-usage-range hint">{{ rangeLabel }}</p>
+      </section>
     </template>
   </div>
 </template>
@@ -169,8 +191,7 @@ import { avatarColor } from "../avatarColor";
 import BotAvatar from "./BotAvatar.vue";
 
 const WINDOW_DAYS = 30;
-const PX_PER_DAY = 28;
-const pad = { t: 16, r: 12, b: 28, l: 8 };
+const pad = { t: 18, r: 28, b: 28, l: 48 };
 
 const { t, locale } = useI18n();
 const NARROW_MQ = "(max-width: 760px)";
@@ -180,9 +201,9 @@ const loading = ref(true);
 const error = ref("");
 const days = ref([]);
 const series = ref([]);
-const maxCumulative = ref(0);
-const scrollEl = ref(null);
-const chartH = ref(420);
+const plotEl = ref(null);
+const plotW = ref(640);
+const plotH = ref(280);
 const hover = ref(null);
 let ro = null;
 let narrowMq = null;
@@ -217,33 +238,101 @@ function shiftDay(delta) {
   dayIndex.value = next;
 }
 
-const yMax = computed(() => Math.max(1, Number(maxCumulative.value) || 0));
-const nDays = computed(() => days.value.length || 1);
-const canvasWidth = computed(() =>
-  Math.max(nDays.value * PX_PER_DAY, WINDOW_DAYS * PX_PER_DAY) + pad.l + pad.r,
+const windowStart = computed(() => Math.max(0, days.value.length - WINDOW_DAYS));
+const viewDays = computed(() => days.value.slice(windowStart.value));
+const nDays = computed(() => viewDays.value.length || 1);
+
+function dailyAt(s, i) {
+  return Number((s.daily || [])[windowStart.value + i]) || 0;
+}
+
+const ranked = computed(() =>
+  series.value
+    .map((s) => {
+      let period = 0;
+      for (let i = 0; i < viewDays.value.length; i++) period += dailyAt(s, i);
+      return { ...s, period };
+    })
+    .filter((s) => s.period > 0)
+    .sort((a, b) => b.period - a.period || String(a.label).localeCompare(String(b.label))),
 );
 
-const gridYs = computed(() => {
-  const steps = 4;
+const windowTotal = computed(() => ranked.value.reduce((n, s) => n + s.period, 0));
+
+const dayTotals = computed(() => {
   const out = [];
-  for (let i = 0; i <= steps; i++) {
-    const v = (yMax.value * i) / steps;
-    out.push(yAt(v));
+  for (let i = 0; i < viewDays.value.length; i++) {
+    let sum = 0;
+    for (const s of ranked.value) sum += dailyAt(s, i);
+    out.push(sum);
   }
   return out;
 });
 
+const yMax = computed(() => Math.max(1, ...dayTotals.value, 0));
+
+const yTicks = computed(() => {
+  const steps = 4;
+  const out = [];
+  for (let i = 0; i <= steps; i++) {
+    const v = (yMax.value * i) / steps;
+    out.push({ v, y: yAt(v) });
+  }
+  return out;
+});
+
+const xTicks = computed(() => {
+  const n = viewDays.value.length;
+  if (!n) return [];
+  const count = Math.min(7, n);
+  const out = [];
+  for (let k = 0; k < count; k++) {
+    const i = count === 1 ? 0 : Math.round((k * (n - 1)) / (count - 1));
+    if (out.some((t) => t.i === i)) continue;
+    const anchor = i === 0 ? "start" : i === n - 1 ? "end" : "middle";
+    out.push({ i, x: xAt(i), label: formatShortDate(viewDays.value[i]), anchor });
+  }
+  return out;
+});
+
+const bands = computed(() => {
+  const n = viewDays.value.length;
+  if (!n || !ranked.value.length) return [];
+  const baseline = Array(n).fill(0);
+  return ranked.value.map((s) => {
+    const top = baseline.map((b, i) => b + dailyAt(s, i));
+    const area = areaPath(baseline, top);
+    const ridge = ridgePath(top);
+    for (let i = 0; i < n; i++) baseline[i] = top[i];
+    return { bot: s.bot, color: lineColor(s), area, ridge };
+  });
+});
+
 const rangeLabel = computed(() => {
-  if (!days.value.length) return "";
-  const first = days.value[0];
-  const last = days.value[days.value.length - 1];
-  return t("settings.tokensRange", { from: first, to: last });
+  if (!viewDays.value.length) return "";
+  return t("settings.tokensRange", {
+    from: formatShortDate(viewDays.value[0]),
+    to: formatShortDate(viewDays.value[viewDays.value.length - 1]),
+  });
+});
+
+const hoverRows = computed(() => {
+  if (!hover.value) return [];
+  const i = hover.value.index;
+  return ranked.value
+    .map((s) => ({
+      bot: s.bot,
+      label: s.label,
+      color: lineColor(s),
+      amount: dailyAt(s, i),
+    }))
+    .filter((row) => row.amount > 0);
 });
 
 const tipStyle = computed(() => {
-  if (!hover.value || !scrollEl.value) return {};
-  const x = xAt(hover.value.index) - (scrollEl.value.scrollLeft || 0);
-  const left = Math.min(Math.max(x + 12, 8), (scrollEl.value.clientWidth || 200) - 180);
+  if (!hover.value) return {};
+  const x = xAt(hover.value.index);
+  const left = Math.min(Math.max(x + 12, 8), Math.max(8, plotW.value - 188));
   return { left: `${left}px`, top: `${pad.t + 8}px` };
 });
 
@@ -260,28 +349,59 @@ function legendBot(s) {
 function lineColor(s) {
   const i = Math.max(0, Math.min(SWATCHES.length - 1, Number(s.avatar_color) || 0));
   const css = swatchCssAt(i);
-  // Original swatch has no solid hue — fall back to the stable name palette.
   return css || avatarColor(s.bot || s.label);
+}
+
+function sharePct(amount) {
+  if (!windowTotal.value) return 0;
+  return Math.max(0, (Number(amount) / windowTotal.value) * 100);
+}
+
+function formatShare(amount) {
+  const pct = sharePct(amount);
+  const rounded = pct >= 10 ? Math.round(pct) : Math.round(pct * 10) / 10;
+  return t("settings.tokensPct", { pct: rounded });
 }
 
 function xAt(i) {
   const span = Math.max(1, nDays.value - 1);
-  const inner = canvasWidth.value - pad.l - pad.r;
+  const inner = Math.max(1, plotW.value - pad.l - pad.r);
   return pad.l + (i / span) * inner;
 }
 
 function yAt(v) {
-  const inner = chartH.value - pad.t - pad.b;
+  const inner = Math.max(1, plotH.value - pad.t - pad.b);
   const ratio = Math.min(1, Math.max(0, Number(v) / yMax.value));
   return pad.t + inner * (1 - ratio);
 }
 
-function pathFor(s) {
-  const vals = s.cumulative || [];
+function ridgePath(vals) {
   if (!vals.length) return "";
   return vals
     .map((v, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(2)} ${yAt(v).toFixed(2)}`)
     .join(" ");
+}
+
+function areaPath(lo, hi) {
+  if (!hi.length) return "";
+  let d = `M${xAt(0).toFixed(2)} ${yAt(hi[0]).toFixed(2)}`;
+  for (let i = 1; i < hi.length; i++) d += ` L${xAt(i).toFixed(2)} ${yAt(hi[i]).toFixed(2)}`;
+  for (let i = hi.length - 1; i >= 0; i--) d += ` L${xAt(i).toFixed(2)} ${yAt(lo[i]).toFixed(2)}`;
+  return `${d} Z`;
+}
+
+function formatShortDate(iso) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return d.toLocaleDateString(locale.value || undefined, {
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    });
+  } catch {
+    return iso;
+  }
 }
 
 function formatNavDate(iso) {
@@ -312,32 +432,24 @@ function formatTokens(n) {
 }
 
 function onMove(ev) {
-  const el = scrollEl.value;
-  if (!el || !days.value.length) return;
+  const el = plotEl.value;
+  if (!el || !viewDays.value.length) return;
   const rect = el.getBoundingClientRect();
-  const x = ev.clientX - rect.left + el.scrollLeft;
+  const x = ev.clientX - rect.left;
   const span = Math.max(1, nDays.value - 1);
-  const inner = canvasWidth.value - pad.l - pad.r;
+  const inner = Math.max(1, plotW.value - pad.l - pad.r);
   const ratio = Math.min(1, Math.max(0, (x - pad.l) / inner));
   const index = Math.round(ratio * span);
-  hover.value = { index, day: days.value[index] };
+  hover.value = { index, day: viewDays.value[index] };
 }
 
-function onScroll() {
-  /* tip position depends on scrollLeft via tipStyle */
-}
-
-function measureHeight() {
-  const el = scrollEl.value;
+function measurePlot() {
+  const el = plotEl.value;
   if (!el) return;
+  const w = el.clientWidth;
   const h = el.clientHeight;
-  if (h > 80) chartH.value = h;
-}
-
-function scrollToEnd() {
-  const el = scrollEl.value;
-  if (!el) return;
-  el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+  if (w > 40) plotW.value = w;
+  if (h > 80) plotH.value = h;
 }
 
 async function load() {
@@ -347,14 +459,20 @@ async function load() {
     const data = await api.tokenUsageHistory();
     days.value = Array.isArray(data.days) ? data.days : [];
     series.value = Array.isArray(data.series) ? data.series : [];
-    maxCumulative.value = Number(data.max_cumulative) || 0;
   } catch (e) {
     error.value = e.message || String(e);
   } finally {
     loading.value = false;
     await nextTick();
-    measureHeight();
-    scrollToEnd();
+    measurePlot();
+  }
+}
+
+function bindPlotObserver() {
+  if (ro) ro.disconnect();
+  if (typeof ResizeObserver !== "undefined" && plotEl.value) {
+    ro = new ResizeObserver(() => measurePlot());
+    ro.observe(plotEl.value);
   }
 }
 
@@ -366,26 +484,15 @@ onMounted(async () => {
   }
   await load();
   await nextTick();
-  measureHeight();
-  scrollToEnd();
-  if (typeof ResizeObserver !== "undefined" && scrollEl.value) {
-    ro = new ResizeObserver(() => {
-      measureHeight();
-    });
-    ro.observe(scrollEl.value);
-  }
+  measurePlot();
+  bindPlotObserver();
 });
 
 watch(narrow, async (isNarrow) => {
   if (isNarrow) return;
   await nextTick();
-  measureHeight();
-  scrollToEnd();
-  if (ro) ro.disconnect();
-  if (typeof ResizeObserver !== "undefined" && scrollEl.value) {
-    ro = new ResizeObserver(() => measureHeight());
-    ro.observe(scrollEl.value);
-  }
+  measurePlot();
+  bindPlotObserver();
 });
 
 onUnmounted(() => {
@@ -398,11 +505,13 @@ onUnmounted(() => {
 .token-usage {
   height: 100%;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
   padding: 0 1.5rem 0.85rem 0;
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 @media (max-width: 760px) {
@@ -424,9 +533,141 @@ onUnmounted(() => {
   letter-spacing: -0.02em;
 }
 
-.token-usage-head .hint,
-.token-usage-range {
+.token-usage-head .hint {
   margin: 0.2rem 0 0;
+}
+
+.token-usage-card {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem 1.1rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+.token-usage-hero-value {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.token-usage-hero-sub {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.token-usage-share {
+  display: flex;
+  width: 100%;
+  height: 0.55rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-soft);
+}
+
+.token-usage-share-seg {
+  display: block;
+  height: 100%;
+  min-width: 0;
+}
+
+.token-usage-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem 0.85rem;
+}
+
+.token-usage-legend-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.token-usage-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: 0.28rem;
+  border-radius: 999px;
+  flex: none;
+}
+
+.token-usage-legend-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.05rem;
+}
+
+.token-usage-legend-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.token-usage-legend-pct {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.token-usage-plot {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.token-usage-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.token-usage-grid {
+  stroke: color-mix(in srgb, var(--line) 90%, transparent);
+  stroke-width: 1;
+}
+
+.token-usage-area {
+  opacity: 0.42;
+}
+
+.token-usage-ridge {
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.token-usage-guide {
+  stroke: color-mix(in srgb, #1c1c1e 28%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.token-usage-axis {
+  fill: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .token-usage-daynav {
@@ -544,6 +785,16 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.token-usage-legend-av {
+  width: 22px !important;
+  height: 22px !important;
+  flex: none;
+}
+
+.token-usage-legend-av :deep(svg.avatar-svg) {
+  width: 22px !important;
+  height: 22px !important;
+}
 
 .token-usage-empty {
   flex: 1;
@@ -564,97 +815,6 @@ onUnmounted(() => {
   color: #6b6b70;
   font-size: 0.92rem;
   pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, #fff 35%, transparent),
-    color-mix(in srgb, #fff 55%, transparent)
-  );
-}
-
-.token-usage-legend {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem 1rem;
-  align-items: center;
-}
-
-.token-usage-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.token-usage-legend-av {
-  width: 22px !important;
-  height: 22px !important;
-  flex: none;
-}
-
-.token-usage-legend-av :deep(svg.avatar-svg) {
-  width: 22px !important;
-  height: 22px !important;
-}
-
-.token-usage-legend-name {
-  font-size: 0.78rem;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 9rem;
-}
-
-.token-usage-scroll {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  border-radius: 14px;
-  background: color-mix(in srgb, #fff 70%, var(--bg-sidebar));
-  border: 1px solid var(--line);
-}
-
-.token-usage-canvas {
-  position: relative;
-  height: 100%;
-  min-height: 280px;
-}
-
-.token-usage-svg {
-  display: block;
-  height: 100%;
-}
-
-.token-usage-grid {
-  stroke: color-mix(in srgb, var(--line) 80%, transparent);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-
-.token-usage-guide {
-  stroke: color-mix(in srgb, #1c1c1e 35%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 3 4;
-  vector-effect: non-scaling-stroke;
-}
-
-.token-usage-yaxis {
-  position: absolute;
-  left: 0.4rem;
-  top: 0.35rem;
-  bottom: 0.55rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  pointer-events: none;
-  font-size: 0.68rem;
-  color: #8a8a90;
-  font-variant-numeric: tabular-nums;
 }
 
 .token-usage-tip {
@@ -692,9 +852,29 @@ onUnmounted(() => {
   gap: 0.75rem;
 }
 
+.token-usage-tip li span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.token-usage-tip i {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  flex: none;
+}
+
 .token-usage-tip em {
   font-style: normal;
   font-variant-numeric: tabular-nums;
   opacity: 0.92;
+}
+
+@media (max-width: 980px) {
+  .token-usage-legend {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

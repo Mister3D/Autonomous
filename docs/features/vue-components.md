@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `frontend/src/{App,main,router,store,sync,api,i18n}.js|vue`, `frontend/src/views/*`, `frontend/src/components/**`  
-**Last updated**: 2026-12-23 (rail preview skips a bare GUARD:CONTINUE)
+**Last updated**: 2026-12-23 (Consumption chart is stacked daily areas)
 
 ## Why this note exists
 
@@ -89,7 +89,7 @@ The guard-rail line and the Pi compaction line are not separate components. `Cha
 |-----------|------|----------------|
 | `LlmSettings.vue` | Settings → LLM: four cards (default model, providers, models, other models). Model cards include default thinking + per-model parallel / large-request concurrency. | [`llm-settings.md`](./llm-settings.md) |
 | `GroundingSettings.vue` | Settings → grounding / UI-TARS keys. | [`grounding.md`](./grounding.md) |
-| `TokenUsageChart.vue` | Settings → Consumption. Chart on a wide screen; under 760px a day bar and a table of that day’s totals. | [`token-usage.md`](./token-usage.md) |
+| `TokenUsageChart.vue` | Settings → Consumption. Wide screen: 30-day total, share bar, legend, stacked daily areas that stay inside the pane. Under 760px a day bar and a table of that day’s totals. | [`token-usage.md`](./token-usage.md) |
 | `SetupPanel.vue` | First-run checklist + updates + first chat CTA (home). | [`setup.md`](./setup.md), [`updates.md`](./updates.md) |
 | `SetupItem.vue` / `SetupField.vue` | Checklist row / grounding field helpers. | [`setup.md`](./setup.md) |
 | `SecretInput.vue` | Password-style field with show/hide. | — |

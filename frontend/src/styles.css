@@ -767,6 +767,8 @@ a:focus-visible {
 .settings-main.settings-main-flush > .token-usage {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .settings-block {

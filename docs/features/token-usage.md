@@ -4,7 +4,7 @@
 **Key files**:
 - `bots.tokens_in` / `tokens_out`, `bots.add_token_usage`, `agent.message_end`, `ChatPane` (badge + per-call llm_turn cards)
 - `bot_token_usage_daily`, `token_usage_history.py`, `GET /bots/token-usage`, `TokenUsageChart.vue`
-**Last updated**: 2026-11-15 (narrow screens show a table instead of the chart)
+**Last updated**: 2026-12-23 (stacked daily chart stays inside the settings pane)
 
 ## User behaviour
 
@@ -16,13 +16,11 @@
 
 ### Settings → Consumption
 - The nav label is **Consumption** / **Consommation**. The route stays `/settings/tokens`.
-- Full-height line chart: **one series per living bot**, cumulative tokens (in+out) over time.
+- Wide screen: a contained card with the **30-day total**, a stacked share bar, a legend (colour dot, bot name, share of the window), and a **stacked area chart of daily tokens** (in+out) per living bot. The plot width follows the pane — no horizontal scroll, and the SVG must not spill past the card.
 - At `max-width: 760px` the chart is replaced by a borderless table and a day bar (previous / date / next, no calendar icon). The bar uses the Soft UI surfaces (white, `--line`, orange arrows), not a one-off blue. The table lists each bot that used tokens on that day, heaviest first. A day with nothing shows an empty line. The wide chart comes back above 760px.
-- Y scale = max cumulative among bots; X = days (UTC), always at least the last **30 days** (zeros before first use so a single day still draws a curve).
-- Default viewport shows the **last 30 days**; horizontal scroll reveals older history.
-- Endpoint dots stay visible; empty usage still shows the chart frame + hint overlay.
-- Legend: small avatar + bot name coloured like the line (avatar swatch; Original → accent orange).
-- Hover a day → tooltip with cumulative value per bot.
+- Y scale = max **daily** total across bots in the visible window; X = the last **30 days** (UTC). Older history stays in the API payload; the card shows the latest window only.
+- Empty usage still shows the chart frame + hint overlay.
+- Hover a day → tooltip with that day’s tokens per bot.
 - **Clear chat history** does **not** erase the daily history (badge counters still reset).
 - **Delete bot** removes that bot’s daily rows (FK `ON DELETE CASCADE`).
 
@@ -32,7 +30,7 @@
 - Migration `024_token_usage_daily.sql` (`bot_token_usage_daily`).
 - `add_token_usage` → updates `bots` + upserts today’s UTC bucket.
 - `GET /api/v1/bots/token-usage` → `{ days, series[{bot,label,avatar,avatar_color,daily,cumulative}], max_cumulative }`.
-- UI: Settings section `tokens` → `TokenUsageChart.vue` (SVG, no chart library; a table under 760px).
+- UI: Settings section `tokens` → `TokenUsageChart.vue` (SVG stacked areas, no chart library; a table under 760px).
 
 ## Pitfalls
 
@@ -40,11 +38,12 @@
 - Chat badge invisible until a Pi turn has reported usage.
 - History only starts when usage is recorded after migration `024` (no backfill from old counters).
 - Route `/bots/token-usage` must be registered **before** `/bots/<name>` or Flask treats `token-usage` as a bot slug.
+- The wide chart is a stacked daily view of the last 30 days. Do not restore a pixel-per-day canvas that grows past the settings pane.
 
 ## Quick check
 
 ```bash
 pytest tests/test_token_usage.py tests/test_token_usage_history.py -q
 curl -s -H "$H" localhost:8787/api/v1/bots/token-usage | head
-# UI: Settings → Consumption — wide: scroll left for older days; narrow: table of totals. Clear chat; curve stays.
+# UI: Settings → Consumption — wide: stacked daily chart fits the pane; narrow: table of totals. Clear chat; history stays.
 ```
