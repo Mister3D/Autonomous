@@ -19,11 +19,16 @@ async function request(path, options = {}) {
       headers["Content-Type"] = "application/json";
     }
   }
+  const timeoutMs =
+    options.timeoutMs ?? (isForm ? 0 : 90000);
+  const retries = options.retry ?? (options.method && options.method !== "GET" ? 0 : 1);
   const opts = {
     credentials: "include",
     ...options,
     headers,
   };
+  delete opts.timeoutMs;
+  delete opts.retry;
   if (
     !isForm &&
     opts.body != null &&
@@ -34,19 +39,40 @@ async function request(path, options = {}) {
     opts.body = JSON.stringify(opts.body);
   }
   let res;
-  try {
-    res = await fetch(`${BASE}${path}`, opts);
-  } catch (e) {
+  let data;
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = timeoutMs > 0 ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+    try {
+      res = await fetch(`${BASE}${path}`, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+      const ct = res.headers.get("content-type") || "";
+      data = ct.includes("application/json") ? await res.json() : await res.text();
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      res = undefined;
+      data = undefined;
+      if (attempt >= retries) break;
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  if (!res) {
+    const e = lastErr;
+    const aborted = e?.name === "AbortError";
     const err = new Error(
-      e?.message === "Failed to fetch"
-        ? "Network error while contacting the server (upload interrupted)."
-        : e?.message || String(e)
+      aborted
+        ? "Network timeout while contacting the server."
+        : e?.message === "Failed to fetch"
+          ? "Network error while contacting the server (upload interrupted)."
+          : e?.message || String(e)
     );
     err.cause = e;
     throw err;
   }
-  const ct = res.headers.get("content-type") || "";
-  const data = ct.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
     const err = new Error(formatApiError(data, res.statusText));
     err.status = res.status;
@@ -86,6 +112,7 @@ async function listMessagePage(name, { before = "", limit = 80 } = {}) {
   if (before) q.set("before", before);
   const page = await request(
     `/bots/${encodeURIComponent(name)}/messages?${q}`,
+    { timeoutMs: 120000 },
   );
   return Array.isArray(page) ? page : [];
 }
@@ -179,7 +206,11 @@ export const api = {
   getJob: (id) => request(`/jobs/${id}`),
   terminalLog: (name) => request(`/bots/${name}/terminal`),
   terminalExec: (name, command, timeout = 30) =>
-    request(`/bots/${name}/terminal/exec`, { method: "POST", body: { command, timeout } }),
+    request(`/bots/${name}/terminal/exec`, {
+      method: "POST",
+      body: { command, timeout },
+      timeoutMs: Math.max(90000, (Number(timeout) || 30) * 1000 + 20000),
+    }),
   listFiles: (name, path = ".") =>
     request(`/bots/${name}/files?path=${encodeURIComponent(path)}`),
   deleteFile: (name, path) =>
@@ -235,7 +266,8 @@ export const api = {
     }),
   llmTurnPayload: (name, messageId, side) =>
     request(
-      `/bots/${encodeURIComponent(name)}/llm-turns/${encodeURIComponent(messageId)}/${encodeURIComponent(side)}`
+      `/bots/${encodeURIComponent(name)}/llm-turns/${encodeURIComponent(messageId)}/${encodeURIComponent(side)}`,
+      { timeoutMs: 120000 },
     ),
   resumeBot: (name) => request(`/bots/${name}/resume`, { method: "POST", body: {} }),
   retryBot: (name) => request(`/bots/${name}/retry`, { method: "POST", body: {} }),
@@ -286,6 +318,7 @@ export const api = {
     request("/search/messages/nl", {
       method: "POST",
       body: { q, bot: bot || null, limit },
+      timeoutMs: 120000,
     }),
   takeScreenshot: (name, show_in_chat = true) =>
     request(`/bots/${name}/screen/screenshot`, {
@@ -339,16 +372,16 @@ export const api = {
   saveSetupLlm: (body) => request("/setup/llm", { method: "PUT", body }),
   deleteSetupLlm: (provider) =>
     request(`/setup/llm?provider=${encodeURIComponent(provider)}`, { method: "DELETE" }),
-  testSetupLlm: (body) => request("/setup/llm/test", { method: "POST", body }),
-  setupLlmModels: (body) => request("/setup/llm/models", { method: "POST", body }),
-  setupGroundingModels: (body) => request("/setup/grounding/models", { method: "POST", body }),
+  testSetupLlm: (body) => request("/setup/llm/test", { method: "POST", body, timeoutMs: 180000 }),
+  setupLlmModels: (body) => request("/setup/llm/models", { method: "POST", body, timeoutMs: 120000 }),
+  setupGroundingModels: (body) => request("/setup/grounding/models", { method: "POST", body, timeoutMs: 120000 }),
   setupGrounding: () => request("/setup/grounding"),
   saveSetupGrounding: (body) => request("/setup/grounding", { method: "PUT", body }),
-  testSetupGrounding: (body) => request("/setup/grounding/test", { method: "POST", body }),
+  testSetupGrounding: (body) => request("/setup/grounding/test", { method: "POST", body, timeoutMs: 180000 }),
   updateStatus: (force = false) =>
     request(`/setup/update${force ? "?force=1" : ""}`),
   setUpdateChannel: (body) => request("/setup/update", { method: "PUT", body }),
-  checkUpdate: () => request("/setup/update/check", { method: "POST", body: {} }),
+  checkUpdate: () => request("/setup/update/check", { method: "POST", body: {}, timeoutMs: 180000 }),
   applyUpdate: (force = false) =>
     request("/setup/update/apply", { method: "POST", body: force ? { force: true } : {} }),
 };

@@ -83,6 +83,10 @@
       @scroll.passive="onMessagesScroll"
     >
       <p v-if="historyBooting && !hasHistory" class="empty">{{ t("chat.loading") }}</p>
+      <p v-else-if="historyLoadError && !hasHistory" class="empty">
+        {{ t("chat.loadFailed") }}
+        <button type="button" class="empty-retry" @click="retryHistory">{{ t("chat.loadRetry") }}</button>
+      </p>
       <p v-else-if="showEmpty" class="empty">{{ t("chat.empty") }}</p>
       <template v-for="item in thread" :key="item.id">
         <div v-if="item.kind === 'day'" class="day-sep">{{ item.label }}</div>
@@ -843,7 +847,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { api } from "../api";
 import { state } from "../store";
-import { loadOlderMessages, threadBooting, threadHasMore } from "../threadPages";
+import { loadLatestMessages, loadOlderMessages, threadBooting, threadHasMore, threadLoadError } from "../threadPages";
 import { avatarColor } from "../avatarColor";
 import {
   colorizeMentionsInHtml,
@@ -3038,10 +3042,15 @@ function pulseMessagesScrollbar() {
 }
 
 const historyBooting = computed(() => threadBooting(props.bot.name));
+const historyLoadError = computed(() => threadLoadError(props.bot.name));
 const hasHistory = computed(() =>
   (state.messages[props.bot.name] || []).some((m) => !m?.meta?.hidden_prompt),
 );
-const showEmpty = computed(() => !historyBooting.value && !hasHistory.value);
+const showEmpty = computed(() => !historyBooting.value && !historyLoadError.value && !hasHistory.value);
+
+function retryHistory() {
+  loadLatestMessages(props.bot.name);
+}
 const loadingOlder = ref(false);
 
 function revealThread() {
@@ -3098,7 +3107,10 @@ async function maybeLoadOlder() {
  *  @param {boolean} [_absolute] kept for call sites; follow is always the true end */
 function scrollMessagesToBottom(force = false, _absolute = false) {
   const el = scroller.value;
-  if (!el) return;
+  if (!el) {
+    threadPlaced.value = true;
+    return;
+  }
   if (!force && !stickToBottom.value) return;
   stickToBottom.value = true;
   const top = absoluteScrollTop(el);
@@ -3374,7 +3386,9 @@ watch(
 watch(historyBooting, async (loading, was) => {
   if (loading || !was) return;
   await nextTick();
-  if (stickToBottom.value) await fillIfShort();
+  revealThread();
+  if (!stickToBottom.value) return;
+  await fillIfShort();
   revealThread();
 });
 

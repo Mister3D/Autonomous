@@ -13,7 +13,7 @@ export const state = reactive({
   panel: "details",
   inspectorOpen: false,
   messages: {},
-  /** bot → { before, hasMore, boot, paged, older } for chat history paging. */
+  /** bot → { before, hasMore, boot, paged, older, loadError } for chat history paging. */
   threadPages: {},
   /** Rail snippet when the full thread is not loaded yet. */
   previews: {},

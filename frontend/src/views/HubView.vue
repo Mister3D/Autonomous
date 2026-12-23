@@ -396,7 +396,8 @@ import {
   setupReady,
 } from "../store";
 import { chatPreviewText } from "../chatPreview";
-import { ensureMessageLoaded, loadLatestMessages } from "../threadPages";
+import { refreshBots } from "../sync";
+import { ensureMessageLoaded, loadLatestMessages, loadRailPreview } from "../threadPages";
 import { api } from "../api";
 import { botPath, normalizeTab } from "../router";
 import ChatPane from "../components/ChatPane.vue";
@@ -987,6 +988,13 @@ function applyRoute() {
     const name = route.params.name ? String(route.params.name) : null;
     let tab = normalizeTab(route.params.tab);
     if (name && !state.bots.some((b) => b.name === name)) {
+      // An empty list can mean the bot fetch failed on a slow link. Keep the
+      // URL so a later refresh can still open that conversation.
+      if (!state.bots.length) {
+        state.currentBot = name;
+        state.tab = tab;
+        return;
+      }
       const next = state.bots[0]?.name || null;
       state.currentBot = next;
       if (next) markBotRead(next);
@@ -1116,26 +1124,38 @@ watch(query, (q) => {
   searchTimer = setTimeout(() => runSearch(false), 220);
 });
 
-const loadMessagesSeq = new Map();
+const loadMessagesInflight = new Map();
 
 async function loadMessages(name) {
   if (!name) return;
   if (!state.bots.some((b) => b.name === name)) return;
-  const seq = (loadMessagesSeq.get(name) || 0) + 1;
-  loadMessagesSeq.set(name, seq);
-  await loadLatestMessages(name);
-  if (loadMessagesSeq.get(name) !== seq) return;
-  previewLoaded.add(name);
-  try {
-    state.terminal[name] = await api.terminalLog(name);
-  } catch {
-    state.terminal[name] = [];
-  }
+  const existing = loadMessagesInflight.get(name);
+  if (existing) return existing;
+  const run = (async () => {
+    await loadLatestMessages(name);
+    previewLoaded.add(name);
+    try {
+      state.terminal[name] = await api.terminalLog(name);
+    } catch {
+      state.terminal[name] = [];
+    }
+  })().finally(() => {
+    if (loadMessagesInflight.get(name) === run) loadMessagesInflight.delete(name);
+  });
+  loadMessagesInflight.set(name, run);
+  return run;
 }
 
 async function loadPreviews() {
-  // Latest page of every bot, into the same reactive store the open thread reads.
-  // The bot on screen is loaded by loadMessages; the others warm up beside it.
+  // Rail snippets only, and only after the open thread has its first page.
+  // Full 200-message pages for every bot starved the conversation on a slow link.
+  if (state.currentBot) {
+    try {
+      await loadMessages(state.currentBot);
+    } catch {
+      /* ChatPane keeps the loading / previous rows. */
+    }
+  }
   const pending = [];
   for (const bot of state.bots) {
     const name = bot.name;
@@ -1143,19 +1163,13 @@ async function loadPreviews() {
     previewLoaded.add(name);
     pending.push(name);
   }
-  let cursor = 0;
-  async function worker() {
-    while (cursor < pending.length) {
-      const name = pending[cursor++];
-      try {
-        await loadLatestMessages(name);
-      } catch {
-        previewLoaded.delete(name);
-      }
+  for (const name of pending) {
+    try {
+      await loadRailPreview(name);
+    } catch {
+      previewLoaded.delete(name);
     }
   }
-  const workers = Math.min(3, pending.length);
-  await Promise.all(Array.from({ length: workers }, () => worker()));
 }
 
 watch(
@@ -1174,7 +1188,10 @@ watch(
 
 watch(
   () => state.bots.map((b) => b.name).join("\n"),
-  () => loadPreviews()
+  () => {
+    applyRoute();
+    loadPreviews();
+  }
 );
 
 watch(
@@ -1264,7 +1281,14 @@ function onSseCatchup() {
 
 watch(railWorkers, () => nextTick(syncBotThumb));
 
-onMounted(() => {
+onMounted(async () => {
+  if (!state.bots.length) {
+    try {
+      await refreshBots();
+    } catch {
+      /* applyRoute keeps the bot URL; the next navigation retries. */
+    }
+  }
   applyRoute();
   if (botListEl.value && typeof ResizeObserver !== "undefined") {
     botListObserver = new ResizeObserver(() => syncBotThumb());

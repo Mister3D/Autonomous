@@ -7520,6 +7520,16 @@ a.bot-mention:hover,
   color: var(--muted);
   padding: 2rem 1.25rem;
 }
+.empty .empty-retry {
+  margin-left: 0.45rem;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent-ink, inherit);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 
 .main > .empty {
   margin: auto;

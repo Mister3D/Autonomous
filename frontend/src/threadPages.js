@@ -8,9 +8,11 @@ import {
   state,
 } from "./store";
 
-// Long tool marathons (echo×250 ≈ 250 tools + reflections) must stay visible
-// without forcing the user to guess that older pages hide most of the work.
+// First paint stays smaller so a slow link can show the open thread before
+// older history. Later pages stay large for tool marathons.
+export const FIRST_PAGE = 80;
 export const THREAD_PAGE = 200;
+export const PREVIEW_PAGE = 40;
 
 const latestSeq = new Map();
 
@@ -22,6 +24,7 @@ function pageState(name) {
       boot: false,
       paged: false,
       older: false,
+      loadError: false,
     };
   }
   return state.threadPages[name];
@@ -60,6 +63,24 @@ export function threadHasMore(name) {
   return !!state.threadPages[name]?.hasMore;
 }
 
+export function threadLoadError(name) {
+  return !!state.threadPages[name]?.loadError;
+}
+
+async function pullLatestPage(name, seq) {
+  const remote = await api.listMessagePage(name, { limit: FIRST_PAGE });
+  if (latestSeq.get(name) !== seq) return false;
+  const page = pageState(name);
+  mergeMessages(name, remote);
+  if (!page.paged) {
+    page.hasMore = remote.length >= FIRST_PAGE;
+    page.before = remote[0]?.created_at || null;
+  }
+  page.loadError = false;
+  rememberPreview(name, remote);
+  return true;
+}
+
 /** Newest page. Keeps older rows already pulled in by scrolling up. */
 export async function loadLatestMessages(name) {
   if (!name) return;
@@ -67,38 +88,63 @@ export async function loadLatestMessages(name) {
   latestSeq.set(name, seq);
   const page = pageState(name);
   if (!(state.messages[name] || []).length) page.boot = true;
+  page.loadError = false;
   try {
-    const remote = await api.listMessagePage(name, { limit: THREAD_PAGE });
-    if (latestSeq.get(name) !== seq) return;
-    mergeMessages(name, remote);
-    if (!page.paged) {
-      page.hasMore = remote.length >= THREAD_PAGE;
-      page.before = remote[0]?.created_at || null;
-    }
-    const last = [...remote].reverse().find((m) => {
-      if (m?.meta?.hidden_prompt || m?.meta?.hold) return false;
-      const kind = m?.meta?.kind;
-      if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
-      if (kind === "llm_turn") {
-        const hint = chatPreviewText(m?.meta?.response || m?.content || "");
-        return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
-      }
-      if (m?.role === "assistant" || m?.role === "user") {
-        return chatPreviewText(m?.content).length > 0;
-      }
-      return false;
-    });
-    if (last) {
-      const raw =
-        last?.meta?.kind === "llm_turn"
-          ? last.meta.response || last.content || ""
-          : last.content || "";
-      state.previews[name] = chatPreviewText(raw);
-    }
+    await pullLatestPage(name, seq);
   } catch {
-    /* ChatPane stays on what it already has. */
+    if (latestSeq.get(name) !== seq) return;
+    if (!(state.messages[name] || []).length) {
+      await new Promise((r) => setTimeout(r, 700));
+      if (latestSeq.get(name) !== seq) return;
+      try {
+        await pullLatestPage(name, seq);
+      } catch {
+        if (latestSeq.get(name) === seq) page.loadError = true;
+      }
+    }
   } finally {
     if (latestSeq.get(name) === seq) page.boot = false;
+  }
+}
+
+function previewSource(remote) {
+  return [...(remote || [])].reverse().find((m) => {
+    if (m?.meta?.hidden_prompt || m?.meta?.hold) return false;
+    const kind = m?.meta?.kind;
+    if (kind === "tool" || kind === "screenshot" || kind === "grounding") return false;
+    if (kind === "llm_turn") {
+      const hint = chatPreviewText(m?.meta?.response || m?.content || "");
+      return hint && hint !== "LLM turn" && !hint.startsWith("[tool ");
+    }
+    if (m?.role === "assistant" || m?.role === "user") {
+      return chatPreviewText(m?.content).length > 0;
+    }
+    return false;
+  });
+}
+
+function rememberPreview(name, remote) {
+  const last = previewSource(remote);
+  if (!last) return;
+  const raw =
+    last?.meta?.kind === "llm_turn"
+      ? last.meta.response || last.content || ""
+      : last.content || "";
+  state.previews[name] = chatPreviewText(raw);
+}
+
+/** Tiny newest slice for the rail. Does not boot the open thread. */
+export async function loadRailPreview(name) {
+  if (!name) return;
+  if ((state.messages[name] || []).length) {
+    rememberPreview(name, state.messages[name]);
+    return;
+  }
+  try {
+    const remote = await api.listMessagePage(name, { limit: PREVIEW_PAGE });
+    rememberPreview(name, remote);
+  } catch {
+    /* Rail keeps the previous snippet. */
   }
 }
 

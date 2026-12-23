@@ -90,6 +90,8 @@
   "chat.queuedHint": "{n} queued — will run when the agent is free",
   "chat.empty": "No messages yet. Say hello.",
   "chat.loading": "Loading…",
+  "chat.loadFailed": "Could not load this conversation.",
+  "chat.loadRetry": "Retry",
   "chat.stop": "Stop",
   "chat.stopHint": "Stop the agent",
   "chat.stopTool": "Stop tool",

@@ -90,6 +90,8 @@
   "chat.queuedHint": "{n} en file — traité quand l’agent sera libre",
   "chat.empty": "Aucun message. Dites bonjour.",
   "chat.loading": "Chargement…",
+  "chat.loadFailed": "Impossible de charger cette conversation.",
+  "chat.loadRetry": "Réessayer",
   "chat.stop": "Arrêter",
   "chat.stopHint": "Arrêter l’agent",
   "chat.stopTool": "Arrêter l’outil",
