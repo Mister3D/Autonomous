@@ -84,6 +84,10 @@
       <rect x="6" y="10.2" width="12" height="8.3" rx="1.6" />
       <path d="M9 10.2V8.2a3 3 0 0 1 6 0v2" />
     </template>
+    <template v-else-if="name === 'unlock'">
+      <rect x="6" y="10.2" width="12" height="8.3" rx="1.6" />
+      <path d="M9 10.2V8.2a3 3 0 0 1 5.7-1.3" />
+    </template>
     <template v-else-if="name === 'monitor'">
       <rect x="4" y="5" width="16" height="11" rx="1.8" />
       <path d="M9 19.5h6M12 16v3.5" />

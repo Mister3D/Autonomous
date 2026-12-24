@@ -2,13 +2,13 @@
 
 **Status**: in place  
 **Key files**: `autonomous/services/{vault,crypto_box,vault_inject,vnc_type_worker}.py`, `autonomous/api/{vault_routes,bots}.py`, `autonomous/migrations/001_schema.sql`, `autonomous/pi_extensions/vault.ts`, `frontend/src/components/{VaultRequestCard,SettingsModal,ChatPane}.vue`  
-**Last updated**: 2026-12-22 (stall watch must not abort a pending vault card)
+**Last updated**: 2026-12-24 (Settings unlock icon reveals a stored secret after the Autonomous password)
 
 ## User behaviour
 
 - A vault **global** to the application (not per bot). Secrets encrypted at rest (`data/vault.key` + SQLite blob).
 - By default, **no bot has access** to any entry.
-- In **Settings**: list the entries. No add form — the bot asks for a secret in the chat. Deletion is a **bin icon** (accessible label "Delete"), then a check (tooltip « Confirm? »). The first click does not delete. Values are never returned by the list API.
+- In **Settings**: list the entries. No add form — the bot asks for a secret in the chat. Each row has an **unlock icon** (accessible label « Déverrouiller » / Unlock). It asks for the **Autonomous login password**, then shows the stored username and secret fields in a dialog. Closing the dialog drops those values from the page. Deletion is a **bin icon** (accessible label "Delete"), then a check (tooltip « Confirm? »). The first click does not delete. Values are never returned by the list API.
 - When the bot needs credentials:
   - the agent **defines the form fields itself** (`request_credentials`) — e.g. only an API key, or login+password, or token+endpoint;
   - a **form card** appears in the chat;
@@ -58,6 +58,7 @@
 - `vault_grants.bot` / `vault_requests.bot` = **`bots.id` (UUID)** (not the slug) — a bot recreated under the same name does not inherit the grants.
 - Stdlib encryption: `crypto_box.encrypt/decrypt` (HMAC-SHA256 + SHA-256 keystream).
 - HTTP API under `/api/v1/vault/…`; `POST /requests` accepts `fields`; `POST …/resolve` accepts `values` (and legacy `username`/`secret`).
+- `POST /vault/entries/:id/reveal` `{password}` returns that entry's secret fields after `verify_password`. Same login rate limit as `/auth/login`. Session or admin Bearer only — a bot `abt_…` token is 403. Wrong password is 401. The response must not be logged, stored in chat, or sent to the LLM.
 - Pi extension: main tool `request_credentials`; aliases `request_login` / `request_secret`; `vault_catalog` / `vault_granted` / `request_vault_access`; **`vault_type`** (injects a secret field into the focused desktop window).
 - Vault **procedure** lives on the tool descriptions in `vault.ts` (catalog first, login flow, never invent passwords). Global “never reveal secrets / report_user_secret” stays in `_CORE_SYSTEM_HINT` only.
 - **Identifier**: `vault_catalog` AND `vault_granted` show `(user: …)` (real case: without it the bot didn't know the e-mail, typed the secret into the identifier field and "invented an account"). `vault_type` = secret only; the username is typed with `vm_type`.
@@ -85,7 +86,8 @@
 - The 90 s post-tools stall watch must not abort while a vault card is pending, and must not post « Le modèle a été interrompu… ». If a stall abort already idled the bot, submitting or declining the form still auto-resumes.
 - Push / approval on another device ≠ OTP: the agent must not open a code form; if it did, the user's message + `human_redirect` corrects course.
 - `fields[].id`: `^[a-z][a-z0-9_]{0,31}$`; at least one `secret: true` field.
-- `GET /vault/entries` without `?bot=` = admin; with `?bot=` = grants only.
+- `GET /vault/entries` without `?bot=` = admin; with `?bot=` = grants only. The list never includes `secret` / `secrets`. Reveal is a separate POST and still requires the Autonomous password, even when the browser session is already open.
+- Do not leave revealed vault values on the Settings page after the dialog closes, and do not put them in the rail, chat, or SSE.
 - After changing the TS extension: restart the bot's Pi session.
 - RFB ServerInit handshake = **20** bytes before `name-length` (not 24).
 - Targeted browser injection (CDP fill) = later step; for now generic keyboard/clipboard.
@@ -94,6 +96,8 @@
 
 ```bash
 python3 -m pytest tests/test_vault.py tests/test_vault_inject.py -q
+# Settings → Coffre: unlock icon → Autonomous password → stored secret visible; wrong password stays closed.
+# GET /vault/entries still has no secret. Bot token POST …/reveal → 403.
 # Prompt: temporary mail/SMS/webhook codes are shown; vault secrets stay hidden.
 # An already open Pi session keeps the old hint until that bot's Pi restarts.
 

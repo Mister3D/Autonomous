@@ -274,6 +274,11 @@ export const api = {
   vaultEntries: () => request("/vault/entries"),
   createVaultEntry: (body) => request("/vault/entries", { method: "POST", body }),
   deleteVaultEntry: (id) => request(`/vault/entries/${id}`, { method: "DELETE" }),
+  revealVaultEntry: (id, password) =>
+    request(`/vault/entries/${encodeURIComponent(id)}/reveal`, {
+      method: "POST",
+      body: { password },
+    }),
   vaultGrants: (bot) =>
     request(bot ? `/vault/grants?bot=${encodeURIComponent(bot)}` : "/vault/grants"),
   grantVault: (bot, entry_id) =>

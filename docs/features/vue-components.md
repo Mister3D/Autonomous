@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `frontend/src/{App,main,router,store,sync,api,i18n}.js|vue`, `frontend/src/views/*`, `frontend/src/components/**`  
-**Last updated**: 2026-12-23 (Slow-link chat load: open thread first, short rail previews)
+**Last updated**: 2026-12-24 (Vault unlock icon reveals a stored secret after the Autonomous password)
 
 ## Why this note exists
 
@@ -80,7 +80,7 @@ The guard-rail line and the Pi compaction line are not separate components. `Cha
 | `CreateBotModal.vue` | Create bot (label → slug, model). | [`bots-create.md`](./bots-create.md) |
 | `CreateDeskModal.vue` | Manual desk create / replace job progress. | [`desk-screen.md`](./desk-screen.md) |
 | `AvatarEditModal.vue` | Pick companion animal + colour. | [`avatars.md`](./avatars.md) |
-| `SettingsModal.vue` | Full settings page (Générale, LLM, Grounding, Consumption, vault, memory, companions…). | [`llm-settings.md`](./llm-settings.md), [`auth-secrets.md`](./auth-secrets.md) |
+| `SettingsModal.vue` | Full settings page (Générale, LLM, Grounding, Consumption, vault, memory, companions…). Vault rows: unlock icon → Autonomous password → stored secret; bin still arm→check. | [`llm-settings.md`](./llm-settings.md), [`auth-secrets.md`](./auth-secrets.md), [`vault.md`](./vault.md) |
 | `SettingsMenu.vue` | Rail orb: open settings / logout. | [`ui-design-system.md`](./ui-design-system.md) |
 
 ## Settings / setup pieces
@@ -113,7 +113,7 @@ Prefer these for new chrome. Re-exported from `components/ui/index.js`.
 | `UiButton.vue` | Soft button variants (`variant`, `to` / `href` for links) — prefer over raw `.btn` everywhere. |
 | `UiOrb.vue` | 28px round inspector button (MCP add, notebook eye). |
 | `UiCard.vue` | Settings / section card with optional icon slot. |
-| `UiIcon.vue` | Named SVG icons (`spark`, `memory`, `puzzle`, `eye`, `trash`, …). |
+| `UiIcon.vue` | Named SVG icons (`spark`, `memory`, `puzzle`, `eye`, `unlock`, `trash`, …). |
 | `UiIconBadge.vue` | Icon in soft badge (inspector rows, settings nav). |
 | `UiIconButton.vue` | Icon-only soft button (`default` / `file` / `compact` / `chrome`) — vault, Events, Hub chrome, Files. |
 | `UiToggleRow.vue` | Title + hint + switch; **custom tooltip** on the switch (`tip` / `disabledReason`) — never browser `title` for that tip. |

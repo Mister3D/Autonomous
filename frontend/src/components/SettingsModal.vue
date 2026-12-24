@@ -375,6 +375,12 @@
               <small>{{ e.kind }}<template v-if="e.origin"> · {{ e.origin }}</template></small>
             </div>
             <span class="vault-row-ops">
+              <UiIconButton
+                icon="unlock"
+                :label="t('vault.unlock')"
+                :title="t('vault.unlock')"
+                @click="openVaultUnlock(e)"
+              />
               <UiActionConfirm
                 v-if="armedVault === e.id"
                 @confirm="removeEntry(e)"
@@ -391,6 +397,52 @@
         </ul>
         <p v-else class="hint">{{ t("vault.empty") }}</p>
       </UiCard>
+
+      <UiModal
+        v-if="vaultUnlock"
+        as="form"
+        panel-class="vault-unlock-modal"
+        :aria-label="t('vault.unlockTitle')"
+        @close="closeVaultUnlock"
+        @submit.prevent="submitVaultUnlock"
+      >
+        <h2>{{ t("vault.unlockTitle") }}</h2>
+        <p class="hint">{{ vaultUnlock.label }}</p>
+        <p class="hint">{{ t("vault.unlockHint") }}</p>
+        <template v-if="!vaultRevealed">
+          <div class="field">
+            <label for="vault-unlock-password">{{ t("vault.unlockPassword") }}</label>
+            <SecretInput
+              id="vault-unlock-password"
+              v-model="vaultUnlockPassword"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <p v-if="vaultUnlockError" class="vault-error">{{ vaultUnlockError }}</p>
+          <div class="mcp-dialog-actions">
+            <UiButton variant="ghost" type="button" @click="closeVaultUnlock">
+              {{ t("create.cancel") }}
+            </UiButton>
+            <UiButton variant="primary" type="submit" :disabled="vaultUnlockBusy">
+              {{ vaultUnlockBusy ? t("vault.unlockBusy") : t("vault.unlock") }}
+            </UiButton>
+          </div>
+        </template>
+        <template v-else>
+          <ul class="vault-reveal-list">
+            <li v-for="row in vaultRevealRows" :key="row.id">
+              <small>{{ row.label }}</small>
+              <code>{{ row.value }}</code>
+            </li>
+          </ul>
+          <div class="mcp-dialog-actions">
+            <UiButton variant="primary" type="button" @click="closeVaultUnlock">
+              {{ t("vault.unlockClose") }}
+            </UiButton>
+          </div>
+        </template>
+      </UiModal>
 
       <UiCard
         v-if="section === 'memory'"
@@ -633,6 +685,7 @@ import UiButton from "./ui/UiButton.vue";
 import UiCard from "./ui/UiCard.vue";
 import UiIcon from "./ui/UiIcon.vue";
 import UiIconButton from "./ui/UiIconButton.vue";
+import UiModal from "./ui/UiModal.vue";
 import UiSwitch from "./ui/UiSwitch.vue";
 import UiToggleRow from "./ui/UiToggleRow.vue";
 
@@ -698,6 +751,40 @@ watch(
 );
 const entries = ref([]);
 const vaultError = ref("");
+const vaultUnlock = ref(null);
+const vaultUnlockPassword = ref("");
+const vaultUnlockError = ref("");
+const vaultUnlockBusy = ref(false);
+const vaultRevealed = ref(null);
+const vaultRevealRows = computed(() => {
+  const revealed = vaultRevealed.value;
+  const entry = vaultUnlock.value;
+  if (!revealed || !entry) return [];
+  const rows = [];
+  const secrets = revealed.secrets && typeof revealed.secrets === "object" ? revealed.secrets : {};
+  const pub = revealed.public && typeof revealed.public === "object" ? revealed.public : {};
+  const fields = Array.isArray(entry.fields) ? entry.fields : [];
+  if (entry.username) {
+    rows.push({ id: "username", label: t("vault.username"), value: entry.username });
+  }
+  let usedPrimary = false;
+  for (const field of fields) {
+    const id = String(field?.id || "");
+    if (!id || id === "username") continue;
+    let value = field.secret ? secrets[id] : pub[id] || secrets[id];
+    if ((value == null || value === "") && field.secret && !usedPrimary && revealed.secret) {
+      value = revealed.secret;
+      usedPrimary = true;
+    }
+    if (value == null || value === "") continue;
+    rows.push({ id, label: field.label || id, value: String(value) });
+  }
+  const shownSecret = rows.some((row) => row.id !== "username");
+  if (!shownSecret && revealed.secret) {
+    rows.push({ id: "secret", label: t("vault.secret"), value: String(revealed.secret) });
+  }
+  return rows;
+});
 const armedVault = ref("");
 const devicePending = ref([]);
 const deviceRows = ref([]);
@@ -1018,6 +1105,40 @@ async function removeEntry(e) {
       await loadVault();
   } catch (err) {
     vaultError.value = err.message;
+  }
+}
+
+function openVaultUnlock(entry) {
+  armedVault.value = "";
+  vaultUnlock.value = entry;
+  vaultUnlockPassword.value = "";
+  vaultUnlockError.value = "";
+  vaultUnlockBusy.value = false;
+  vaultRevealed.value = null;
+}
+
+function closeVaultUnlock() {
+  vaultUnlock.value = null;
+  vaultUnlockPassword.value = "";
+  vaultUnlockError.value = "";
+  vaultUnlockBusy.value = false;
+  vaultRevealed.value = null;
+}
+
+async function submitVaultUnlock() {
+  if (!vaultUnlock.value || vaultUnlockBusy.value || vaultRevealed.value) return;
+  vaultUnlockBusy.value = true;
+  vaultUnlockError.value = "";
+  try {
+    vaultRevealed.value = await api.revealVaultEntry(
+      vaultUnlock.value.id,
+      vaultUnlockPassword.value,
+    );
+    vaultUnlockPassword.value = "";
+  } catch (err) {
+    vaultUnlockError.value = err.message;
+  } finally {
+    vaultUnlockBusy.value = false;
   }
 }
 
@@ -1462,6 +1583,7 @@ onMounted(async () => {
 watch(
   () => section.value,
   (id) => {
+    if (id !== "vault") closeVaultUnlock();
     if (id === "companions") {
       loadCompanionBuild().then(() => scheduleCompanionBuildPoll());
     }

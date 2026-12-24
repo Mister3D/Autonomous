@@ -157,6 +157,7 @@ GET    /jobs/:id
 GET    /vault/entries                 # metadata (no secrets); ?bot= → grants
 POST   /vault/entries                 # create (secret in body, never read back)
 DELETE /vault/entries/:id
+POST   /vault/entries/:id/reveal      # {password} → secret fields; session + Autonomous password
 GET    /vault/catalog                 # global labels for request access
 GET    /vault/grants                  # ?bot=
 POST   /vault/grants                  # {bot, entry_id}

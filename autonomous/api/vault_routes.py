@@ -98,6 +98,22 @@ class VaultOkSchema(Schema):
     ok = mf.Bool(required=True)
 
 
+class VaultRevealSchema(Schema):
+    password = mf.Str(required=True, load_only=True, validate=validate.Length(min=1))
+
+
+class VaultRevealResultSchema(Schema):
+    id = mf.Str(required=True)
+    label = mf.Str(required=True)
+    kind = mf.Str(required=True)
+    origin = mf.Str()
+    username = mf.Str()
+    fields = mf.List(mf.Nested(VaultFieldSchema))
+    public = mf.Dict()
+    secret = mf.Str()
+    secrets = mf.Dict(keys=mf.Str(), values=mf.Str())
+
+
 def _handle(exc: Exception):
     if isinstance(exc, AutonomousError):
         abort(exc.http_status, message=exc.message)
@@ -151,6 +167,36 @@ class VaultEntryDetail(MethodView):
         try:
             vault_svc.delete_entry(entry_id, home=g.home)
             return {"ok": True}
+        except AutonomousError as exc:
+            _handle(exc)
+
+
+@blp.route("/entries/<string:entry_id>/reveal")
+class VaultEntryReveal(MethodView):
+    @blp.arguments(VaultRevealSchema)
+    @blp.response(200, VaultRevealResultSchema)
+    def post(self, data, entry_id):
+        """Return one entry's secret values after the Autonomous password.
+
+        Session (or admin Bearer) only. Bot tokens cannot call this route.
+        The list API still never includes secret values.
+        """
+        from flask import request
+
+        from autonomous import auth as auth_mod
+        from autonomous.i18n import t
+        from autonomous.services.client_ip import client_ip
+        from autonomous.services.ratelimit import LOGIN
+
+        if not auth_mod.is_authenticated(g.home):
+            abort(401, message=t("auth.required"))
+        ip = client_ip(request)
+        if not LOGIN.hit(f"login:{ip}", limit=10, window_s=300):
+            abort(429, message=t("auth.rate_limited"))
+        if not auth_mod.verify_password(g.home, data["password"]):
+            abort(401, message=t("auth.invalid"))
+        try:
+            return vault_svc.get_entry(entry_id, home=g.home, reveal=True)
         except AutonomousError as exc:
             _handle(exc)
 

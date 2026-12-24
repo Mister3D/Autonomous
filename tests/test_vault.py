@@ -490,6 +490,60 @@ def test_plain_deny_still_denied(home):
     assert resolved["result"].get("denied") is True
 
 
+def test_list_still_hides_secret_after_reveal_route(home, auth_client):
+    entry = vault_svc.create_entry(
+        label="Anna",
+        kind="login",
+        secret="archive-pass",
+        username="reader",
+        home=home,
+    )
+    listed = auth_client.get("/api/v1/vault/entries")
+    assert listed.status_code == 200
+    assert "secret" not in listed.get_json()[0]
+    assert "secrets" not in listed.get_json()[0]
+
+    denied = auth_client.post(
+        f"/api/v1/vault/entries/{entry['id']}/reveal",
+        json={"password": "wrong"},
+    )
+    assert denied.status_code == 401
+
+    revealed = auth_client.post(
+        f"/api/v1/vault/entries/{entry['id']}/reveal",
+        json={"password": "secret"},
+    )
+    assert revealed.status_code == 200
+    body = revealed.get_json()
+    assert body["secret"] == "archive-pass"
+    assert "archive-pass" in (body.get("secrets") or {}).values()
+    assert body["username"] == "reader"
+
+    listed_again = auth_client.get("/api/v1/vault/entries")
+    assert "secret" not in listed_again.get_json()[0]
+
+
+def test_bot_token_cannot_reveal_vault_secret(app, home):
+    from autonomous import auth as auth_mod
+
+    entry = vault_svc.create_entry(
+        label="TokenReveal",
+        kind="secret",
+        secret="no-bot-see",
+        home=home,
+    )
+    bots_svc.create_bot("VaultPeek", home=home)
+    token = auth_mod.issue_bot_api_token("vaultpeek", home=home)
+    client = app.test_client()
+    r = client.post(
+        f"/api/v1/vault/entries/{entry['id']}/reveal",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"password": "secret"},
+    )
+    assert r.status_code == 403
+    assert (r.get_json() or {}).get("code") == "bot_token_forbidden"
+
+
 def test_prompt_exception_for_temporary_codes():
     from pathlib import Path
 

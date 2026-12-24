@@ -4885,6 +4885,40 @@ label.muted,
   flex: none;
 }
 
+.vault-unlock-modal {
+  width: min(28rem, calc(100vw - 2rem));
+}
+
+.vault-reveal-list {
+  list-style: none;
+  margin: 0.8rem 0 0;
+  padding: 0;
+}
+
+.vault-reveal-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.vault-reveal-list li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.vault-reveal-list small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.vault-reveal-list code {
+  font-size: 0.92rem;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
 .vault-row-ops .action-confirm {
   width: 32px;
   height: 32px;

@@ -9,7 +9,7 @@
 - `frontend/index.html` — Plus Jakarta Sans
 - Full component map (panes, cards, modals): [`vue-components.md`](./vue-components.md)
 
-**Last updated**: 2026-12-23 (Consumption chart stays inside the settings pane)
+**Last updated**: 2026-12-24 (Vault unlock icon asks for the Autonomous password)
 
 ## User behaviour
 
@@ -48,5 +48,5 @@
 2. Open `/b/<bot>/discussion` — Soft canvas, orange active tab, « Écran ».
 3. Toggle split — pane sides are `MenuSelect` compact (no native `<select>`).
 4. Open create-bot / notebook / MCP dialogs — `UiModal` backdrop + Escape closes.
-5. Settings → vault / LLM — trash is `UiIconButton`.
+5. Settings → vault / LLM — trash is `UiIconButton`. Vault rows also have an unlock `UiIconButton` that asks for the Autonomous password before showing the stored secret.
 6. Narrow to ~390px — bot list XOR chat; settings nav scrolls horizontally.
