@@ -1118,6 +1118,33 @@ def _assistant_failure_is_user_stop(msg: dict[str, Any]) -> bool:
     return False
 
 
+_PERMANENT_LLM_MARKERS = (
+    "is not loaded",
+    "not loaded",
+    "model not found",
+    "model_not_found",
+    "model_not_served",
+    "unknown model",
+    "invalid model",
+    "no such model",
+    "does not exist",
+    "connection refused",
+    "errno 111",
+    "name or service not known",
+    "nodename nor servname",
+    "failed to resolve",
+    "getaddrinfo failed",
+    "no route to host",
+    "network is unreachable",
+)
+
+
+def _llm_failure_is_permanent(blob: str) -> bool:
+    """True when retrying cannot succeed until the human changes LLM config."""
+    text = (blob or "").lower()
+    return any(marker in text for marker in _PERMANENT_LLM_MARKERS)
+
+
 def _assistant_failure_is_retryable(msg: dict[str, Any]) -> bool:
     """Recoverable infra/LLM failures — not a deliberate user stop."""
     if _assistant_failure_is_user_stop(msg):
@@ -1126,6 +1153,8 @@ def _assistant_failure_is_retryable(msg: dict[str, Any]) -> bool:
     content = (msg.get("content") or "").strip()
     err = str(meta.get("error") or "")
     blob = f"{content}\n{err}".lower()
+    if _llm_failure_is_permanent(blob):
+        return False
     if content.startswith("⚠️") or meta.get("error") or meta.get("aborted"):
         # Provider / RPC / abort leftovers — retry. Explicit user Stop excluded above.
         if "this operation was aborted" in blob and "guard:stop" not in blob:
@@ -1143,7 +1172,8 @@ def retryable_failed_turn(
     """Unfinished user turn whose last failure looks recoverable (timeout, ⚠️, …).
 
     Returns the user message when the server should auto-``retry_unprocessed``.
-    Skips deliberate stops (⏹ Stopped / GUARD:STOP).
+    Skips deliberate stops (⏹ Stopped / GUARD:STOP) and permanent LLM
+    failures (missing model, connection refused, DNS).
     """
     user = unfinished_user_turn(bot, home=home)
     if user is None:

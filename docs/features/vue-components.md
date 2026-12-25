@@ -2,7 +2,7 @@
 
 **Status**: in place  
 **Key files**: `frontend/src/{App,main,router,store,sync,api,i18n}.js|vue`, `frontend/src/views/*`, `frontend/src/components/**`  
-**Last updated**: 2026-12-25 (mid-run status sentences are not chat bubbles)
+**Last updated**: 2026-12-25 (settings navigation does not wait on GET /bots)
 
 ## Why this note exists
 
@@ -81,7 +81,7 @@ The guard-rail line and the Pi compaction line are not separate components. `Cha
 | `CreateDeskModal.vue` | Manual desk create / replace job progress. | [`desk-screen.md`](./desk-screen.md) |
 | `AvatarEditModal.vue` | Pick companion animal + colour. | [`avatars.md`](./avatars.md) |
 | `SettingsModal.vue` | Full settings page (Générale, LLM, Grounding, Consumption, vault, memory, companions…). Vault rows: unlock icon → Autonomous password → stored secret; bin still arm→check. | [`llm-settings.md`](./llm-settings.md), [`auth-secrets.md`](./auth-secrets.md), [`vault.md`](./vault.md) |
-| `SettingsMenu.vue` | Rail orb: open settings / logout. | [`ui-design-system.md`](./ui-design-system.md) |
+| `SettingsMenu.vue` | Rail orb: open settings / logout. Route change must not wait on a slow `GET /bots` once the list is loaded. | [`ui-design-system.md`](./ui-design-system.md), [`routing-tabs.md`](./routing-tabs.md) |
 
 ## Settings / setup pieces
 

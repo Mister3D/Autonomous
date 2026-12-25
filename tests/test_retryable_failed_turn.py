@@ -22,6 +22,32 @@ def test_retryable_after_rpc_timeout(home):
     assert chat_svc.retryable_failed_turn("to", home=home) is not None
 
 
+def test_not_retryable_when_model_is_not_loaded(home):
+    bots_svc.create_bot("noload", home=home)
+    chat_svc.create_message("noload", "Continue", role="user", home=home)
+    chat_svc.create_message(
+        "noload",
+        "⚠️ The model 'gone' is not loaded; currently serving 'other'",
+        role="assistant",
+        meta={"error": "The model 'gone' is not loaded; currently serving 'other'"},
+        home=home,
+    )
+    assert chat_svc.retryable_failed_turn("noload", home=home) is None
+
+
+def test_not_retryable_when_llm_service_is_missing(home):
+    bots_svc.create_bot("nosvc", home=home)
+    chat_svc.create_message("nosvc", "Continue", role="user", home=home)
+    chat_svc.create_message(
+        "nosvc",
+        "⚠️ [Errno 111] Connection refused",
+        role="assistant",
+        meta={"error": "[Errno 111] Connection refused"},
+        home=home,
+    )
+    assert chat_svc.retryable_failed_turn("nosvc", home=home) is None
+
+
 def test_not_retryable_after_user_stop(home):
     bots_svc.create_bot("st", home=home)
     chat_svc.create_message("st", "Fais X", role="user", home=home)

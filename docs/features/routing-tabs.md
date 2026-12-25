@@ -6,7 +6,7 @@
 - `frontend/src/views/HubView.vue` (`selectTab`, `applyRoute`, `goBot`)
 - `frontend/src/store.js` (`state.tab`)
 
-**Last updated**: 2026-11-08 (mobile composer stays above the keyboard)
+**Last updated**: 2026-12-25 (settings navigation does not wait on GET /bots)
 
 ## User behaviour
 
@@ -26,7 +26,7 @@ The URL reflects the active tab:
 - **Two-pane** view: not an extra tab. The URL stays that of the **left** pane. The right pane is a local preference. See [desk-screen.md](./desk-screen.md).
 - Bot missing from the list (deleted, or "Delete all bots"): the `/b/<slug>/…` URL goes back to `/`, or to the first remaining bot. No loading of the old slug's messages (otherwise 404 in the console).
 - **Settings**: page `/settings/:section` (not a modal). Tabs on the left, in this order: `agent` (label **General** — language, time zone, password, delete-all, updates, guard-rails), `vault`, `memory`, `companions`. There is no Pi version card on General; product and Pi versions stay on the home status card. General stays one column, cards full width. `/settings/general` goes back to `agent`. Return to the current bot.
-- Sidebar gear menu (`SettingsMenu`): Settings, **Log out**. Delete-all bots is under Settings → General. Language lives under Settings → General (and on the login page picker). Choosing **Français** / **English** writes `settings.locale` on the server; after login on another browser the UI reloads that value (localStorage is only a cache).
+- Sidebar gear menu (`SettingsMenu`): Settings, **Log out**. Delete-all bots is under Settings → General. Language lives under Settings → General (and on the login page picker). Choosing **Français** / **English** writes `settings.locale` on the server; after login on another browser the UI reloads that value (localStorage is only a cache). Opening Settings (or any later hub route) must not wait on `GET /bots` once the rail is already loaded — a slow list used to freeze the gear menu.
 - **Setup / home**: `/` and `/setup` share the hub and **do not** auto-select a bot — the main pane shows the brand tagline ("Your bots. Your desktop.") or the setup checklist. Opening a bot is only via the rail (or a `/b/…` URL). Checklist until required items are ready; first-conversation button at the bottom (see [setup.md](./setup.md)). Logo link → `/` clears the current bot.
 - **Mobile (≤720px)**: master–detail, one screen at a time.
   - Setup incomplete + no bot → checklist only (`is-mobile-setup`).
@@ -37,7 +37,7 @@ The URL reflects the active tab:
 ## Implementation
 
 - Vue route: `/b/:name/:tab?`.
-- `beforeEach`: if `tab` missing or alias → `replace` to canonical tab.
+- `beforeEach`: if `tab` missing or alias → `replace` to canonical tab. After the first successful bot list, `refreshBots` runs in the background so Settings / Retour stay clickable while `GET /bots` is slow.
 - `HubView`: `applyingRoute` guard to avoid route ↔ `state.tab` watch loops.
 - If the URL asks for terminal/screen without capability **and** the two-pane view is off → opens `CreateDeskModal` and falls back to discussion. In two-pane mode, the chosen side stays (the panel itself offers to create the desktop).
 

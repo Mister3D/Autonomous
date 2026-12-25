@@ -80,19 +80,25 @@ router.beforeEach(async (to) => {
       }
     }
     connectEvents();
-    let lastErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        await refreshBots();
-        lastErr = null;
-        break;
-      } catch (e) {
-        lastErr = e;
-        await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+    const refresh = async () => {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await refreshBots();
+          lastErr = null;
+          break;
+        } catch (e) {
+          lastErr = e;
+          await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+        }
       }
-    }
-    if (lastErr) {
-      /* Hub stays up; the next navigation retries the list. */
+      return lastErr;
+    };
+    // Settings and later hub navigations must not wait on a slow GET /bots.
+    if (state.bots.length) {
+      refresh().catch(() => {});
+    } else {
+      await refresh();
     }
   } else {
     localeSynced = false;
