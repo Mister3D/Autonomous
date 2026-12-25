@@ -1,4 +1,4 @@
-"""Mid-run assistant text + tool calls must persist as a real bubble."""
+"""Mid-run assistant text + tool calls must not persist as chat bubbles."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def _session(home, name: str = "midbubble") -> RunSession:
     return RunSession(ctx)
 
 
-def test_message_end_with_tools_persists_intermediate_bubble(home):
+def test_message_end_with_tools_drops_intermediate_bubble(home):
     session = _session(home)
     session.on_message_end(
         {
@@ -48,9 +48,7 @@ def test_message_end_with_tools_persists_intermediate_bubble(home):
     )
     msgs = chat_svc.list_messages("midbubble", home=home)
     assistants = [m for m in msgs if m.get("role") == "assistant"]
-    assert len(assistants) == 1
-    assert "Studio Danse" in (assistants[0].get("content") or "")
-    assert assistants[0].get("meta", {}).get("streaming") is not True
+    assert assistants == []
     assert session.ctx.get("assistant_replied") is False
     assert session.ctx.get("msg_id") is None
 
@@ -80,11 +78,8 @@ def test_message_end_tools_without_text_skips_bubble(home):
     assert session.ctx.get("assistant_replied") is False
 
 
-def test_stream_then_toolcall_start_does_not_duplicate_bubble(home):
-    """Runtime streams text, closes on toolcall_start, then message_end+tools.
-
-    message_end must not open a second bubble with the same prose.
-    """
+def test_stream_then_toolcall_start_drops_status_bubble(home):
+    """Runtime streams text, then tools start — the status sentence must go."""
     session = _session(home, name="middup")
     session.on_message_update(
         {
@@ -106,12 +101,6 @@ def test_stream_then_toolcall_start_does_not_duplicate_bubble(home):
         }
     )
     assert session.ctx.get("msg_id") is None
-    first = [
-        m
-        for m in chat_svc.list_messages("middup", home=home)
-        if m.get("role") == "assistant"
-    ]
-    assert len(first) == 1
     session.on_message_end(
         {
             "type": "message_end",
@@ -135,8 +124,39 @@ def test_stream_then_toolcall_start_does_not_duplicate_bubble(home):
         for m in chat_svc.list_messages("middup", home=home)
         if m.get("role") == "assistant"
     ]
+    assert assistants == []
+
+
+def test_guard_continue_status_survives_following_tools(home):
+    session = _session(home, name="midguard")
+    session.on_message_end(
+        {
+            "type": "message_end",
+            "message": {
+                "role": "assistant",
+                "stopReason": "toolUse",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "GUARD:CONTINUE\n\nJe reprends le téléchargement.",
+                    },
+                    {
+                        "type": "toolCall",
+                        "id": "c3",
+                        "name": "vm_terminal_exec",
+                        "arguments": {"command": "ls"},
+                    },
+                ],
+            },
+        }
+    )
+    assistants = [
+        m
+        for m in chat_svc.list_messages("midguard", home=home)
+        if m.get("role") == "assistant"
+    ]
     assert len(assistants) == 1
-    assert "triangle" in (assistants[0].get("content") or "")
+    assert "téléchargement" in (assistants[0].get("content") or "")
 
 
 def test_show_in_chat_screenshot_waits_for_llm_reply_bubble(home):

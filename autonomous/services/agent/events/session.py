@@ -188,24 +188,6 @@ def _message_has_tool_calls(message_obj: dict[str, Any]) -> bool:
     return False
 
 
-def _last_assistant_has_text(
-    bot: str, text: str, *, home: Path | None = None
-) -> bool:
-    """True when the newest assistant bubble already carries this prose."""
-    want = (text or "").strip()
-    if not want:
-        return False
-    try:
-        recent = chat_svc.list_messages(bot, limit=12, home=home)
-    except Exception:
-        return False
-    for msg in reversed(recent):
-        if msg.get("role") != "assistant":
-            continue
-        return (msg.get("content") or "").strip() == want
-    return False
-
-
 def _compaction_card_running(bot: str, *, home: Path | None = None) -> bool:
     """True while the thread still shows a running compaction card."""
     try:
@@ -410,6 +392,43 @@ class RunSession:
         self.flush_pending_images(persist=True)
         return assistant["id"]
 
+    def drop_mid_run_chatter(self) -> None:
+        """Drop status prose that landed between tool waves.
+
+        Keep a GUARD:CONTINUE status bubble, a pending chat image, or a
+        files_attach download card. Ordinary « je vérifie… » sentences are
+        not user-facing replies.
+        """
+        text = self.ctx.get("content") or ""
+        if _wants_guard_continue(text) or self.ctx.get("pending_images_md"):
+            self.close_assistant()
+            return
+        msg_id = self.ctx.get("msg_id")
+        if not msg_id:
+            orphan = chat_svc.find_streaming_assistant(self.bot, home=self.home)
+            if orphan:
+                msg_id = orphan["id"]
+                self.ctx["msg_id"] = msg_id
+        if msg_id and self._assistant_has_attachments(msg_id):
+            self.close_assistant()
+            return
+        if msg_id:
+            try:
+                chat_svc.discard_message(self.bot, msg_id, home=self.home)
+            except Exception:
+                log.exception("discard mid-run chatter failed for %s", self.bot)
+        self.ctx["msg_id"] = None
+        self.ctx["content"] = ""
+
+    def _assistant_has_attachments(self, msg_id: str) -> bool:
+        try:
+            for msg in chat_svc.list_messages(self.bot, limit=20, home=self.home):
+                if msg.get("id") == msg_id:
+                    return bool(msg.get("attachments"))
+        except Exception:
+            return False
+        return False
+
     def close_assistant(self, *, error: str | None = None) -> None:
         msg_id = self.ctx["msg_id"]
         if not msg_id:
@@ -586,14 +605,14 @@ class RunSession:
         elif etype == "toolcall_start":
             # New model response (tool-only or mixed) — allow another APPROACH.
             self.ctx["approach_steered_turn"] = False
-            # Close open text bubble so the tool card sits between turns.
-            # Do not open a new llm_turn here: message_end often already
-            # finalised the reflection; opening again duplicated the row.
-            self.close_assistant()
+            # Drop mid-run status prose so the tool card is not split by a
+            # chat bubble. Do not open a new llm_turn here: message_end often
+            # already finalised the reflection; opening again duplicated the row.
+            self.drop_mid_run_chatter()
 
     def on_tool_execution_start(self, record: dict[str, Any]) -> None:
         self.ctx.set_phase(RunPhase.TOOLS)
-        self.close_assistant()
+        self.drop_mid_run_chatter()
         # Seal only if a turn is still running (message_end not yet).
         # Never ensure/open here — that created a second « Réflexion »
         # with only « [tool name] » right before the tool card.
@@ -1089,9 +1108,10 @@ class RunSession:
             # already closed it — or files_attach opened a streaming orphan via
             # HTTP — reuse/create one so the final reply is not dropped.
             #
-            # Mid-run text + tool calls: persist the user-facing bubble *before*
-            # tools land so the thread reads wave → bubble → wave (streamed live).
-            # assistant_replied stays False — settle still needs a final reply.
+            # Mid-run text + tool calls: do not persist a chat bubble. Status
+            # sentences between tools spam the thread. assistant_replied stays
+            # False — settle still needs a final reply. GUARD:CONTINUE rest,
+            # chat images, and files_attach cards are kept.
             if (text or "").strip():
                 # Repair hallucinated /tmp/… (or bare) image links using the
                 # last share markdown before we decide the shot was delivered.
@@ -1107,34 +1127,14 @@ class RunSession:
                     note_chat_shot_verify_needed(self.bot, True)
                 if _message_has_tool_calls(message_obj):
                     self.ctx["assistant_replied"] = False
-                    # Built-in runtime streams text_delta then toolcall_start,
-                    # which already close_assistant()'s the live bubble. A second
-                    # ensure+close here reopened the same prose as a duplicate
-                    # message. Only persist when a bubble is still open (or none
-                    # was opened yet and we still need to show the mid-run text).
-                    if self.ctx["msg_id"]:
-                        self.ctx["content"] = repaired
-                        try:
-                            self.close_assistant()
-                        except Exception:
-                            log.exception(
-                                "finalize mid-run assistant failed for %s",
-                                self.bot,
-                            )
-                    elif (repaired or "").strip() and not _last_assistant_has_text(
-                        self.bot, repaired, home=self.home
-                    ):
-                        self.ctx["content"] = repaired
-                        try:
-                            self.ensure_assistant()
-                            self.close_assistant()
-                        except Exception:
-                            log.exception(
-                                "finalize mid-run assistant failed for %s",
-                                self.bot,
-                            )
-                    else:
-                        self.ctx["content"] = ""
+                    self.ctx["content"] = repaired
+                    try:
+                        self.drop_mid_run_chatter()
+                    except Exception:
+                        log.exception(
+                            "drop mid-run assistant failed for %s",
+                            self.bot,
+                        )
                 else:
                     self.ctx["assistant_replied"] = True
                     if not self.ctx["msg_id"]:

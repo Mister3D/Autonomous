@@ -2696,9 +2696,9 @@ const thread = computed(() => {
     if (isEmptyAssistant(m)) {
       continue;
     }
-    // User-facing assistant prose mid-run stays a real streaming bubble.
-    // flushActivity() before the msg splits tool groups around it (wave →
-    // bubble → wave). Do not fold into run_text — that hid progress updates.
+    // Mid-run status prose is no longer persisted. A leftover historical
+    // bubble still splits tool groups (wave → bubble → wave). Do not fold
+    // into run_text. GUARD:CONTINUE rest stays a real bubble.
     if (isActivity(m)) {
       activityBuf.push(m);
       continue;

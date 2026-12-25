@@ -214,7 +214,9 @@ export default function (pi: ExtensionAPI) {
     name: "files_delete",
     label: "Delete bot file",
     description:
-      "Delete a file or directory under this bot's private ~/files. ",
+      "Delete a file or directory under this bot's private ~/files. " +
+      "~/files, ~/workspace, and ~/shared are the same folder — never delete " +
+      "a path as a duplicate of the same path under another of those names. ",
     parameters: Type.Object({
       path: Type.String({ description: "Relative path to delete (not the ~/files root)" }),
     }),

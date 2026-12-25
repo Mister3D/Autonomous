@@ -790,8 +790,9 @@ export default function (pi: ExtensionAPI) {
     label: "VM terminal",
     description:
       "Run one non-interactive shell command in this bot's VM (docker exec; no UI needed). " +
-      "cwd=/home/autonomous/workspace (= ~/files). This is the ONLY shell — date, installs, " +
+      "cwd=/home/autonomous/workspace (= ~/files = ~/shared, one folder). This is the ONLY shell — date, installs, " +
       "process checks, plain fetches (no browser session). No desk → asks the user and waits; " +
+      "Never rm/mv/rmdir a path as a duplicate of the same path under ~/files, ~/workspace, or ~/shared. " +
       "never invent output. passwordless sudo: missing package → `sudo apt-get update` then " +
       "`sudo apt-get install -y …` (bare apt-get lock ≠ policy block). Never invent a " +
       "permission barrier or ask to authorize apt. GUI: `command -v` first — prefer an " +
@@ -828,7 +829,8 @@ export default function (pi: ExtensionAPI) {
           "Do not hide stderr with >/dev/null 2>&1 on a first GUI launch attempt. " +
           "After launching a desktop app, maximize the window " +
           "(wmctrl -r :ACTIVE: -b add,maximized_vert,maximized_horz — not fullscreen/F11). " +
-          "xdotool, ydotool, xte, and xvkbd are refused, including apt/pip installs.",
+          "xdotool, ydotool, xte, and xvkbd are refused, including apt/pip installs. " +
+          "~/files, ~/workspace, and ~/shared are the same folder.",
       }),
       timeout: Type.Optional(
         Type.Number({

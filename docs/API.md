@@ -131,7 +131,7 @@ POST   /bots/:name/browser/scroll        # CDP scroll (prefer vm_scroll)
 POST   /bots/:name/browser/click_selector
 
 GET    /bots/:name/terminal              # one-shot history (legacy UI/CLI log)
-POST   /bots/:name/terminal/exec         # non-interactive exec; refuses xdotool/ydotool/xte
+POST   /bots/:name/terminal/exec         # non-interactive exec; refuses xdotool/ydotool/xte; refuses rm/mv of a ~/files path as a ~/workspace duplicate
 POST   /bots/:name/vault/inject          # type|paste granted secret → VNC (no cleartext in response)
 
 GET    /bots/:name/files?path=

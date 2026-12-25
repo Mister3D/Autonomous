@@ -2,7 +2,7 @@
 
 **Status**: in place (one-shot exec; interactive PTY = UI tab; Terminal tab mirrors live exec)  
 **Key files**: `autonomous/services/terminal.py`, `autonomous/services/gui_input.py`, `autonomous/services/agent_runtime/tools.py`, `autonomous/pi_extensions/vm.ts`, `POST /bots/:name/terminal/exec`, `frontend/src/components/TerminalPane.vue`  
-**Last updated**: 2026-12-11 (no DIY mini-app refuse; maximize not F11)
+**Last updated**: 2026-12-25 (refuse rm/mv of a ~/files path as a ~/workspace duplicate)
 
 ## User behaviour
 
@@ -26,6 +26,7 @@
 
 - `term_svc.exec_command`: `docker exec … timeout -k 5 <seconds> bash -lc` inside the desk container. The host closes the pipes at the deadline, so a stuck read cannot keep the tool running. The Pi tool aborts its own HTTP call 15s after that deadline if the reply never arrives.
 - GUI input drivers are rejected in `tool_vm_terminal_exec` and again in `exec_command` (`gui_input_refusal`, code `gui_input_refused`) before `ensure_awake_for_tool`. A refused command does not wake the desk and does not run in the container. The catalogue sentence in `vm.ts` matches that rule.
+- The same two gates refuse a mutate (`rm` / `mv` / `rmdir` / `cp` / …) that names the same relative path under two of `~/files`, `~/workspace`, and `~/shared` (`alias_duplicate_refusal`, code `alias_duplicate_refused`). Those names are one folder. A command that only lists both aliases still runs; the tool output then notes that identical listings are not copies. A plain `rm` of one path is allowed.
 - `GET /bots/:name/desk` exposes `pending_request_id` / `pending_state` for agent polling.
 
 ## Pitfalls / non-regressions
@@ -41,5 +42,5 @@
 ## Quick check
 
 ```bash
-python3 -m pytest tests/test_gui_input_refusal.py tests/test_terminal_exec.py tests/test_terminal_live_events.py tests/test_steers_spin.py tests/test_spin_latch.py tests/test_prompt_architecture.py tests/test_agent_runtime.py -q
+python3 -m pytest tests/test_gui_input_refusal.py tests/test_alias_folder_guard.py tests/test_terminal_exec.py tests/test_terminal_live_events.py tests/test_steers_spin.py tests/test_spin_latch.py tests/test_prompt_architecture.py tests/test_agent_runtime.py -q
 ```

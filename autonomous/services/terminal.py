@@ -18,6 +18,10 @@ from autonomous.db import get_db
 from autonomous.services import bots as bots_svc
 from autonomous.services.errors import AutonomousError
 from autonomous.services.events import BUS
+from autonomous.services.file_delete_guard import (
+    alias_duplicate_refusal,
+    alias_folder_note,
+)
 from autonomous.services.gui_input import gui_input_refusal
 
 # Cap stored / returned output so agent context and SQLite stay bounded.
@@ -364,6 +368,9 @@ def exec_command(
     refusal = gui_input_refusal(command)
     if refusal:
         raise AutonomousError(refusal, code="gui_input_refused")
+    alias_refusal = alias_duplicate_refusal(command)
+    if alias_refusal:
+        raise AutonomousError(alias_refusal, code="alias_duplicate_refused")
     sleep_wait = re.fullmatch(
         r"sleep\s+(\d+(?:\.\d+)?)(?:\s*&&\s*echo\b.*)?",
         command,
@@ -469,7 +476,7 @@ def exec_command(
             _EXEC_CANCELLED.discard(bot)
             _PARTIAL_LAST.pop(bot, None)
 
-    output = output + _utc_date_note(command, home)
+    output = output + _utc_date_note(command, home) + alias_folder_note(command)
     return append_log(
         bot,
         command,
