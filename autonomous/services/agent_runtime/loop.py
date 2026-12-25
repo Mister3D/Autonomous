@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -312,6 +313,15 @@ class AgentRuntime:
                 if comp is None:
                     aborted = True
                     break
+                if (
+                    comp.stop_reason == "error"
+                    and not comp.tool_calls
+                    and self._compact_after_overflow(comp.error)
+                ):
+                    comp = self._complete()
+                    if comp is None:
+                        aborted = True
+                        break
                 if comp.stop_reason == "aborted" or self.abort_event.is_set():
                     aborted = True
                     self._emit_message_end(comp, aborted=True)
@@ -401,7 +411,22 @@ class AgentRuntime:
                 messages.append({"role": role, "content": msg.get("content") or ""})
         return _pair_orphan_tool_results(messages)
 
-    def _maybe_compact(self) -> None:
+    def _compact_after_overflow(self, error: str | None) -> bool:
+        window = _overflow_context_window(error)
+        if window is None:
+            return False
+        before = len(self.store.messages)
+        self._maybe_compact(context_window=window, force=True)
+        return len(self.store.messages) < before or (
+            bool(self.store.messages)
+            and str(self.store.messages[0].get("content") or "").startswith(
+                "[compacted context]"
+            )
+        )
+
+    def _maybe_compact(
+        self, *, context_window: int | None = None, force: bool = False
+    ) -> None:
         try:
             endpoint = resolve_endpoint(self.model)
         except Exception:
@@ -409,7 +434,10 @@ class AgentRuntime:
         reserve, keep_tokens = budgets()
         from autonomous.services.llm_heavy_gate import estimate_tokens
 
-        if estimate_tokens(self.store.messages) + reserve <= endpoint.context_window:
+        window = int(context_window or endpoint.context_window or 0)
+        if window <= 0:
+            window = endpoint.context_window
+        if not force and estimate_tokens(self.store.messages) + reserve <= window:
             return
         head, tail = _split_recent(self.store.messages, keep_tokens)
         if not head:
@@ -920,6 +948,24 @@ def _provider_tool_message(
     if call_id:
         out["tool_call_id"] = call_id
     return out
+
+
+_OVERFLOW_WINDOW_RE = re.compile(
+    r"context(?: window)?[^\d]{0,40}\((\d+)\)",
+    re.IGNORECASE,
+)
+
+
+def _overflow_context_window(error: str | None) -> int | None:
+    """Real provider window from an overflow error, or None."""
+    text = str(error or "")
+    lowered = text.lower()
+    if "context window" not in lowered and "exceeds the context" not in lowered:
+        return None
+    matches = [int(n) for n in _OVERFLOW_WINDOW_RE.findall(text)]
+    if matches:
+        return matches[-1]
+    return None
 
 
 def _pair_orphan_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

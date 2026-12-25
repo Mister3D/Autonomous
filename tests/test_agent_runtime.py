@@ -504,3 +504,111 @@ def test_compaction_tail_does_not_start_on_a_tool_result():
     assert tail[0]["role"] != "tool"
     assert tail[0]["tool_calls"][0]["id"] == "call_keep"
     assert head
+
+
+def test_overflow_error_reports_the_real_context_window():
+    from autonomous.services.agent_runtime.loop import _overflow_context_window
+
+    err = (
+        "request exceeds the context window: prompt (273343 tokens) "
+        "leaves no room to answer in the context (262144); "
+        "requests are never truncated"
+    )
+    assert _overflow_context_window(err) == 262144
+    assert _overflow_context_window("tool message has no name") is None
+
+
+def test_overflow_compacts_and_retries_the_same_turn(home, monkeypatch):
+    bots_svc.create_bot("overflow", home=home)
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.resolve_endpoint",
+        lambda ref: _Endpoint(),
+    )
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.budgets",
+        lambda: (1024, 40),
+    )
+    calls = {"complete": 0, "summarize": 0}
+
+    def fake_stream(endpoint, messages, tools, **kwargs):
+        del endpoint, kwargs
+        blob = " ".join(str(m.get("content") or "") for m in messages)
+        if tools is None and "durable conversation checkpoints" in blob:
+            calls["summarize"] += 1
+            return Completion(
+                text="## Goal\nContinue.",
+                stop_reason="stop",
+                prompt_tokens=8,
+                completion_tokens=4,
+                model="demo",
+            )
+        last = messages[-1] if messages else {}
+        if GOAL_CHECK_MARK in str(last.get("content") or ""):
+            return Completion(
+                text="YES",
+                stop_reason="stop",
+                prompt_tokens=1,
+                completion_tokens=1,
+                model="demo",
+            )
+        calls["complete"] += 1
+        if calls["complete"] == 1:
+            return Completion(
+                text="",
+                stop_reason="error",
+                error=(
+                    "request exceeds the context window: prompt (273343 tokens) "
+                    "leaves no room to answer in the context (262144); "
+                    "requests are never truncated"
+                ),
+                model="demo",
+            )
+        return Completion(
+            text="Reprise après résumé.",
+            stop_reason="stop",
+            prompt_tokens=10,
+            completion_tokens=4,
+            model="demo",
+        )
+
+    monkeypatch.setattr(
+        "autonomous.services.agent_runtime.loop.llm_mod.stream_chat",
+        fake_stream,
+    )
+    events: list[dict] = []
+    settled = threading.Event()
+
+    def emit(record: dict) -> None:
+        events.append(record)
+        if record.get("type") == "agent_settled":
+            settled.set()
+
+    runtime = AgentRuntime(
+        "overflow",
+        session_id="sess-overflow",
+        model="local/demo",
+        home=home,
+        emit=emit,
+    )
+    for i in range(8):
+        runtime.store.append({"role": "user", "content": f"étape {i} " + ("x" * 80)})
+        runtime.store.append({"role": "assistant", "content": f"ok {i} " + ("y" * 80)})
+    runtime.handle("prompt", {"message": "continue"})
+    assert settled.wait(8), [e.get("type") for e in events]
+    assert calls["complete"] == 2
+    assert calls["summarize"] >= 1
+    errors = [
+        (e.get("message") or {}).get("errorMessage")
+        for e in events
+        if e.get("type") == "message_end"
+    ]
+    assert not any(errors)
+    texts = []
+    for event in events:
+        if event.get("type") != "message_end":
+            continue
+        for block in (event.get("message") or {}).get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "text":
+                texts.append(str(block.get("text") or ""))
+    assert "Reprise après résumé." in texts
+    assert runtime.store.messages[0]["content"].startswith("[compacted context]")
