@@ -408,3 +408,92 @@ def test_goal_check_no_continues_the_same_turn(home, monkeypatch):
     assert "YES" not in texts and "NO" not in texts
     assert calls["checks"] == 2
     assert runtime.busy is False
+
+
+def test_provider_tool_messages_always_carry_a_name(home):
+    bots_svc.create_bot("toolname", home=home)
+    runtime = AgentRuntime(
+        "toolname",
+        session_id="sess-toolname",
+        model="local/demo",
+        home=home,
+        emit=lambda _record: None,
+    )
+    runtime.store.append(
+        {
+            "role": "user",
+            "content": "[compacted context]\nContinue.",
+        }
+    )
+    runtime.store.append(
+        {"role": "assistant", "content": "Understood. I will continue from the checkpoint."}
+    )
+    runtime.store.append(
+        {
+            "role": "tool",
+            "tool_call_id": "call_orphan",
+            "name": "vm_type",
+            "content": "typed",
+        }
+    )
+    runtime.store.append(
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_live",
+                    "type": "function",
+                    "function": {"name": "vm_key", "arguments": "{}"},
+                }
+            ],
+        }
+    )
+    runtime.store.append(
+        {
+            "role": "tool",
+            "tool_call_id": "call_live",
+            "content": "pressed",
+        }
+    )
+    sent = runtime._provider_messages()
+    tools = [msg for msg in sent if msg.get("role") == "tool"]
+    assert tools[0]["name"] == "vm_type"
+    assert tools[0]["tool_call_id"] == "call_orphan"
+    assert tools[1]["name"] == "vm_key"
+    assert tools[1]["tool_call_id"] == "call_live"
+
+
+def test_compaction_tail_does_not_start_on_a_tool_result():
+    from autonomous.services.agent_runtime.compact import compact_messages
+    from autonomous.services.agent_runtime.loop import _split_recent
+
+    messages = [
+        {"role": "user", "content": "go"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_keep",
+                    "type": "function",
+                    "function": {"name": "files_list", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_keep", "name": "files_list", "content": "ok"},
+        {"role": "assistant", "content": "done"},
+        {"role": "user", "content": "next"},
+    ]
+    compacted, _details = compact_messages(
+        messages, lambda _prompt: "summary", keep_recent=3
+    )
+    assert compacted[2]["role"] != "tool"
+    assert compacted[2]["tool_calls"][0]["id"] == "call_keep"
+    from autonomous.services.llm_heavy_gate import estimate_tokens
+
+    keep_tokens = sum(estimate_tokens(msg) for msg in messages[-3:])
+    head, tail = _split_recent(messages, keep_tokens=keep_tokens)
+    assert tail[0]["role"] != "tool"
+    assert tail[0]["tool_calls"][0]["id"] == "call_keep"
+    assert head

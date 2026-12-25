@@ -155,6 +155,24 @@ def _summarize_span(
     return right_sum or left_sum, left_passes + right_passes + 1
 
 
+def align_tool_tail_start(messages: list[dict[str, Any]], start: int) -> int:
+    """Move a tail start back so it does not open on an orphan tool result.
+
+    Compaction keeps a recent verbatim tail. If that tail begins on a ``tool``
+    row, the matching assistant ``tool_calls`` were summarized away. Muse
+    Glimmer then rejects the next request: ``tool message has no name and no
+    matching tool_call_id``.
+    """
+    idx = max(0, min(int(start), len(messages)))
+    while (
+        idx > 0
+        and idx < len(messages)
+        and str(messages[idx].get("role") or "") in ("tool", "toolResult")
+    ):
+        idx -= 1
+    return idx
+
+
 def compact_messages(
     messages: list[dict[str, Any]],
     summarize: SummarizeFn,
@@ -164,8 +182,9 @@ def compact_messages(
     """Replace the older span with a checkpoint. Recent messages stay verbatim."""
     if len(messages) <= keep_recent + 1:
         keep_recent = max(1, len(messages) // 2)
-    head = messages[: len(messages) - keep_recent]
-    tail = messages[len(messages) - keep_recent :]
+    start = align_tool_tail_start(messages, len(messages) - keep_recent)
+    head = messages[:start]
+    tail = messages[start:]
     if not head:
         raise RuntimeError("nothing to compact")
     summary, passes = _summarize_span(head, summarize, depth=0)

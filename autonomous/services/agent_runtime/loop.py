@@ -384,6 +384,7 @@ class AgentRuntime:
         messages: list[dict[str, Any]] = []
         if self.store.system:
             messages.append({"role": "system", "content": self.store.system})
+        names_by_id = _tool_names_by_call_id(self.store.messages)
         for msg in self.store.messages:
             role = msg.get("role")
             if role == "assistant" and msg.get("tool_calls"):
@@ -394,14 +395,8 @@ class AgentRuntime:
                         "tool_calls": msg["tool_calls"],
                     }
                 )
-            elif role == "tool":
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": msg.get("tool_call_id"),
-                        "content": msg.get("content") or "",
-                    }
-                )
+            elif role in ("tool", "toolResult"):
+                messages.append(_provider_tool_message(msg, names_by_id))
             else:
                 messages.append({"role": role, "content": msg.get("content") or ""})
         return messages
@@ -884,9 +879,53 @@ class AgentRuntime:
         )
 
 
+def _tool_call_name(call: Any) -> str:
+    if not isinstance(call, dict):
+        return ""
+    fn = call.get("function")
+    if isinstance(fn, dict) and fn.get("name"):
+        return str(fn.get("name") or "")
+    return str(call.get("name") or "")
+
+
+def _tool_names_by_call_id(messages: list[dict[str, Any]]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for msg in messages:
+        if msg.get("role") != "assistant":
+            continue
+        for call in msg.get("tool_calls") or []:
+            call_id = str((call or {}).get("id") or "")
+            name = _tool_call_name(call)
+            if call_id and name:
+                names[call_id] = name
+    return names
+
+
+def _provider_tool_message(
+    msg: dict[str, Any], names_by_id: dict[str, str]
+) -> dict[str, Any]:
+    """OpenAI tool row Muse Glimmer can render: always a name, plus the call id."""
+    call_id = msg.get("tool_call_id") or msg.get("toolCallId") or ""
+    call_id = str(call_id).strip()
+    name = str(msg.get("name") or msg.get("toolName") or "").strip()
+    if not name and call_id:
+        name = names_by_id.get(call_id, "")
+    if not name:
+        name = "tool"
+    out: dict[str, Any] = {
+        "role": "tool",
+        "name": name,
+        "content": msg.get("content") or "",
+    }
+    if call_id:
+        out["tool_call_id"] = call_id
+    return out
+
+
 def _split_recent(
     messages: list[dict[str, Any]], keep_tokens: int
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    from autonomous.services.agent_runtime.compact import align_tool_tail_start
     from autonomous.services.llm_heavy_gate import estimate_tokens
 
     kept: list[dict[str, Any]] = []
@@ -897,10 +936,10 @@ def _split_recent(
         if used >= keep_tokens and len(kept) >= 2:
             break
     kept.reverse()
-    if len(kept) >= len(messages):
+    start = align_tool_tail_start(messages, len(messages) - len(kept))
+    if start <= 0:
         return [], messages
-    head = messages[: len(messages) - len(kept)]
-    return head, kept
+    return messages[:start], messages[start:]
 
 
 def _summarize_head(head: list[dict[str, Any]], summarize: Callable[[str], str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
