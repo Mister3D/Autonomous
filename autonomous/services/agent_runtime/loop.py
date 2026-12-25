@@ -399,7 +399,7 @@ class AgentRuntime:
                 messages.append(_provider_tool_message(msg, names_by_id))
             else:
                 messages.append({"role": role, "content": msg.get("content") or ""})
-        return messages
+        return _pair_orphan_tool_results(messages)
 
     def _maybe_compact(self) -> None:
         try:
@@ -919,6 +919,55 @@ def _provider_tool_message(
     }
     if call_id:
         out["tool_call_id"] = call_id
+    return out
+
+
+def _pair_orphan_tool_results(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Give every tool result a preceding assistant tool_call.
+
+    Compaction can keep a tail that starts on a tool row whose call was
+    summarized away. Some Muse Glimmer frontends drop ``name`` and
+    ``tool_call_id``, then reject that orphan with
+    ``tool message has no name and no matching tool_call_id``.
+    """
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    invented = 0
+    for msg in messages:
+        role = msg.get("role")
+        if role == "assistant":
+            for call in msg.get("tool_calls") or []:
+                call_id = str((call or {}).get("id") or "").strip()
+                if call_id:
+                    seen.add(call_id)
+            out.append(msg)
+            continue
+        if role != "tool":
+            out.append(msg)
+            continue
+        row = dict(msg)
+        call_id = str(row.get("tool_call_id") or "").strip()
+        name = str(row.get("name") or "tool").strip() or "tool"
+        if not call_id:
+            invented += 1
+            call_id = f"call_orphan_{invented}"
+            row["tool_call_id"] = call_id
+        if call_id not in seen:
+            out.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {"name": name, "arguments": "{}"},
+                        }
+                    ],
+                }
+            )
+            seen.add(call_id)
+        out.append(row)
     return out
 
 

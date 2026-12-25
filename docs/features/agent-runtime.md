@@ -2,7 +2,7 @@
 
 **Status**: in place (chat streaming, tools, sessions, compaction — no Pi process)  
 **Key files**: `autonomous/services/agent_runtime/` (loop, tools, session JSONL, compaction, web search), `autonomous/services/pi_rpc.py` (session table the rest of the host still calls), `autonomous/services/agent/` (run lifecycle, guard, steers), `autonomous/pi_extensions/*.ts` (tool **descriptions** only — not executed)  
-**Last updated**: 2026-12-25 (provider tool rows keep a name; compaction tails keep tool-call pairs)
+**Last updated**: 2026-12-25 (orphan tool results get a synthetic matching call before the provider request)
 
 The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`. Product behaviour of the thread (bubbles, tool groups, guard, steers, thinking, stop, queue) is unchanged and still described in detail in [pi-agent.md](./pi-agent.md) where that note talks about the UI. This note is the runtime.
 
@@ -25,7 +25,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - `PiRpcSession` is the same object `MANAGER` already drives (`prompt`, `steer`, `abort`, `set_model`, `set_thinking_level`). `prompt()` still returns an ACK immediately (`timeout` default `None`); the turn then emits the existing events (`message_update`, `message_end`, `tool_execution_*`, `compaction_*`, `agent_settled`).
 - LLM: `POST {baseUrl}/chat/completions` with `stream: true`, tools, and `parallel_tool_calls: true`. Base URL, key, context window, and max tokens come from `~/.pi/agent/models.json` (Settings → LLM). No `pi --list-models`. `GET /pi/status` is ready when that file lists at least one model (`version: builtin`).
 - Tools call the same HTTP API the TypeScript extensions called (`Authorization: Bearer abt_…`, `AUTONOMOUS_API_BASE`). Descriptions are parsed from `pi_extensions/*.ts` (`load_catalogue`) so the model and the prompt-architecture tests see the same sentences. There is no second copy in `tools.py`. Execute functions are Python (`agent_runtime/tools.py`). `batch_sequential` forces that response to run one tool after another. `load_catalogue` keys on extension mtime/size so a long-lived `serve --dev` picks up `*.ts` edits without a full restart (the old `lru_cache(maxsize=1)` kept stale tool text).
-- Before each provider call: vision cap (newest N images), tool-result budget (newest 12 bodies kept; older → « earlier tool output omitted »; long recent bodies truncated at ~6k chars — session JSONL keeps the full text), llm-turn trace file + `open_turn`, heavy/parallel gate (fail open after 20 s). Each tool row sent to the provider includes `name` (session name, matching assistant call, or `tool`) plus `tool_call_id` when known. Muse Glimmer rejects a tool message that has neither a name nor a matching prior `tool_call_id`.
+- Before each provider call: vision cap (newest N images), tool-result budget (newest 12 bodies kept; older → « earlier tool output omitted »; long recent bodies truncated at ~6k chars — session JSONL keeps the full text), llm-turn trace file + `open_turn`, heavy/parallel gate (fail open after 20 s). Each tool row sent to the provider includes `name` (session name, matching assistant call, or `tool`) plus `tool_call_id` when known. If a tool result has no preceding assistant call with that id, the runtime inserts a synthetic assistant `tool_calls` row first. Muse Glimmer rejects a tool message that has neither a name nor a matching prior `tool_call_id`, and some of its frontends drop `name` before the template runs.
 - System prompt is frozen on the first session start (`_BASE_SYSTEM_PROMPT` + `build_append_system_prompt`) and stored in the JSONL meta line.
 - Goal check (`agent_runtime/goal_check.py`): after a text-only `stop`, one extra `chat/completions` call with thinking off, no tools, `max_tokens` 32, and no `on_text`. The prompt is not stored in the session JSONL. A `NO` stores only the HOST continue user message, then `_complete` runs again. The parser accepts `YES`/`NO`/`OUI`/`NON` even when the model wraps the word (`**NO.**`).
 
@@ -41,7 +41,7 @@ The chat agent no longer spawns `pi` or loads `@earendil-works/pi-coding-agent`.
 - The host 20 s « no agent_settled after terminal reply » nudge must not abort while the session is still busy: the goal check and a continued turn keep `busy` after the first terminal bubble.
 - An unreadable goal-check reply fails open and settles, so a model that writes a paragraph cannot loop forever. The 4-continue cap is the other stop.
 - Do not keep spin totals only on `RunContext`. Every `start_run` builds a new one; host follow-ups must restore `spin_latch` or a 40-look ceiling never sticks across slices. Latch also holds `spin_key_gated` / `spin_click_gated` / `spin_shell_gated` / `spin_hop_gated` / `desk_gui_active` / `spin_vision_verify_pending` / `gui_launch_count` / last progress-drag fingerprint. `tool_execution_end` on `RunSession` is what counts and aborts — the runtime only emits the event.
-- Do not send provider tool rows with only `tool_call_id` and `content`. A session compacted before this fix can still start with an orphan tool result after the checkpoint; the `name` field is what lets Muse Glimmer render that row.
+- Do not send provider tool rows with only `tool_call_id` and `content`. A session compacted before the tail-alignment fix can still start with an orphan tool result after the checkpoint. Sending `name` is not enough when the Muse frontend drops that field: the orphan needs a matching assistant `tool_calls` row in the same request.
 
 ## Quick check
 
@@ -54,7 +54,7 @@ python3 -m pytest tests/test_spin_latch.py tests/test_gui_input_refusal.py tests
 python3 -m pytest tests/test_retryable_failed_turn.py tests/test_setup.py tests/test_stall_watch_human_wait.py tests/test_empty_settle_abort.py -q
 # Stall watch: a running compaction card or llm_turn must not abort; true silence after tools still does.
 python3 -m pytest tests/test_llm_stream_close.py tests/test_stall_watch_human_wait.py tests/test_agent_runtime.py -q
-# Provider tool rows always include `name`; a compaction tail never starts on a tool result.
+# Provider tool rows always include `name`; an orphan tool result is paired with a synthetic call; a compaction tail never starts on a tool result.
 # Merge / trim helpers (unit coverage in test_agent_runtime.py):
 python3 -c "from autonomous.services.agent_runtime.loop import merge_steers; assert 'b' in merge_steers(['a','b'])"
 # With serve --dev and a model in ~/.pi/agent/models.json:

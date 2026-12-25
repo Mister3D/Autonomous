@@ -462,6 +462,13 @@ def test_provider_tool_messages_always_carry_a_name(home):
     assert tools[0]["tool_call_id"] == "call_orphan"
     assert tools[1]["name"] == "vm_key"
     assert tools[1]["tool_call_id"] == "call_live"
+    orphan_at = next(
+        i for i, msg in enumerate(sent) if msg.get("tool_call_id") == "call_orphan"
+    )
+    paired = sent[orphan_at - 1]
+    assert paired["role"] == "assistant"
+    assert paired["tool_calls"][0]["id"] == "call_orphan"
+    assert paired["tool_calls"][0]["function"]["name"] == "vm_type"
 
 
 def test_compaction_tail_does_not_start_on_a_tool_result():
