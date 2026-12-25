@@ -94,6 +94,29 @@ def test_stall_watch_skips_running_compaction(home):
         clear_active_run("compactbot")
 
 
+def test_stall_watch_skips_running_llm_turn(home):
+    from autonomous.services import chat as chat_svc
+
+    bots_svc.create_bot("thinkbot", home=home, model="test/m")
+    chat_svc.create_message(
+        "thinkbot",
+        "LLM turn",
+        role="system",
+        meta={"kind": "llm_turn", "status": "running"},
+        home=home,
+    )
+    settled = _mark_live("thinkbot")
+    try:
+        assert (
+            stall_watch_should_abort(
+                "thinkbot", settled, tools_in_flight=0, home=home
+            )
+            is False
+        )
+    finally:
+        clear_active_run("thinkbot")
+
+
 def test_stall_watch_aborts_true_silence_after_tools(home):
     bots_svc.create_bot("stallbot", home=home, model="test/m")
     settled = _mark_live("stallbot")

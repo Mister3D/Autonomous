@@ -662,6 +662,12 @@ class AgentRuntime:
                 home=self.home,
                 model=self.model,
             )
+            try:
+                from autonomous.services.agent.slot import touch_run_progress
+
+                touch_run_progress(self.bot)
+            except Exception:
+                pass
         except Exception:
             log.exception("llm trace failed for %s", self.bot)
 

@@ -49,6 +49,46 @@ def reasoning_fields(level: str) -> dict[str, Any]:
     return {"reasoning_effort": effort}
 
 
+class _LineStream:
+    """Iterable SSE lines. ``close()`` always drops the provider socket.
+
+    A generator that never started ignores ``close()`` and would otherwise
+    leak the HTTP connection (and the abort thread) after Stop.
+    """
+
+    def __init__(self, lines: Any, closer: Callable[[], None]) -> None:
+        self._lines = lines
+        self._closer = closer
+        self._closed = False
+
+    def __iter__(self):
+        return iter(self._lines)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        close = getattr(self._lines, "close", None)
+        try:
+            if callable(close):
+                close()
+        finally:
+            self._closer()
+
+
+def _drop_socket(sock: Any) -> None:
+    if not isinstance(sock, socket.socket):
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
 def _http_post(
     url: str,
     body: dict[str, Any],
@@ -90,6 +130,25 @@ def _http_post(
         conn = HTTPConnection(host, port, timeout=None)
 
     closed = threading.Event()
+    held: dict[str, Any] = {"sock": None, "resp": None}
+
+    def _hold_sock() -> None:
+        sock = getattr(conn, "sock", None)
+        if isinstance(sock, socket.socket):
+            held["sock"] = sock
+
+    def _wake_reader() -> None:
+        # After getresponse() with Connection: close, conn.sock is None and
+        # the response owns the fd. Shutdown unblocks readline(); the reader
+        # then closes the response cleanly.
+        sock = held.get("sock")
+        if not isinstance(sock, socket.socket):
+            sock = getattr(conn, "sock", None)
+        if isinstance(sock, socket.socket):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def _kill() -> None:
         if abort is None:
@@ -97,9 +156,7 @@ def _http_post(
         while not closed.wait(0.2):
             if abort.is_set():
                 try:
-                    sock = getattr(conn, "sock", None)
-                    if isinstance(sock, socket.socket):
-                        sock.close()
+                    _wake_reader()
                 except OSError:
                     pass
                 return
@@ -108,15 +165,27 @@ def _http_post(
         threading.Thread(target=_kill, name="llm-abort", daemon=True).start()
 
     def _close() -> None:
+        if closed.is_set():
+            return
         closed.set()
+        resp = held.get("resp")
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
         try:
             conn.close()
         except OSError:
             pass
+        _drop_socket(held.get("sock"))
 
     try:
         conn.request("POST", path, body=payload, headers=headers)
+        _hold_sock()
         resp = conn.getresponse()
+        held["resp"] = resp
+        _hold_sock()
         status = int(resp.status)
         ctype = resp.getheader("Content-Type") or ""
         if body.get("stream") and status < 400:
@@ -125,14 +194,17 @@ def _http_post(
                     while True:
                         if abort is not None and abort.is_set():
                             break
-                        line = resp.readline()
+                        try:
+                            line = resp.readline()
+                        except OSError:
+                            break
                         if not line:
                             break
                         yield line.decode("utf-8", errors="replace")
                 finally:
                     _close()
 
-            return status, ctype, _lines()
+            return status, ctype, _LineStream(_lines(), _close)
         raw = resp.read()
         _close()
         return status, ctype, raw
@@ -203,6 +275,17 @@ def _apply_sse_line(
             comp.stop_reason = finish
 
 
+def _close_stream(result: Any) -> None:
+    """Drop a streaming body so the socket and abort thread do not leak."""
+    close = getattr(result, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        pass
+
+
 def _finalize_tools(comp: Completion, tool_buf: dict[int, dict[str, Any]]) -> None:
     calls: list[dict[str, Any]] = []
     for idx in sorted(tool_buf):
@@ -257,52 +340,63 @@ def stream_chat(
             abort=abort,
         )
         comp = Completion(model=endpoint.model_id)
-        if abort is not None and abort.is_set():
-            comp.stop_reason = "aborted"
-            comp.error = "This operation was aborted"
-            return comp
-        if status >= 400:
-            raw = result if isinstance(result, (bytes, bytearray)) else b""
-            text = raw.decode("utf-8", errors="replace") if raw else ""
-            try:
-                parsed = json.loads(text) if text else {}
-            except json.JSONDecodeError:
-                parsed = {}
-            msg = ""
-            if isinstance(parsed, dict):
-                err = parsed.get("error")
-                if isinstance(err, dict):
-                    msg = str(err.get("message") or "")
-                elif isinstance(err, str):
-                    msg = err
-                msg = msg or str(parsed.get("message") or "")
-            comp.error = msg or text[:800] or f"HTTP {status}"
-            comp.stop_reason = "error"
-            return comp
-        tool_buf: dict[int, dict[str, Any]] = {}
-        if isinstance(result, (bytes, bytearray)):
-            # Non-streaming fallback.
-            try:
-                obj = json.loads(result.decode("utf-8"))
-            except json.JSONDecodeError:
-                comp.error = result.decode("utf-8", errors="replace")[:800]
+        try:
+            if abort is not None and abort.is_set():
+                comp.stop_reason = "aborted"
+                comp.error = "This operation was aborted"
+                return comp
+            if status >= 400:
+                raw = result if isinstance(result, (bytes, bytearray)) else b""
+                text = raw.decode("utf-8", errors="replace") if raw else ""
+                try:
+                    parsed = json.loads(text) if text else {}
+                except json.JSONDecodeError:
+                    parsed = {}
+                msg = ""
+                if isinstance(parsed, dict):
+                    err = parsed.get("error")
+                    if isinstance(err, dict):
+                        msg = str(err.get("message") or "")
+                    elif isinstance(err, str):
+                        msg = err
+                    msg = msg or str(parsed.get("message") or "")
+                comp.error = msg or text[:800] or f"HTTP {status}"
                 comp.stop_reason = "error"
                 return comp
-            _apply_sse_line(
-                "data: " + json.dumps(obj),
-                comp,
-                tool_buf,
-                on_text,
-            )
-        else:
-            for line in result:
-                if abort is not None and abort.is_set():
-                    comp.stop_reason = "aborted"
-                    comp.error = comp.error or "This operation was aborted"
-                    break
-                _apply_sse_line(line, comp, tool_buf, on_text)
-        _finalize_tools(comp, tool_buf)
-        return comp
+            tool_buf: dict[int, dict[str, Any]] = {}
+            if isinstance(result, (bytes, bytearray)):
+                # Non-streaming fallback.
+                try:
+                    obj = json.loads(result.decode("utf-8"))
+                except json.JSONDecodeError:
+                    comp.error = result.decode("utf-8", errors="replace")[:800]
+                    comp.stop_reason = "error"
+                    return comp
+                _apply_sse_line(
+                    "data: " + json.dumps(obj),
+                    comp,
+                    tool_buf,
+                    on_text,
+                )
+            else:
+                for line in result:
+                    if abort is not None and abort.is_set():
+                        comp.stop_reason = "aborted"
+                        comp.error = comp.error or "This operation was aborted"
+                        break
+                    _apply_sse_line(line, comp, tool_buf, on_text)
+            if (
+                abort is not None
+                and abort.is_set()
+                and not comp.tool_calls
+                and comp.stop_reason not in ("error", "toolUse", "length")
+            ):
+                comp.stop_reason = "aborted"
+                comp.error = comp.error or "This operation was aborted"
+            _finalize_tools(comp, tool_buf)
+            return comp
+        finally:
+            _close_stream(result)
 
     comp = _once(body)
     # Unknown reasoning fields are common on plain OpenAI-compatible servers.

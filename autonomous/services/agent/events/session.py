@@ -188,6 +188,16 @@ def _message_has_tool_calls(message_obj: dict[str, Any]) -> bool:
     return False
 
 
+def _llm_turn_running(bot: str, *, home: Path | None = None) -> bool:
+    """True while the model call is still open (prefill can exceed 90 s)."""
+    try:
+        from autonomous.services import llm_turns as llm_turns_svc
+
+        return llm_turns_svc.find_open_turn(bot, home=home) is not None
+    except Exception:
+        return False
+
+
 def _compaction_card_running(bot: str, *, home: Path | None = None) -> bool:
     """True while the thread still shows a running compaction card."""
     try:
@@ -229,6 +239,8 @@ def stall_watch_should_abort(
     if int(tools_in_flight or 0) > 0:
         return False
     if compacting or _compaction_card_running(bot, home=home):
+        return False
+    if _llm_turn_running(bot, home=home):
         return False
     try:
         from autonomous.services.agent.waits import has_pending_human_wait
