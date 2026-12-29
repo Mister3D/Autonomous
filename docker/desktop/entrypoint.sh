@@ -44,10 +44,10 @@ vncserver "$DISPLAY" \
   -rfbport "${VNC_PORT:-5901}" \
   -xstartup "$HOME/.vnc/xstartup"
 
-/opt/websockify/run \
+echo "Autonomous desktop ready (VNC ${VNC_PORT:-5901}, noVNC ${NOVNC_PORT:-6080})"
+# Foreground websockify keeps the container alive. Do not use `tail -F` here:
+# tail never wait()s, so orphan children reparented to it stay zombies.
+exec /opt/websockify/run \
   --web /opt/novnc \
   "0.0.0.0:${NOVNC_PORT:-6080}" \
-  "127.0.0.1:${VNC_PORT:-5901}" &
-
-echo "Autonomous desktop ready (VNC ${VNC_PORT:-5901}, noVNC ${NOVNC_PORT:-6080})"
-exec tail -F "$HOME/.vnc"/*.log 2>/dev/null || exec sleep infinity
+  "127.0.0.1:${VNC_PORT:-5901}"

@@ -1225,6 +1225,9 @@ def _create_sync(
             # Let Chrome's real sandbox (zygote/userns) work. Without this, Chrome
             # needs --no-sandbox which anti-bots fingerprint hard.
             "security_opt": ["seccomp=unconfined"],
+            # Docker's tini as PID 1 reaps orphan zombies. Existing desks keep
+            # the old PID 1 until they are destroyed and created again.
+            "init": True,
         }
         # Linux Docker 20.10+: map host.docker.internal → host gateway.
         if network_mode == "bridge":

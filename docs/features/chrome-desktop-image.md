@@ -9,10 +9,11 @@
 - `docker/desktop/chrome-policy.json`
 - `docker/desktop/webgl-spoof-cdp.py` / `webgl-spoof.js`
 
-**Last updated**: 2026-11-17 (Chrome starts on demand — not at desk boot)
+**Last updated**: 2026-12-29 (tini / docker `--init` reaps desk zombies; websockify is the foreground process)
 
 ## Expected behaviour in the VM
 
+- PID 1 is **tini** (`ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]`). Desk create also passes Docker `init=True` (`--init`). The entrypoint starts VNC/XFCE, then `exec`s websockify in the foreground. `tail -F` is no longer the main process: it never `wait()`s, so orphan children (panel plugins, `setsid` GUI apps, short scripts) stayed zombies and piled up on the host.
 - Chrome does **not** autostart with the desk (no XFCE `chrome.desktop`, no `xstartup` launch, no `restart_bot_chrome` on create/wake). The first **`browser_*`** tool runs `ensure_bot_chrome` on the host. Soft CDP reads after a VNC gesture (`page_marker` / `read_after_gesture`) must **not** start Chrome — otherwise `vm_click` on a calculator spawned `about:blank` over the desk. Desk create/wake also kills leftover Chrome from legacy images. Shell-only / calculator tasks keep a light desktop.
 - When started, Chrome opens **maximised** on the 1920×1200 desktop (usable area ~1920×1171 excluding the bar).
 - **Chrome sandbox enabled** (default): the desk starts with `security_opt: seccomp=unconfined` so that the zygote/userns works. **No** `--no-sandbox` or `--test-type` except the escape hatch `BOT_CHROME_NO_SANDBOX=1`. If CDP doesn't come up → **explicit error** (no half-dead browser).
@@ -39,7 +40,7 @@ cd docker/desktop
 docker build -t autonomous-desktop:latest .
 ```
 
-**New** desks use this image. An already created container keeps its filesystem until recreate/reset.
+**New** desks use this image. An already created container keeps its filesystem until recreate/reset. `desk restart` / sleep / wake keep the old container config: PID 1 stays `tail -F` until **destroy + create** (or reset).
 
 ## Hot-patch (debug)
 
@@ -76,11 +77,17 @@ docker exec -u root <container> install -m 644 /tmp/autonomous.json /etc/opt/chr
 - `desk restart` **does not resync** `bot-chrome` (only `desk create` does): after modifying the script, **recreate** the desktop (destroy + create) to test.
 - Remaining detectable flags: `--remote-debugging-port` (needed for the WebGL spoof / agent). Avoid `--no-sandbox` / `--test-type`.
 - Rebuild the image when the repo moves forward: `docker build -t autonomous-desktop:latest docker/desktop` (avoids depending on the hot-sync). Live desks also get `xstartup` + removal of `~/.config/autostart/chrome.desktop` via `sync_desktop_scripts` (create/wake).
+- Host `vm_terminal_exec` already waits on `docker exec` (`Popen` + pipe drain + `wait`). Inside the VM, a foreground `bash -lc` command waits on its children. GUI apps launched with `setsid` are meant to detach; when they exit they reparent to PID 1, which is why tini/`--init` is required. Do not make the agent wait on those GUI processes.
+- Already created desks do **not** pick up tini or `init=True` on `desk restart`. Recreate (destroy + create) after the image rebuild.
 
 ## Quick check
 
 ```bash
-pytest tests/test_ensure_bot_chrome.py -q
+pytest tests/test_ensure_bot_chrome.py tests/test_desk_pid1.py -q
 # Desk up, no browser tool yet → CDP 9222 down, no chrome process.
 # After browser_tabs / navigate → curl 127.0.0.1:9222/json/version = 200
+# After a desk has been up for about an hour:
+#   docker exec <container> ps -eo stat | grep -c '^Z'
+# Expected: 0 or almost 0 (a leftover XFCE zombie is acceptable).
+# PID 1 must be tini or docker-init, not `tail -F`.
 ```

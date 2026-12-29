@@ -9,7 +9,7 @@
 - `autonomous/wsproxy.py` (WS → websockify)
 - `docker/desktop/*`
 
-**Last updated**: 2026-12-22 (stall watch must not abort a pending desk card)
+**Last updated**: 2026-12-29 (desk create uses Docker init=True so PID 1 reaps zombies)
 
 ## User behaviour
 
@@ -31,7 +31,7 @@
 
 ## Implementation
 
-- Docker container named **`autonomous-<uuid>`** (same scheme as Pi sessions). Bot ↔ VM link = `desk.container_name` (+ label `autonomous.bot=<slug>`). Image `autonomous-desktop:fr`.
+- Docker container named **`autonomous-<uuid>`** (same scheme as Pi sessions). Bot ↔ VM link = `desk.container_name` (+ label `autonomous.bot=<slug>`). Image `autonomous-desktop:fr`. Create passes `init=True` (Docker tini as PID 1) so orphan desk processes are reaped. `desk restart` does not add that flag: destroy + create after an image rebuild.
 - `/dev/shm` is half the host RAM (Linux tmpfs default), and at least 256 MiB. It is a ceiling, not memory reserved up front. CPU, RAM and disk stay unlimited. A desk created before this keeps 256 MiB until it is recreated.
 - Host volume `data/bots/<bot>/home` mounted at **`/home/autonomous/files`**, **`/home/autonomous/workspace`**, and **`/home/autonomous/shared`** (same private source — `shared` is a legacy alias, not a folder other bots can read) — **persists** if the container is stopped or destroyed (except `desk reset` which wipes the volume). Chrome CDP profile: `shared/.autonomous-chrome/` (see [`chrome-desktop-image.md`](./chrome-desktop-image.md)).
 - Old desks without `container_name`: legacy fallback `autonomous-<slug>` until recreate.
@@ -51,6 +51,7 @@
 - Don't force the frame to fixed `1920×1200` px (go back to fill + `scaleViewport`).
 - Don't enable `resizeSession`: it would change the remote geometry and break grounding.
 - Don't reintroduce a "release" button: release = outside click + cooldown.
+- Don't drop `init=True` on `containers.run`, and don't put `tail -F` back as the entrypoint's main process: PID 1 would stop reaping zombies.
 - Don't enable two panes by default, nor for all bots: per-bot opt-in. Without this button, Conversation / Terminal / Screen stay a single pane. Don't show the split control when there is no desktop — dual pane is useless without a VM.
 - Don't re-centre a large opaque label over the whole viewport: the desktop must stay readable in view-only mode.
 - Keep the connect/disconnect `postMessage` in the injection (otherwise the UI thinks it's "stuck" with no feedback).
@@ -67,6 +68,7 @@
 4. Take control → green frame, mouse OK in Chrome.
 5. Switch tab then come back → session still there.
 6. Without the two-frame button: a single pane, the usual tabs. Click → two lists without a Left/Right label, URL = left pane. Choosing Screen on the left and Conversation on the right swaps the display without duplicating a pane. Second click on the button → a single pane. Other bot → no split.
+7. After the desk has run for about an hour: `docker exec <container> ps -eo stat | grep -c '^Z'` stays 0 or almost 0. PID 1 is tini / docker-init, not `tail -F`.
 
 ## noVNC ports and orphan containers (2026-10-30)
 

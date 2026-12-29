@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     UNMASKED_RENDERER_WEBGL="ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl wget gnupg locales sudo \
+    ca-certificates curl wget gnupg locales sudo tini \
     xfce4 xfce4-terminal dbus-x11 x11-xserver-utils \
     tigervnc-standalone-server tigervnc-common \
     python3 python3-numpy python3-websockets \
@@ -87,4 +87,5 @@ EXPOSE 5901 6080
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 \
   CMD curl -fsS http://127.0.0.1:6080/ || exit 1
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+# tini is PID 1: reaps orphan zombies (VNC/XFCE/Chrome/bot children).
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
